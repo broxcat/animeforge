@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "animeforge"
+version = "0.1.0"
+description = "Studio d'animation anime 100 % local"
+requires-python = ">=3.12"
+dependencies = ["fastapi", "pydantic>=2", "uvicorn"]
+
+[project.optional-dependencies]
+dev = ["httpx", "pytest"]
+
+[project.scripts]
+animeforge = "animeforge.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

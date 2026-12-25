@@ -1,0 +1,52 @@
+"""Arbitre du GPU : un seul rendu sur la machine, un seul moteur chargé."""
+
+import fcntl
+from pathlib import Path
+
+from animeforge.engines.base import Engine
+
+
+class GpuBusy(RuntimeError):
+    pass
+
+
+class GpuArbiter:
+    """À utiliser avec `with`. Le noyau libère le verrou même si le processus est tué."""
+
+    def __init__(self, lock_path: Path):
+        self.lock_path = lock_path
+        self.current: Engine | None = None
+        self._file = None
+
+    def __enter__(self):
+        self.lock_path.parent.mkdir(parents=True, exist_ok=True)
+        file = open(self.lock_path, "a")
+        try:
+            fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            file.close()
+            raise GpuBusy("Un rendu est déjà en cours sur cette machine.") from None
+        self._file = file
+        return self
+
+    def __exit__(self, *exc):
+        try:
+            self.release()
+        finally:
+            self._file.close()
+            self._file = None
+
+    def use(self, engine: Engine) -> Engine:
+        """Rend le moteur prêt, après avoir déchargé le précédent."""
+        if self._file is None:
+            raise RuntimeError("le verrou du GPU n'est pas pris")
+        if engine is not self.current:
+            self.release()
+            self.current = engine  # avant load : un chargement raté sera aussi déchargé
+            engine.load()
+        return engine
+
+    def release(self):
+        if self.current:
+            self.current.unload()  # en cas d'échec, current reste : rien d'autre ne se charge
+            self.current = None

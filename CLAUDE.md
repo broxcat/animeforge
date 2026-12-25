@@ -1,0 +1,60 @@
+# AnimeForge
+
+Studio d'animation anime 100 % local, à usage privé. Idée → storyboard → voix → images clés → vidéo → contrôle qualité → agrandissement → musique → montage. Réponds toujours en français. Conception : `docs/architecture.md`.
+
+## Machine
+
+Container LXC non privilégié (ID 400), Ubuntu 24.04, 24 threads, 52 Go de RAM. RX 7900 XTX 24 Go (gfx1100) via `/dev/kfd` et `/dev/dri/renderD128` ; aucun pilote noyau à installer ici. Modèles dans `/srv/models`, projets dans `/srv/projects`.
+
+## Suivi Trello
+
+https://trello.com/b/vvrYqm4N/animeforge : Backlog, Ready, In Progress, In Review, Blocked, Done.
+
+- Cartes « AF-xx · [domaine] titre ». Une seule à la fois, dans l'ordre des numéros AF ; In Progress au début.
+- Commencer par l'ÉTAPE 0 de la description. Si sa vérification échoue : s'arrêter, passer la carte en Blocked et expliquer pourquoi en commentaire.
+- AC = critères d'acceptation. DoD = conditions pour passer en In Review.
+- Tout est prouvé : commentaire (résultat, preuve, commit), puis In Review. Seul Lucas passe une carte en Done.
+- Nouvelle carte : numéro AF suivant, une étiquette P0 à P3, une `type:`, une `epic:`, et la même structure (Contexte, Objectif, ÉTAPE 0, AC, DoD, Lié).
+- Échéance irréaliste : proposer une date, ne pas la changer.
+- Trello inaccessible : continuer et dire quoi mettre à jour.
+
+## Choix techniques
+
+- Python, FastAPI, SQLite. ComfyUI sans interface, par son API. FFmpeg.
+- LLM : Qwen4-35B-A3B IQ4_XS, llama.cpp (Vulkan). Images : Anima. Retouche : Qwen-Image-Edit-2511.
+- Vidéo : AniSora V3.2, 8 étapes, 832x480, 5 s au plus par plan.
+- Voix : Qwen3-TTS. Musique : ACE-Step 1.5. Bruitages : MMAudio. Finition : SeedVR2, RIFE.
+- Changer un choix demande une mesure et une proposition.
+
+## Invariants
+
+- Un seul gros modèle en VRAM, garanti par `gpu.py` et son verrou ; tous les plans d'une étape avant de changer de modèle.
+- Les voix passent avant la vidéo : elles fixent la durée des plans.
+- Storyboard validé par un schéma. Le LLM cite l'identifiant d'un personnage ; le code ajoute sa description, toujours identique.
+- Chaque modèle est derrière une interface commune, avec une version simulée.
+- Chaque étape finie est enregistrée : reprise après coupure, plan refaisable seul.
+
+## Règles
+
+- Aucun service cloud à l'exécution.
+- Interdits : MiniMax H3, HunyuanVideo, comfyui-radeon-turbo (licences). Ne reprendre ni la marque, ni l'interface, ni les visuels de Kling.
+- Vérifier noms de fichiers, options et nœuds dans la documentation officielle ou le code installé. Ne rien inventer.
+- Ne jamais dire qu'une chose marche sans l'avoir exécutée ; montrer la preuve.
+- Demander avant de télécharger plus de 20 Go, ou de supprimer un modèle ou un projet.
+- Ne jamais demander un mot de passe ou un jeton : donner la commande à lancer.
+- Code simple, tests utiles, un commit par étape qui fonctionne, avec le numéro AF dans le message.
+- Travailler en tant que `forge`, jamais root : aucun fichier du projet ne doit appartenir à root.
+
+## Commandes utiles
+
+```
+python3 -m venv .venv && .venv/bin/pip install -e '.[dev]'   # installer
+.venv/bin/pytest                                             # tests, sans GPU
+.venv/bin/animeforge demo                                    # film factice de 3 plans
+.venv/bin/animeforge resume PROJET                           # reprendre un rendu coupé
+.venv/bin/animeforge redo PROJET PLAN --from image           # refaire un plan (voice, image, video)
+.venv/bin/animeforge status [PROJET]                         # projets, ou prises d'un projet
+.venv/bin/animeforge serve                                   # API sur 127.0.0.1:8000
+```
+
+`ANIMEFORGE_PROJECTS` et `ANIMEFORGE_GPU_LOCK` changent le dossier des projets et le verrou.
