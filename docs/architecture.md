@@ -1,6 +1,6 @@
 # Architecture d'AnimeForge
 
-État au 25/12/2026 : le squelette tourne avec des moteurs simulés. Aucun vrai modèle n'a encore été exécuté.
+État au 25/12/2026 : le squelette tourne avec des moteurs simulés. ComfyUI est installé et répond, mais aucun vrai modèle n'a encore été exécuté.
 
 ## But
 
@@ -10,7 +10,7 @@ Transformer une idée en courte scène d'anime, entièrement en local, pour un u
 
 - Container LXC non privilégié, Ubuntu 24.04, 24 threads, 52 Go de RAM, 8 Go de swap.
 - GPU gfx1100, 24 Go de VRAM. `/dev/kfd` et `/dev/dri/renderD128` s'ouvrent en lecture et écriture ; ils appartiennent au groupe `render` (GID 993).
-- `/srv/models` : 196 Go libres. `/srv/projects` : 56 Go libres. Racine : 55 Go libres.
+- `/srv/models` : 196 Go libres. `/srv/projects` : 56 Go libres. Racine : 37 Go libres après l'installation de ComfyUI (17 Go).
 
 ## Chaîne de rendu
 
@@ -52,6 +52,15 @@ Dépôts, fichiers, tailles et licences seront vérifiés à la carte AF-05. Un 
 
 Chaque rôle a une interface Python (charger, produire, décharger) et deux versions : la vraie et une version simulée. La version simulée produit de vrais fichiers (PNG, WAV, MP4) sans GPU. Les tests et le film factice utilisent donc le même orchestrateur que le vrai rendu.
 
+## ComfyUI (AF-03)
+
+- Version v0.50.0 (commit 908b255d), PyTorch 2.14.1 pour ROCm 7.2, Python 3.12. Les versions de toutes les dépendances sont figées dans `scripts/comfyui-constraints.txt`.
+- Code et venv dans `/home/forge/ComfyUI`, séparés d'AnimeForge. Modèles, entrées et sorties dans `/srv/models/comfyui`. Aucune extension.
+- Service systemd `comfyui`, sous `forge`, sur 127.0.0.1:8188, démarré avec le container. Journal : `journalctl -u comfyui`.
+- Tout est posé par `scripts/install-comfyui.sh`, que l'on peut relancer : le service ne redémarre que si quelque chose a changé.
+- `--offline`, d'après le code de la v0.50.0 : ajoute un en-tête qui interdit au navigateur de joindre un autre site, ne charge pas les nœuds partenaires (payants, distants) et refuse l'envoi vers le cloud de Comfy. L'option ne coupe pas le réseau du serveur Python lui-même : la preuve hors ligne reste à faire avec Internet coupé (AF-14).
+- Au repos, sans modèle, ComfyUI occupe 101 Mo de VRAM.
+
 ## Gestion de la VRAM
 
 - `gpu.py` est seul à charger et décharger. Il décharge le moteur en place avant d'en charger un autre ; si le déchargement échoue, rien d'autre n'est chargé.
@@ -92,6 +101,7 @@ Une ligne de commande, et une API FastAPI en lecture seule pour l'instant (la su
 
 ## Risques
 
+- VRAM prise par un programme extérieur au container : `gpu.py` ne le voit pas. Constaté le 25/12/2026, 25,1 Go occupés depuis l'hôte ou un autre container.
 - Vitesse et mémoire de la vidéo sur ROCm : mesurées par AF-08.
 - VRAM mal rendue entre ComfyUI et llama.cpp : testée par AF-04 et AF-10.
 - Constance des personnages : validée par AF-18.

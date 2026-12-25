@@ -57,6 +57,8 @@ python3 -m venv .venv && .venv/bin/pip install -e '.[dev]'   # installer
 .venv/bin/animeforge redo PROJET PLAN --from image           # refaire un plan (voice, image, video)
 .venv/bin/animeforge status [PROJET]                         # projets, ou prises d'un projet
 .venv/bin/animeforge serve                                   # API sur 127.0.0.1:8000
+scripts/install-comfyui.sh                                   # installer ou réparer ComfyUI
+systemctl status comfyui ; journalctl -u comfyui             # état et journal de ComfyUI
 ```
 
 `ANIMEFORGE_PROJECTS` et `ANIMEFORGE_GPU_LOCK` changent le dossier des projets et le verrou.
