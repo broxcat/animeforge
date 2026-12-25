@@ -1,6 +1,6 @@
 # Architecture d'AnimeForge
 
-État au 25/12/2026 : le squelette tourne avec des moteurs simulés. ComfyUI et llama-server sont installés. Anima produit des images clés par son connecteur (AF-06), qui n'est pas encore branché sur la chaîne de rendu. Aucun autre modèle du rendu n'a été exécuté.
+État au 25/12/2026 : le squelette tourne avec des moteurs simulés. ComfyUI et llama-server sont installés. Anima produit des images clés par son connecteur (AF-06), et AniSora anime une image clé (AF-07). Aucun des deux n'est encore branché sur la chaîne de rendu du film. Les autres modèles du rendu n'ont pas été exécutés.
 
 ## But
 
@@ -79,6 +79,15 @@ Chaque rôle a une interface Python (charger, produire, décharger) et deux vers
 - Mesures : `docs/mesures.md`, à refaire avec `scripts/check-anima.py`.
 - Anima ne prend que du texte, et suit mal le français : les prompts sont à écrire en anglais.
 
+## Vidéo (AF-07)
+
+- `engines/anisora.py` et `workflows/anisora.json`, avec les nœuds natifs de ComfyUI. Réglages du code officiel (`bilibili/Index-anisora`, dossier `anisoraV3.2`, commit 119e823a) : 8 étapes, CFG 1, shift 5, 16 images/s, 3 étapes pour le modèle HIGH puis 5 pour le modèle LOW (`boundary = 0.900`).
+- Échantillonneur `uni_pc_bh2`, le plus proche du `unipc` officiel. Différence connue : ComfyUI repart sans historique au changement de modèle, le code officiel le garde.
+- Quatre phases, chacune suivie d'un déchargement : texte et image, HIGH, LOW, décodage. ComfyUI garde les résultats intermédiaires. La VRAM libre est contrôlée avant chaque phase.
+- La fin de prompt demandée par le README est ajoutée par le code ; `motion` (2 à 4) règle l'ampleur du mouvement.
+- Les images rendues sont assemblées par FFmpeg (H.264, CRF 12, BT.709).
+- Mesures et défauts : `docs/mesures.md`, à refaire avec `scripts/check-anisora.py`.
+
 ## llama.cpp (AF-04)
 
 - Version b13708 (commit 237d0448), compilée avec Vulkan (pilote RADV de Mesa) par `scripts/install-llamacpp.sh`, que l'on peut relancer. Code et binaire dans `/home/forge/llama.cpp`.
@@ -94,7 +103,9 @@ Chaque rôle a une interface Python (charger, produire, décharger) et deux vers
 - Si un autre programme prend la carte ensuite, amdgpu ne signale rien : il repousse le modèle en RAM, et tout ralentit. `check_spill` le détecte après le chargement et avant chaque requête.
 - Dans les deux cas, le rendu s'arrête comme pour une panne générale, et `resume` le reprend. AnimeForge n'arrête jamais un processus qu'il n'a pas lancé.
 - `llama-server` est lancé à la demande, puis arrêté. ComfyUI reste actif, mais ses modèles doivent être déchargés avant de passer la main.
-- Les deux experts de la vidéo sont chargés l'un après l'autre.
+- Les deux modèles de la vidéo sont chargés l'un après l'autre, avec un déchargement vérifié entre les deux (AF-07).
+- La RAM compte aussi : le cache des fichiers entre dans la limite de 52 Go du container. Quand il la remplit (relecture des SHA-256, gros GGUF), un chargement prend des minutes au lieu de secondes, et ComfyUI ne répond plus. `drop_file_cache` retire ce cache avant chaque chargement d'AniSora ; à étendre aux autres moteurs (AF-10).
+- Le service de ComfyUI fixe deux seuils de malloc pour rendre la RAM après un déchargement complet. Sans eux, elle s'accumule et le pilote finit par suspendre les calculs. Anima se charge 3 s moins vite.
 - À faire avec les vrais moteurs (AF-10) : appeler `require_vram` avant chaque chargement, y compris pour ComfyUI, et surveiller le débordement en RAM de ComfyUI.
 
 ## Storyboard

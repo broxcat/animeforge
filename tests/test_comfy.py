@@ -56,7 +56,11 @@ def server(tmp_path, monkeypatch):
                 self.reply({"devices": [{"torch_vram_total": state.held}]})
 
         def do_POST(self):
-            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            raw = self.rfile.read(int(self.headers["Content-Length"]))
+            if self.path == "/api/upload/image":
+                state.uploads.append(raw)
+                return self.reply({"name": "cle.png", "subfolder": "", "type": "temp"})
+            body = json.loads(raw)
             state.posts.append((self.path, body))
             if self.path == "/api/free" and state.frees:
                 state.held = 0
@@ -67,6 +71,7 @@ def server(tmp_path, monkeypatch):
 
     state = HTTPServer(("127.0.0.1", 0), Handler)
     state.nodes = {k: dict(v) for k, v in NODES.items()}
+    state.uploads = []
     state.polls, state.fail, state.posts, state.held, state.frees = 0, False, [], 5 * 10**9, True
     threading.Thread(target=state.serve_forever, daemon=True).start()
     (tmp_path / "mem_info_vram_total").write_text(str(24 * 10**9))

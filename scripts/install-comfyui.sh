@@ -87,6 +87,8 @@ RequiresMountsFor=$BASE
 [Service]
 User=forge
 WorkingDirectory=$COMFY
+# Les gros blocs sont rendus au système dès leur libération. Sinon, la libc garde plus de 20 Go après une vidéo.
+Environment=MALLOC_MMAP_THRESHOLD_=1048576 MALLOC_TRIM_THRESHOLD_=1048576
 ExecStart=$PY main.py --listen 127.0.0.1 --port 8188 --base-directory $BASE --offline
 Restart=on-failure
 RestartSec=5

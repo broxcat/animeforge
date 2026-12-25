@@ -25,24 +25,41 @@ class ComfyDown(ComfyError):
     """ComfyUI ne répond pas : la panne toucherait toutes les demandes."""
 
 
+class ComfyBusy(ComfyDown):
+    """ComfyUI tourne mais tarde à répondre, ce qui arrive pendant qu'il lit un gros modèle."""
+
+
 class Comfy:
     def __init__(self, url: str = "http://127.0.0.1:8188", timeout: float = 1800):
         self.url, self.timeout = url, timeout
 
-    def call(self, path: str, body: dict | None = None) -> bytes:
-        data = None if body is None else json.dumps(body).encode()
-        request = urllib.request.Request(f"{self.url}/api/{path}", data, {"Content-Type": "application/json"})
+    def call(self, path: str, body: dict | bytes | None = None, kind: str = "application/json") -> bytes:
+        data = body if body is None or isinstance(body, bytes) else json.dumps(body).encode()
+        request = urllib.request.Request(f"{self.url}/api/{path}", data, {"Content-Type": kind})
         try:
             with _http.open(request, timeout=60) as response:
                 return response.read()
         except urllib.error.HTTPError as error:
             raise ComfyError(f"ComfyUI refuse {path} ({error.code}) : "
                              f"{error.read().decode(errors='replace')[:800]}") from error
+        except TimeoutError as error:
+            raise ComfyBusy("ComfyUI n'a pas répondu en 60 s : systemctl status comfyui") from error
         except OSError as error:
             raise ComfyDown(f"ComfyUI ne répond pas ({error}) : systemctl status comfyui") from error
 
     def json(self, path: str, body: dict | None = None):
         return json.loads(self.call(path, body))
+
+    def upload(self, name: str, png: bytes) -> str:
+        """Dépose une image dans le dossier temporaire de ComfyUI et rend le nom à donner à LoadImage."""
+        mark = uuid.uuid4().hex
+        fields = "".join(f'--{mark}\r\nContent-Disposition: form-data; name="{key}"\r\n\r\n{value}\r\n'
+                         for key, value in (("type", "temp"), ("overwrite", "true")))
+        head = (f'{fields}--{mark}\r\nContent-Disposition: form-data; name="image"; filename="{name}"\r\n'
+                "Content-Type: image/png\r\n\r\n")
+        body = head.encode() + png + f"\r\n--{mark}--\r\n".encode()
+        reply = json.loads(self.call("upload/image", body, f"multipart/form-data; boundary={mark}"))
+        return f"{reply['name']} [{reply['type']}]"
 
     def check(self, workflow: dict):
         """Compare chaque nœud à ce que ComfyUI déclare : nom, entrées, valeurs permises, fichiers de modèles."""
@@ -59,7 +76,7 @@ class Comfy:
             for key, value in node["inputs"].items():
                 if key not in known:
                     problems.append(f"{name} : entrée {key} inconnue de {kind}")
-                elif not isinstance(value, list):
+                elif not isinstance(value, list) and not (known[key][1:] or [{}])[0].get("image_upload"):
                     spec = known[key]
                     options = spec[0] if isinstance(spec[0], list) else (spec[1:] or [{}])[0].get("options")
                     if options is not None and value not in options:
@@ -67,16 +84,23 @@ class Comfy:
         if problems:
             raise ComfyError("workflow refusé :\n" + "\n".join(problems))
 
-    def run(self, workflow: dict, progress=None, cancelled=None) -> dict:
-        """Exécute un workflow et rend son historique. `progress` reçoit les pas de calcul faits et prévus."""
+    def run(self, workflow: dict, progress=None, cancelled=None, targets: list[str] | None = None) -> dict:
+        """Exécute un workflow et rend son historique. `progress` reçoit les pas de calcul faits et prévus.
+
+        `targets` limite le calcul à certains nœuds de sortie ; ComfyUI garde le reste pour l'appel suivant.
+        """
+        body = {"prompt": workflow} | ({"partial_execution_targets": targets} if targets else {})
         client = uuid.uuid4().hex
         with ExitStack() as opened:
             socket = self._listen(client, opened) if progress else None
-            ident = self.json("prompt", {"prompt": workflow, "client_id": client})["prompt_id"]
+            ident = self.json("prompt", {**body, "client_id": client})["prompt_id"]
             limit = time.monotonic() + self.timeout
             stopping = None
             while time.monotonic() < limit:
-                entry = self.json(f"history/{ident}").get(ident)
+                try:
+                    entry = self.json(f"history/{ident}").get(ident)
+                except ComfyBusy:
+                    entry = None
                 if stopping and (entry or time.monotonic() > stopping):
                     raise Cancelled("demande annulée")
                 if entry:
@@ -104,7 +128,7 @@ class Comfy:
         try:
             return opened.enter_context(connect(
                 f"ws{self.url.removeprefix('http')}/ws?clientId={client}", proxy=None,
-                open_timeout=5, close_timeout=1, max_size=None))
+                open_timeout=5, close_timeout=1, max_size=None, ping_interval=None))
         except (OSError, WebSocketException):
             return None
 
@@ -126,16 +150,20 @@ class Comfy:
             return None
         return socket
 
-    def file(self, entry: dict, node: str, kind: str = "images") -> bytes:
+    def files(self, entry: dict, node: str, kind: str = "images"):
         found = entry["outputs"].get(node, {}).get(kind)
         if not found:
             raise ComfyError(f"aucun fichier rendu par le nœud {node}")
-        fields = {key: found[0][key] for key in ("filename", "subfolder", "type")}
-        return self.call("view?" + urllib.parse.urlencode(fields))
+        for item in found:
+            fields = {key: item[key] for key in ("filename", "subfolder", "type")}
+            yield self.call("view?" + urllib.parse.urlencode(fields))
 
-    def free(self, limit: int = 1_000_000_000, timeout: float = 60):
-        """Décharge les modèles, vide le cache, et attend que la VRAM soit vraiment rendue."""
-        self.call("free", {"unload_models": True, "free_memory": True})
+    def file(self, entry: dict, node: str, kind: str = "images") -> bytes:
+        return next(self.files(entry, node, kind))
+
+    def free(self, limit: int = 1_000_000_000, timeout: float = 60, cache: bool = True):
+        """Décharge les modèles et attend que la VRAM soit vraiment rendue. `cache` : oublie aussi les résultats."""
+        self.call("free", {"unload_models": True, "free_memory": cache})
         end = time.monotonic() + timeout
         while (held := self.held()) > limit:
             if time.monotonic() > end:

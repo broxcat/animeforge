@@ -47,3 +47,50 @@ Même modèle et mêmes réglages, une image à la fois, modèle déjà chargé 
 - L'interface propose les surfaces de 832x480 (« 480p ») et de 1248x720 (« 720p »). Au-delà, le besoin annoncé de 13 Go ne suffit plus.
 - Temps annoncé sur le bouton Générer : 1,7 ou 3,4 s par image, plus 6 s si Anima n'est pas chargé. Essais réels de 4 images en 720p dans le navigateur : 14,3 s modèle chargé (13,6 annoncées), 20,8 s chargement compris (19,6 annoncées).
 - Français : 3 textes traduits mot à mot, même graine. En anglais, les éléments demandés sont là. En français, presque tout est perdu (écharpe, pluie, pêcheur, chat, couleur des cheveux). La fiche du modèle ne dit rien des langues.
+
+## Vidéo avec AniSora V3.2 (AF-07, 25/12/2026)
+
+ComfyUI v0.50.0, PyTorch 2.14.1 ROCm 7.2, RX 7900 XTX. 832x480, 65 images à 16 images/s, 8 étapes (3 HIGH, 5 LOW), CFG 1, shift 5, `uni_pc_bh2`. Images de départ : AF-06.
+
+Commande : `.venv/bin/python scripts/check-anisora.py /srv/projects/af07-anisora`
+
+Réglage mémoire définitif, vidéos calculées à la suite :
+
+| Vidéo | Graine | Temps total | Par étape | VRAM de la carte au plus haut | Repoussé en RAM par le pilote | RAM de ComfyUI au plus haut | Après la vidéo : VRAM, RAM |
+|---|---|---|---|---|---|---|---|
+| `1-toits` | 201 | 349 s | 30,0 s | 19,2 Go | 0 | 39,4 Go | 0,71 Go, 38,8 Go |
+| `3-gros-plan` | 203 | 279 s | 30,0 s | 19,2 Go | 0 | 38,8 Go | 0,71 Go, 38,8 Go |
+| `4-gare` | 204 | 280 s | 30,0 s | 19,2 Go | 0 | 38,8 Go | 0,71 Go, 38,8 Go |
+| `4-gare` refaite après déchargement complet | 204 | 363 s | 30,0 s | 19,2 Go | 0 | 39,5 Go | 0,71 Go, 38,8 Go |
+
+- Le calcul des 8 étapes prend 4 min ; le reste est du chargement et du décodage. À 17 images : environ 4 s par étape.
+- La 1re et la 4e lisent les modèles sur le disque : 70 à 85 s de plus. Entre deux vidéos d'une même série, les modèles restent en RAM (38,8 Go) ; le déchargement complet, à la fin de la série, la ramène à 2,4 Go.
+- Les 4 fichiers sont identiques à l'octet à ceux calculés avec l'ancien réglage mémoire.
+- Même graine : `4-gare` refaite après déchargement complet donne un fichier MP4 identique à l'octet. Un essai de 17 images reste identique après redémarrage de ComfyUI.
+- Débordement : lu 10 fois par seconde dans les compteurs du pilote pour ce processus (`drm-total-vram` moins `drm-resident-vram`). Ces compteurs voient bien ROCm : 19,2 Go demandés pour 19,3 Go occupés sur la carte.
+- Chargement lent : avec le cache de fichiers plein (52 Go sur 52), l'encodeur de texte se chargeait à environ 50 Mo/s et ComfyUI ne répondait plus. Cache vidé : 14 Go en 25 s environ.
+
+### Réglage mémoire de ComfyUI
+
+`MALLOC_MMAP_THRESHOLD_` et `MALLOC_TRIM_THRESHOLD_` à 1 Mo, dans le service : la libc rend les gros blocs au système dès leur libération.
+
+Même essai court (`4-gare`, 17 images, graine 204), 4 fois de suite sur un service neuf, avec déchargement complet entre deux :
+
+| | Ancien | Nouveau |
+|---|---|---|
+| Temps total | 96, 137, 140, **245 s** | 134, 103, 151, 122 s |
+| Par étape | 3,9 s | 3,9 s |
+| Calcul suspendu par le pilote | 0,006, 0,1, 2,7, **109 s** | 0,3 à 0,5 s |
+| RAM de ComfyUI au plus haut | 39,4 à 42,5 Go, en hausse | 39,4 Go |
+| RAM gardée après déchargement complet | 4,3, 17,8, 19,5, 19,7 Go | 2,3 à 2,4 Go |
+
+Sur 65 images, 4e vidéo de suite (`4-gare` refaite) : 443 s et 80 s de calcul suspendu avec l'ancien, 363 s et 4 s avec le nouveau.
+
+Contrepartie sur Anima, moyenne de 6 séries par réglage, en alternant : première image 21,5 s contre 18,8 s, image refaite après déchargement 12,4 s contre 8,9 s, images suivantes 3,5 s dans les deux cas. Les 4 images ont le même SHA-256.
+
+### Défauts vus sur les vidéos
+
+- `1-toits` : la course est lisible, visage et couleurs tiennent. Le faîtage de tuiles se change en terrasse plate en cours de plan. Un des deux pans de l'écharpe disparaît. Pieds et mains fondent dans les foulées rapides.
+- `3-gros-plan` : visage stable, clignement propre. Presque rien ne bouge jusqu'à l'image 40 environ, puis la bouche s'ouvre et une mèche se soulève d'un coup. La bouche mal placée vient de l'image clé. Les étoiles changent d'une image à l'autre.
+- `4-gare` : décor stable, herbe et écharpe animées. L'écharpe passe de deux pans à un, puis revient à deux. Tête et nuages presque immobiles. Visage petit, peu précis, dont l'expression varie. Couleurs un peu plus saturées à la fin.
+- Aucun scintillement notable de la luminosité sur les trois.

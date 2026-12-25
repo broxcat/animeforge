@@ -1,14 +1,18 @@
-"""Contrôle de la VRAM. Les compteurs du pilote couvrent toute la carte, autres containers compris.
+"""Contrôle de la VRAM et du cache des modèles.
+
+Les compteurs du pilote couvrent toute la carte, autres containers compris.
 
 Lecture seule : rien ici n'arrête un processus.
 """
 
+import os
 from dataclasses import dataclass
 from pathlib import Path
 
 from animeforge.engines.base import GpuLost
 
 DEVICE = Path("/sys/class/drm/renderD128/device")
+MODELS = Path("/srv/models")
 SPILL_TOLERANCE = 100_000_000
 
 
@@ -76,3 +80,21 @@ def check_spill(pid: int, model: str, read=read_vram, measure=spilled):
         raise VramShortage(
             f"{model} ne tient plus en VRAM : {gb(lost)} repoussés en RAM, {gb(read().free)} libres. "
             "Un autre programme a pris la carte.")
+
+
+def drop_file_cache(root: Path = MODELS):
+    """Retire de la RAM les copies en cache des fichiers de modèles. Les fichiers ne changent pas.
+
+    Ce cache compte dans la limite du container. Quand il la remplit, chaque allocation doit d'abord faire de la
+    place, et un chargement prend des minutes au lieu de secondes.
+    """
+    for path in root.rglob("*"):
+        if path.suffix in (".safetensors", ".gguf"):
+            try:
+                file = os.open(path, os.O_RDONLY)
+            except OSError:
+                continue
+            try:
+                os.posix_fadvise(file, 0, 0, os.POSIX_FADV_DONTNEED)
+            finally:
+                os.close(file)
