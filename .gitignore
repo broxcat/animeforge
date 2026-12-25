@@ -4,3 +4,59 @@ __pycache__/
 .pytest_cache/
 node_modules/
 src/animeforge/static/
+
+# Secrets
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa*
+id_ed25519*
+credentials.json
+/password
+
+# Bases et journaux
+*.db
+*.db-*
+*.sqlite
+*.sqlite3
+*.sqlite-*
+*.sqlite3-*
+*.log
+
+# Modèles
+*.safetensors
+*.gguf
+*.ckpt
+*.pt
+*.pth
+*.bin
+*.onnx
+*.part
+
+# Images, vidéos et sons
+*.png
+*.jpg
+*.jpeg
+*.webp
+*.gif
+*.mp4
+*.webm
+*.mov
+*.mkv
+*.wav
+*.mp3
+*.flac
+*.ogg
+*.m4a
+
+# Dossiers de travail, à la racine seulement
+/models/
+/projects/
+/captures/
+/renders/
+
+# Exception : les vignettes de l'interface
+!/web/public/vignettes/*.webp

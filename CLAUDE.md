@@ -47,6 +47,8 @@ https://trello.com/b/vvrYqm4N/animeforge : Backlog, Ready, In Progress, In Revie
 - Ne jamais demander un mot de passe ou un jeton : donner la commande à lancer.
 - Code simple, tests utiles, un commit par étape qui fonctionne, avec le numéro AF dans le message.
 - Travailler en tant que `forge`, jamais root : aucun fichier du projet ne doit appartenir à root.
+- GitHub (`origin`, dépôt privé) : après chaque commit dont les tests passent, envoyer `main`. Jamais de push forcé.
+- Jamais de modèle, de clip, de voix, de rendu ni de secret dans le dépôt. Seules images admises : les vignettes de l'interface, `web/public/vignettes/`.
 
 ## Commandes utiles
 
