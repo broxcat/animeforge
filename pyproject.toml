@@ -18,5 +18,8 @@ animeforge = "animeforge.cli:main"
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.package-data]
+animeforge = ["workflows/*.json"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]

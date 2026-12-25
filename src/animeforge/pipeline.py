@@ -170,7 +170,8 @@ class Pipeline:
             todo = [s for s in self._alive(ident, board) if self._needs_image(ident, s.id)]
             for shot in todo:
                 self._make(ident, "image", self.engines.image, build_prompt(board, shot), "png",
-                           shot.id, params=self._size())
+                           shot.id, params={"width": self.settings.image_width,
+                                            "height": self.settings.image_height})
             if not self._check_all(ident, board, "image") and not todo:
                 return
 

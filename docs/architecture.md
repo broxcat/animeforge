@@ -1,6 +1,6 @@
 # Architecture d'AnimeForge
 
-État au 25/12/2026 : le squelette tourne avec des moteurs simulés. ComfyUI et llama-server sont installés. Seul un petit modèle de test a été exécuté, par llama-server ; aucun modèle du rendu ne l'a encore été.
+État au 25/12/2026 : le squelette tourne avec des moteurs simulés. ComfyUI et llama-server sont installés. Anima produit des images clés par son connecteur (AF-06), qui n'est pas encore branché sur la chaîne de rendu. Aucun autre modèle du rendu n'a été exécuté.
 
 ## But
 
@@ -60,6 +60,14 @@ Chaque rôle a une interface Python (charger, produire, décharger) et deux vers
 - Tout est posé par `scripts/install-comfyui.sh`, que l'on peut relancer : le service ne redémarre que si quelque chose a changé.
 - `--offline`, d'après le code de la v0.50.0 : ajoute un en-tête qui interdit au navigateur de joindre un autre site, ne charge pas les nœuds partenaires (payants, distants) et refuse l'envoi vers le cloud de Comfy. L'option ne coupe pas le réseau du serveur Python lui-même : la preuve hors ligne reste à faire avec Internet coupé (AF-14).
 - Au repos, sans modèle, ComfyUI occupe 101 Mo de VRAM.
+
+## Images clés (AF-06)
+
+- `comfy.py` parle à l'API de ComfyUI : contrôle du workflow, exécution, récupération du fichier, déchargement. `engines/anima.py` est le moteur ; son workflow est `workflows/anima.json`.
+- Avant tout chargement, chaque nœud, entrée et fichier de modèle est comparé à `/object_info`. Une différence est refusée avec sa liste.
+- Images en 1248x720, au même format que la vidéo (832x480), qui les réduira.
+- Un préfixe de style est ajouté à chaque prompt. Avec CFG 1, un prompt négatif n'a aucun effet.
+- Mesures : `docs/mesures.md`, à refaire avec `scripts/check-anima.py`.
 
 ## llama.cpp (AF-04)
 

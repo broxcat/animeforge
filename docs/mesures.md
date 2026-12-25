@@ -20,3 +20,14 @@ Carte prise par un autre programme (essai avec un processus PyTorch de 24 à 25 
 - Avec contrôle : refus avant le chargement si la carte est déjà prise, arrêt à la requête suivante si elle est prise en cours de route.
 
 Ces chiffres ne disent rien de Qwen4-35B-A3B : à mesurer après AF-05.
+
+## Images clés avec Anima (AF-06, 25/12/2026)
+
+Anima Turbo v1.2, ComfyUI v0.50.0, RX 7900 XTX. 1248x720, 10 étapes, CFG 1, `euler`, `simple`.
+
+Commande : `.venv/bin/python scripts/check-anima.py /srv/projects/af06-anima`, pendant le téléchargement des autres modèles.
+
+- Temps : 8 à 13 s pour la première image, chargement compris, puis 3,4 s par image (une fois 6,8 s).
+- VRAM de la carte : 11,9 Go au plus haut, 0,37 Go après déchargement. Besoin annoncé dans le code : 13 Go.
+- Même graine : fichier PNG identique à l'octet, après déchargement du modèle et vidage du cache. Les 4 images sont aussi identiques d'un lancement du script à l'autre. Non testé après une mise à jour de ComfyUI, de PyTorch ou du pilote.
+- Le pilote rend la VRAM jusqu'à une demi-seconde après PyTorch : `Comfy.free()` attend qu'elle ne baisse plus.

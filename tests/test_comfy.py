@@ -1,0 +1,142 @@
+"""Connecteur ComfyUI et moteur Anima, avec un faux serveur."""
+
+import json
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+import pytest
+
+from animeforge import vram
+from animeforge.comfy import Comfy, ComfyError
+from animeforge.engines.anima import AnimaEngine
+from animeforge.engines.base import Job
+from animeforge.vram import VramShortage
+
+NODES = {
+    "UNETLoader": {"unet_name": [["anima-turbo-v1.2.safetensors"], {}], "weight_dtype": [["default"], {}]},
+    "CLIPLoader": {"clip_name": [["qwen_3_06b_base.safetensors"], {}],
+                   "type": ["COMBO", {"options": ["stable_diffusion"]}]},
+    "VAELoader": {"vae_name": [["qwen_image_vae.safetensors"]]},
+    "CLIPTextEncode": {"text": ["STRING", {}], "clip": ["CLIP", {}]},
+    "EmptyLatentImage": {k: ["INT", {}] for k in ("width", "height", "batch_size")},
+    "KSampler": {**{k: ["X", {}] for k in ("model", "positive", "negative", "latent_image", "seed", "steps",
+                                           "cfg", "denoise")},
+                 "sampler_name": [["euler"], {}], "scheduler": [["simple"], {}]},
+    "VAEDecode": {"samples": ["LATENT"], "vae": ["VAE"]},
+    "PreviewImage": {"images": ["IMAGE"]},
+}
+
+
+@pytest.fixture
+def server(tmp_path, monkeypatch):
+    class Handler(BaseHTTPRequestHandler):
+        def reply(self, body, code=200):
+            data = body if isinstance(body, bytes) else json.dumps(body).encode()
+            self.send_response(code)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def do_GET(self):
+            path = self.path.removeprefix("/api/")
+            if path.startswith("object_info/"):
+                kind = path.split("/")[1]
+                inputs = {"required": state.nodes.get(kind), "optional": {"device": [["default"], {}]}}
+                self.reply({kind: {"input": inputs}} if kind in state.nodes else {})
+            elif path.startswith("history/"):
+                state.polls += 1
+                messages = [["execution_error", {"node_type": "KSampler", "exception_message": "mémoire"}]]
+                status = {"status_str": "error" if state.fail else "success", "messages": messages}
+                outputs = {"output": {"images": [{"filename": "a b.png", "subfolder": "", "type": "temp"}]}}
+                self.reply({"id-1": {"status": status, "outputs": outputs}} if state.polls > 1 else {})
+            elif path.startswith("view?"):
+                self.reply(path.encode())
+            else:
+                self.reply({"devices": [{"torch_vram_total": state.held}]})
+
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            state.posts.append((self.path, body))
+            if self.path == "/api/free" and state.frees:
+                state.held = 0
+            self.reply({"prompt_id": "id-1"})
+
+        def log_message(self, *args):
+            pass
+
+    state = HTTPServer(("127.0.0.1", 0), Handler)
+    state.nodes = {k: dict(v) for k, v in NODES.items()}
+    state.polls, state.fail, state.posts, state.held, state.frees = 0, False, [], 5 * 10**9, True
+    threading.Thread(target=state.serve_forever, daemon=True).start()
+    (tmp_path / "mem_info_vram_total").write_text(str(24 * 10**9))
+    (tmp_path / "mem_info_vram_used").write_text("0")
+    monkeypatch.setattr(vram.read_vram, "__defaults__", (tmp_path,))
+    yield state
+    state.shutdown()
+    state.server_close()
+
+
+@pytest.fixture
+def engine(server):
+    return AnimaEngine(Comfy(f"http://127.0.0.1:{server.server_port}"))
+
+
+def job(tmp_path, seed=7):
+    return Job("image", "a girl", seed, tmp_path / "out.png", params={"width": 832, "height": 480})
+
+
+def test_image_is_requested_and_written(engine, server, tmp_path):
+    engine.load()
+    engine.run(job(tmp_path))
+    sent = server.posts[0][1]["prompt"]
+    assert sent["sampler"]["inputs"]["seed"] == 7
+    assert sent["positive"]["inputs"]["text"].endswith("safe, anime screenshot, a girl")
+    assert (sent["latent"]["inputs"]["width"], sent["latent"]["inputs"]["height"]) == (832, 480)
+    assert (tmp_path / "out.png").read_bytes() == b"view?filename=a+b.png&subfolder=&type=temp"
+    assert engine.workflow["positive"]["inputs"]["text"] == ""  # le modèle de départ n'est pas modifié
+
+
+def test_load_reports_every_mismatch(engine, server):
+    del server.nodes["VAEDecode"]
+    server.nodes["UNETLoader"]["unet_name"] = [["autre.safetensors"], {}]
+    server.nodes["KSampler"]["nouveau"] = ["INT", {}]
+    del server.nodes["EmptyLatentImage"]["batch_size"]
+    with pytest.raises(ComfyError) as error:
+        engine.load()
+    for text in ("nœud VAEDecode inconnu", "anima-turbo-v1.2.safetensors n'est pas proposé",
+                 "entrée nouveau absente", "entrée batch_size inconnue"):
+        assert text in str(error.value)
+
+
+def test_load_needs_free_vram(engine, tmp_path):
+    (tmp_path / "mem_info_vram_used").write_text(str(20 * 10**9))
+    with pytest.raises(VramShortage, match="4,0 Go libres"):
+        engine.load()
+
+
+def test_failure_in_comfyui_is_reported(engine, server, tmp_path):
+    server.fail = True
+    with pytest.raises(ComfyError, match="KSampler : mémoire"):
+        engine.run(job(tmp_path))
+    assert not (tmp_path / "out.png").exists()
+
+
+def test_unload_waits_for_the_vram(engine, server):
+    engine.unload()
+    assert server.posts == [("/api/free", {"unload_models": True, "free_memory": True})]
+    server.held, server.frees = 5 * 10**9, False
+    with pytest.raises(ComfyError, match="garde 5.0 Go"):
+        engine.comfy.free(timeout=0.3)
+
+
+def test_unload_waits_for_the_driver_too(engine, monkeypatch):
+    readings = iter([11, 3, 1, 1])
+    monkeypatch.setattr("animeforge.comfy.read_vram", lambda: vram.Vram(24, next(readings)))
+    monkeypatch.setattr("animeforge.comfy.time.sleep", lambda seconds: None)
+    engine.unload()
+    assert next(readings, None) is None
+
+
+def test_stopped_comfyui_is_explained():
+    with pytest.raises(ComfyError, match="systemctl status comfyui"):
+        Comfy("http://127.0.0.1:9").json("system_stats")

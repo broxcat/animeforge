@@ -18,6 +18,9 @@ class Settings:
     llama_port: int = 8190
     width: int = 832
     height: int = 480
+    # Images clés plus fines que la vidéo, même format : Anima est à l'aise vers un mégapixel.
+    image_width: int = 1248
+    image_height: int = 720
     final_width: int = 1920
     final_height: int = 1080
     qc_threshold: float = 0.7
