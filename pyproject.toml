@@ -10,7 +10,8 @@ requires-python = ">=3.12"
 dependencies = ["fastapi", "pillow>=12", "pydantic>=2", "uvicorn", "websockets>=15"]
 
 [project.optional-dependencies]
-dev = ["httpx", "pytest"]
+# Playwright 1.66.1 attend Chromium 1260, déjà présent. Changer de version oblige à télécharger un autre navigateur.
+dev = ["httpx", "playwright==1.66.1", "pytest"]
 
 [project.scripts]
 animeforge = "animeforge.cli:main"

@@ -15,7 +15,7 @@ export ANIMEFORGE_PROJECTS=$E/projets ANIMEFORGE_GPU_LOCK=$E/gpu.lock ANIMEFORGE
 
 - L'interface doit être compilée avant l'essai : `web/` vers `src/animeforge/static/`.
 - Un essai avec les vrais modèles demande un créneau à moteurs.
-- Chromium est dans `~/.cache/ms-playwright/`. La bibliothèque Playwright n'est pas installée dans le projet : l'ajouter demande l'accord de Lucas.
+- Navigateur : Playwright 1.66.1 (dépendance de test, `.[dev]`) avec le Chromium 1260 de `~/.cache/ms-playwright/`. Les deux vont ensemble : ne pas changer l'un sans l'autre. Sur une autre machine : `.venv/bin/playwright install chromium`.
 
 ## 1. Carte
 
