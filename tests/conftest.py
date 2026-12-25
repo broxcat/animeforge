@@ -9,6 +9,7 @@ from animeforge.pipeline import Pipeline
 @pytest.fixture
 def settings(tmp_path):
     return Settings(projects_dir=tmp_path / "projects", gpu_lock=tmp_path / "gpu.lock",
+                    password_file=tmp_path / "password",
                     width=208, height=120, image_width=208, image_height=120, final_width=320, final_height=180)
 
 

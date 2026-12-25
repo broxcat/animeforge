@@ -11,6 +11,9 @@ from animeforge.engines.base import Engine, Job, Result
 STYLE = "masterpiece, best quality, score_7, safe, anime screenshot, "
 
 
+LEFTOVER = 1_000_000_000
+
+
 class AnimaEngine(Engine):
     model = "anima-turbo-v1.2"
     needed = 13_000_000_000  # mesuré : docs/mesures.md
@@ -22,6 +25,8 @@ class AnimaEngine(Engine):
     def load(self):
         """ComfyUI charge le modèle à la première image : ici, on vérifie que ce sera possible."""
         self.comfy.check(self.workflow)
+        if self.comfy.held() > LEFTOVER:
+            self.comfy.free()  # reste d'un AnimeForge arrêté net : ce n'est pas un autre programme
         vram.require_vram(self.needed, self.model)
 
     def unload(self):
@@ -35,6 +40,6 @@ class AnimaEngine(Engine):
         return workflow
 
     def run(self, job: Job) -> Result:
-        entry = self.comfy.run(self.build(job))
+        entry = self.comfy.run(self.build(job), job.progress, job.cancelled)
         job.out.write_bytes(self.comfy.file(entry, "output"))
         return Result()

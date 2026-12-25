@@ -1,6 +1,7 @@
-"""Commande `animeforge`. Seuls les moteurs simulés existent pour l'instant."""
+"""Commande `animeforge`. Le rendu de films est encore simulé ; l'interface web utilise Anima."""
 
 import argparse
+import getpass
 import sys
 from contextlib import closing
 
@@ -10,6 +11,8 @@ from animeforge.engines.fake import fake_engines
 from animeforge.gpu import GpuBusy
 from animeforge.pipeline import SHOT_STEPS, Pipeline, PipelineError
 
+NO_PASSWORD = 78  # EX_CONFIG : systemd ne relance pas en boucle
+
 
 def demo_score(job) -> float:
     """Refuse la première vidéo du deuxième plan, pour montrer le contrôle qualité."""
@@ -17,7 +20,7 @@ def demo_score(job) -> float:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="animeforge", description="Moteurs simulés uniquement.")
+    parser = argparse.ArgumentParser(prog="animeforge", description="Studio d'animation anime local.")
     commands = parser.add_subparsers(dest="command", required=True)
     demo = commands.add_parser("demo", help="produire un film factice de 3 plans")
     demo.add_argument("--idea", default="Retrouvailles sur les toits")
@@ -29,8 +32,11 @@ def build_parser() -> argparse.ArgumentParser:
     redo.add_argument("--from", dest="first", choices=SHOT_STEPS[:3], default="image")
     status = commands.add_parser("status", help="lister les projets, ou les prises d'un projet")
     status.add_argument("project", nargs="?")
-    serve = commands.add_parser("serve", help="lancer l'API sur 127.0.0.1")
-    serve.add_argument("--port", type=int, default=8000)
+    serve = commands.add_parser("serve", help="lancer l'interface web sur le réseau local")
+    serve.add_argument("--host", default="0.0.0.0")
+    serve.add_argument("--port", type=int, default=Settings.web_port)
+    serve.add_argument("--simulate", action="store_true", help="moteur d'images simulé, sans GPU")
+    commands.add_parser("password", help="choisir le mot de passe de l'interface web")
     return parser
 
 
@@ -51,16 +57,52 @@ def show_status(db: Database, ident: str | None):
         print(f"ÉCHEC {f['shot'] or 'scène'}, étape {f['step']} : {f['error']}")
 
 
+def choose_password(settings: Settings) -> int:
+    """Le mot de passe n'est ni affiché, ni passé en argument, ni gardé en clair."""
+    from animeforge.auth import MIN_LENGTH, Password, PasswordError
+
+    try:
+        first = getpass.getpass(f"Nouveau mot de passe ({MIN_LENGTH} caractères au moins) : ")
+        if first != getpass.getpass("Encore une fois : "):
+            print("Les deux saisies sont différentes. Rien n'a changé.", file=sys.stderr)
+            return 1
+        Password(settings.password_file).save(first)
+    except PasswordError as error:
+        print(error, file=sys.stderr)
+        return 1
+    except (EOFError, KeyboardInterrupt):
+        print("\nAnnulé. Rien n'a changé.", file=sys.stderr)
+        return 1
+    print("Mot de passe enregistré. Les sessions ouvertes sont fermées.")
+    return 0
+
+
+def serve_web(settings: Settings, args) -> int:
+    import logging
+
+    import uvicorn
+
+    from animeforge.api import create_app
+    from animeforge.auth import Password
+
+    if not Password(settings.password_file).exists():
+        print("Aucun mot de passe : le service ne démarre pas. Lance d'abord : animeforge password", file=sys.stderr)
+        return NO_PASSWORD
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s %(message)s")
+    engine = fake_engines().image if args.simulate else None
+    # proxy_headers : l'adresse du visiteur vient de la connexion, jamais d'un en-tête qu'il écrirait lui-même.
+    uvicorn.run(create_app(settings, engine), host=args.host, port=args.port, proxy_headers=False,
+                server_header=False, access_log=False, timeout_graceful_shutdown=3)
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     settings = Settings()
     if args.command == "serve":
-        import uvicorn
-
-        from animeforge.api import create_app
-
-        uvicorn.run(create_app(settings), host="127.0.0.1", port=args.port)
-        return 0
+        return serve_web(settings, args)
+    if args.command == "password":
+        return choose_password(settings)
     try:
         with closing(Database(settings.db_path)) as db:
             pipeline = Pipeline(settings, db, fake_engines(score=demo_score),

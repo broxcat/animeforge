@@ -36,6 +36,44 @@ CREATE TABLE IF NOT EXISTS failures (   -- plans en échec au dernier passage
     error TEXT NOT NULL,
     PRIMARY KEY (project, shot)
 );
+CREATE TABLE IF NOT EXISTS media (      -- créations et imports de l'interface, et file d'attente
+    seq INTEGER PRIMARY KEY,
+    id TEXT NOT NULL UNIQUE,
+    project TEXT NOT NULL REFERENCES projects(id),
+    origin TEXT NOT NULL,               -- creation ou import
+    kind TEXT NOT NULL,                 -- image ; video avec le lot B
+    status TEXT NOT NULL,               -- queued, running, done, failed
+    batch TEXT NOT NULL,                -- images demandées ensemble
+    title TEXT NOT NULL DEFAULT '',
+    prompt TEXT NOT NULL DEFAULT '',    -- texte saisi, personnages cités par identifiant
+    full_prompt TEXT NOT NULL DEFAULT '', -- texte envoyé au modèle, descriptions insérées
+    model TEXT NOT NULL DEFAULT '',
+    ratio TEXT NOT NULL DEFAULT '',
+    resolution TEXT NOT NULL DEFAULT '',
+    width INTEGER NOT NULL,
+    height INTEGER NOT NULL,
+    seed INTEGER,
+    ext TEXT NOT NULL DEFAULT 'png',
+    favorite INTEGER NOT NULL DEFAULT 0,
+    error TEXT,
+    seconds REAL,                       -- temps de calcul
+    created REAL NOT NULL,
+    finished REAL
+);
+CREATE INDEX IF NOT EXISTS media_project ON media (project, seq);
+CREATE INDEX IF NOT EXISTS media_status ON media (status);
+CREATE TABLE IF NOT EXISTS characters (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    description TEXT NOT NULL,
+    portrait TEXT,                      -- identifiant d'un média, s'il existe encore
+    created REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS sessions (
+    digest TEXT PRIMARY KEY,
+    tag TEXT NOT NULL,
+    created REAL NOT NULL
+);
 """
 
 
@@ -47,10 +85,10 @@ class Database:
         self.conn.execute("PRAGMA foreign_keys = ON")
         self.conn.executescript(SCHEMA)
         # Bases créées avant l'ajout de ces colonnes.
-        known = {row["name"] for row in self.conn.execute("PRAGMA table_info(takes)")}
-        for name, kind in (("cause", "TEXT"), ("source", "INTEGER REFERENCES takes(id)")):
-            if name not in known:
-                self.conn.execute(f"ALTER TABLE takes ADD COLUMN {name} {kind}")
+        for table, name, kind in (("takes", "cause", "TEXT"), ("takes", "source", "INTEGER REFERENCES takes(id)"),
+                                  ("projects", "name", "TEXT")):
+            if name not in {row["name"] for row in self.conn.execute(f"PRAGMA table_info({table})")}:
+                self.conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {kind}")
 
     def close(self):
         self.conn.close()

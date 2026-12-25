@@ -1,0 +1,195 @@
+/** Créations et imports : actions, tuile, état en cours, vue agrandie. */
+import {
+  ChevronLeft, ChevronRight, Dices, Download, Ellipsis, FolderInput, LoaderCircle, Pencil, Play, Quote, RefreshCw, RotateCcw, Star, Trash2,
+  TriangleAlert, UserPlus, X,
+} from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { call, download, emit, fileUrl, received, seconds, thumbUrl, titleOf, type Media } from "../api";
+import { useStore } from "../store";
+import { CharacterDialog } from "./CharacterDialog";
+import { focusBar } from "./CreationBar";
+import { PromptText } from "./PromptInput";
+import { Confirm, cx, Dialog, Menu, Popover } from "./ui";
+
+/** Actions sur un média, et boîtes de dialogue à afficher avec. */
+export function useMediaActions(after?: { redone?: (m: Media) => void; reused?: () => void }) {
+  const { attempt, notify, setDraft, projects } = useStore();
+  const [moving, setMoving] = useState<string[]>();
+  const [deleting, setDeleting] = useState<string[]>();
+  const [portrait, setPortrait] = useState<Media>();
+
+  const redo = (m: Media, same_seed: boolean) => attempt(async () => {
+    const { items } = await call<{ items: Media[] }>("POST", `media/${m.id}/redo`, { same_seed });
+    emit("added", received(items));
+    notify(same_seed ? "Même image relancée, avec la même graine." : "Variante lancée, avec une nouvelle graine.");
+    after?.redone?.(items[0]);
+  });
+  const load = (m: Media, seed: number | null) => {
+    setDraft({ prompt: m.prompt, model: m.model, resolution: m.resolution, ratio: m.ratio, seed });
+    after?.reused?.();
+    focusBar();
+  };
+  const actions = {
+    favorite: (m: Media) => attempt(async () => emit("media", received([await call<Media>("PATCH", `media/${m.id}`, { favorite: !m.favorite })]))),
+    download: (m: Media) => download([m.id]),
+    vary: (m: Media) => redo(m, false),
+    same: (m: Media) => redo(m, true),
+    reuse: (m: Media) => load(m, null),
+    edit: (m: Media) => load(m, m.seed),
+    cancel: (m: Media) => attempt(() => call("POST", `media/${m.id}/cancel`)),
+    retry: (m: Media) => attempt(() => call("POST", `media/${m.id}/retry`)),
+    move: setMoving, remove: setDeleting, portrait: setPortrait,
+  };
+  const dialogs = <>
+    {moving && <Dialog title={moving.length > 1 ? `Déplacer ${moving.length} éléments` : "Déplacer vers"} onClose={() => setMoving(undefined)}>
+      <div className="move-list">{projects.map((p) => <button key={p.id} type="button" className="project-row" onClick={() => attempt(async () => {
+        const { items } = await call<{ items: Media[] }>("POST", "media/move", { ids: moving, project: p.id });
+        emit("media", received(items));
+        setMoving(undefined);
+        notify(`Déplacé dans « ${p.name} ».`);
+      })}><Cover project={p} /><span>{p.name}</span></button>)}</div>
+    </Dialog>}
+    {deleting && <Confirm title={deleting.length > 1 ? `Supprimer ${deleting.length} éléments ?` : "Supprimer cette image ?"}
+      text="Les fichiers sont effacés du disque. Cette action est définitive." action="Supprimer" onClose={() => setDeleting(undefined)}
+      onConfirm={() => attempt(async () => { await call("POST", "media/delete", { ids: deleting }); emit("removed", deleting); })} />}
+    {portrait && <CharacterDialog initial={{ portrait: portrait.id }} onClose={() => setPortrait(undefined)} />}
+  </>;
+  return { ...actions, dialogs };
+}
+export type MediaActions = ReturnType<typeof useMediaActions>;
+
+export const Cover = ({ project }: { project: { cover: string | null; name: string } }) => project.cover
+  ? <img className="project-cover" src={thumbUrl(project.cover)} alt="" /> : <i className="project-cover" aria-hidden>{project.name.slice(0, 1).toUpperCase()}</i>;
+
+export function MoreMenu({ m, actions, className = "icon-button" }: { m: Media; actions: MediaActions; className?: string }) {
+  const made = m.origin === "creation";
+  return <Popover className={className} label="Autres actions" width={270} button={<Ellipsis size={17} aria-hidden />}>
+    {(close) => <Menu label="Actions" close={close} items={[
+      made && { id: "vary", label: "Varier", note: "Nouvelle graine", icon: Dices, run: () => actions.vary(m) },
+      made && { id: "same", label: "Refaire avec la même graine", icon: RefreshCw, run: () => actions.same(m) },
+      { id: "download", label: "Télécharger", icon: Download, run: () => actions.download(m) },
+      { id: "move", label: "Déplacer vers un projet", icon: FolderInput, run: () => actions.move([m.id]) },
+      { id: "portrait", label: "Créer un personnage", note: "Avec cette image comme portrait", icon: UserPlus, run: () => actions.portrait(m) },
+      { id: "remove", label: "Supprimer", icon: Trash2, danger: true, run: () => actions.remove([m.id]) },
+    ]} />}
+  </Popover>;
+}
+
+export const FavoriteButton = ({ m, actions, className = "icon-button" }: { m: Media; actions: MediaActions; className?: string }) =>
+  <button type="button" className={cx(className, m.favorite && "on")} aria-pressed={m.favorite} aria-label="Favori" title="Favori"
+    onClick={(e) => { e.stopPropagation(); actions.favorite(m); }}><Star size={17} fill={m.favorite ? "currentColor" : "none"} aria-hidden /></button>;
+
+function Elapsed({ m }: { m: Media }) {
+  const [, tick] = useState(0);
+  useEffect(() => { const t = setInterval(() => tick((n) => n + 1), 500); return () => clearInterval(t); }, []);
+  return <>{seconds((m.live?.elapsed ?? 0) + (performance.now() - (m.receivedAt ?? performance.now())) / 1000)}</>;
+}
+
+/** Ce qui occupe la place d'une création tant qu'elle n'est pas finie. */
+export function Pending({ m, actions }: { m: Media; actions: MediaActions }) {
+  if (m.status === "failed") return <div className="pending failed">
+    <TriangleAlert size={20} aria-hidden /><p>{m.error}</p>
+    <div><button type="button" className="button small" onClick={() => actions.retry(m)}><RotateCcw size={14} aria-hidden />Réessayer</button>
+      <button type="button" className="icon-button" aria-label="Supprimer" title="Supprimer" onClick={() => actions.remove([m.id])}><Trash2 size={16} /></button></div>
+  </div>;
+  const live = m.status === "running" ? m.live : undefined;
+  const percent = live?.max ? Math.round(100 * live.value / live.max) : 0;
+  return <div className={cx("pending", live && "running")}>
+    <div className="pending-text">{live && <LoaderCircle size={18} className="spin" aria-hidden />}
+      <b>{live ? live.step : "En attente"}{live && live.max > 0 && live.value < live.max ? ` ${live.value}/${live.max}` : ""}</b>
+      <span>{live ? <Elapsed m={m} /> : "Son tour arrive"}</span></div>
+    <div className="progress" role="progressbar" aria-label="Progression" aria-valuenow={percent} aria-valuemin={0} aria-valuemax={100}><i style={{ width: `${percent}%` }} /></div>
+    <button type="button" className="button small" disabled={live?.step === "Annulation"} onClick={() => actions.cancel(m)}>Annuler</button>
+  </div>;
+}
+
+/** Tuile d'une grille ou d'un mur. */
+export function Tile({ m, actions, onOpen, style, selected, onSelect }: {
+  m: Media; actions: MediaActions; onOpen: () => void; style?: React.CSSProperties; selected?: boolean; onSelect?: () => void;
+}) {
+  if (m.status !== "done") return <article className="tile" style={style}><Pending m={m} actions={actions} /></article>;
+  return <article className={cx("tile", selected && "selected")} style={style}>
+    <button type="button" className="tile-open" aria-label={onSelect ? `Sélectionner : ${titleOf(m)}` : `Agrandir : ${titleOf(m)}`} aria-pressed={onSelect ? !!selected : undefined} onClick={onSelect ?? onOpen}>
+      <img src={thumbUrl(m.id)} alt={titleOf(m)} loading="lazy" width={m.width} height={m.height} /></button>
+    {m.kind === "video" && <Play className="tile-play" size={16} aria-hidden />}
+    {onSelect ? <i className="check" aria-hidden /> : <div className="tile-over">
+      <span className="tile-title">{titleOf(m)}</span>
+      <FavoriteButton m={m} actions={actions} className="icon-button glass" />
+      <MoreMenu m={m} actions={actions} className="icon-button glass" />
+    </div>}
+    {m.favorite && <Star className="tile-star" size={14} fill="currentColor" aria-label="Favori" />}
+  </article>;
+}
+
+/** Texte, type, modèle et format : les mêmes informations dans la liste et la vue agrandie. */
+export function Details({ m, children, full }: { m: Media; children?: ReactNode; full?: boolean }) {
+  const { studio, projects } = useStore();
+  const model = studio.models.find((x) => x.id === m.model)?.name ?? m.model;
+  return <div className="details">
+    <div className="details-text">{m.prompt ? <PromptText text={m.prompt} /> : <span>{m.title}</span>}</div>
+    <p className="facts">{[m.origin === "import" ? "Image importée" : "Image", model, m.ratio, `${m.width}×${m.height}`].filter(Boolean).map((f) => <span key={f}>{f}</span>)}</p>
+    {full && <dl>
+      {m.seed !== null && <><dt>Graine</dt><dd>{m.seed}</dd></>}
+      {m.seconds !== null && <><dt>Temps de calcul</dt><dd>{m.seconds.toLocaleString("fr-FR", { maximumFractionDigits: 1 })} s</dd></>}
+      <dt>Projet</dt><dd>{projects.find((p) => p.id === m.project)?.name}</dd>
+      <dt>Date</dt><dd>{new Date(m.created * 1000).toLocaleString("fr-FR", { dateStyle: "medium", timeStyle: "short" })}</dd>
+    </dl>}
+    {children}
+  </div>;
+}
+
+export function EditButtons({ m, actions }: { m: Media; actions: MediaActions }) {
+  if (m.origin !== "creation") return null;
+  return <div className="edit-buttons">
+    <button type="button" className="button" title="Remet le texte, les réglages et la graine dans la barre" onClick={() => actions.edit(m)}><Pencil size={15} aria-hidden />Modifier</button>
+    <button type="button" className="button" title="Nouvelle image, avec une autre graine" onClick={() => actions.vary(m)}><RefreshCw size={15} aria-hidden />Refaire</button>
+  </div>;
+}
+
+export function Viewer({ items, id, setId, actions }: { items: Media[]; id: string; setId: (id: string | null) => void; actions: MediaActions }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const done = items.filter((m) => m.status === "done");
+  const at = done.findIndex((m) => m.id === id);
+  const lastAt = useRef(at);
+  if (at >= 0) lastAt.current = at;
+  const m = done[at];
+  const step = (n: number) => { const next = done[at + n]; if (next) setId(next.id); };
+
+  useEffect(() => { const d = ref.current; d?.showModal(); return () => d?.close(); }, []);
+  useEffect(() => { // image supprimée ou déplacée : passer à sa voisine
+    if (at < 0) setId((done[lastAt.current] ?? done[lastAt.current - 1])?.id ?? null);
+  }, [at]); // eslint-disable-line
+  useEffect(() => { for (const n of [done[at + 1], done[at - 1]]) if (n) new Image().src = fileUrl(n); }, [at]); // eslint-disable-line
+
+  return createPortal(<dialog ref={ref} className="viewer" aria-label="Vue agrandie"
+    onCancel={(e) => { if (e.target === ref.current) { e.preventDefault(); setId(null); } }}
+    onKeyDown={(e) => {
+      if ((e.target as Element).closest(".popover, .dialog")) return;
+      if (e.key === "ArrowLeft") step(-1);
+      if (e.key === "ArrowRight") step(1);
+    }}>
+    {m && <>
+      <div className="viewer-stage">
+        <img key={m.id} src={fileUrl(m)} alt={titleOf(m)} width={m.width} height={m.height} />
+        <button type="button" className="icon-button glass previous" aria-label="Image précédente" disabled={at === 0} onClick={() => step(-1)}><ChevronLeft size={20} /></button>
+        <button type="button" className="icon-button glass next" aria-label="Image suivante" disabled={at === done.length - 1} onClick={() => step(1)}><ChevronRight size={20} /></button>
+      </div>
+      <aside>
+        <header>
+          <FavoriteButton m={m} actions={actions} />
+          <button type="button" className="icon-button" aria-label="Télécharger" title="Télécharger" onClick={() => actions.download(m)}><Download size={17} /></button>
+          <MoreMenu m={m} actions={actions} />
+          <button type="button" className="icon-button close" aria-label="Fermer" title="Fermer" autoFocus onClick={() => setId(null)}><X size={18} /></button>
+        </header>
+        <Details m={m} full />
+        {m.origin === "creation" && <div className="viewer-actions">
+          <button type="button" className="button primary" onClick={() => actions.vary(m)}><Dices size={16} aria-hidden />Varier</button>
+          <button type="button" className="button" onClick={() => actions.same(m)}><RefreshCw size={16} aria-hidden />Refaire avec la même graine</button>
+          <div><button type="button" className="button" title="Texte, réglages et graine" onClick={() => actions.edit(m)}><Pencil size={15} aria-hidden />Modifier</button>
+            <button type="button" className="button" title="Texte et réglages, graine au hasard" onClick={() => actions.reuse(m)}><Quote size={15} aria-hidden />Réutiliser</button></div>
+        </div>}
+      </aside>
+    </>}
+  </dialog>, document.body);
+}

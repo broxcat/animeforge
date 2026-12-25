@@ -57,11 +57,14 @@ python3 -m venv .venv && .venv/bin/pip install -e '.[dev]'   # installer
 .venv/bin/animeforge resume PROJET                           # reprendre un rendu coupé
 .venv/bin/animeforge redo PROJET PLAN --from image           # refaire un plan (voice, image, video)
 .venv/bin/animeforge status [PROJET]                         # projets, ou prises d'un projet
-.venv/bin/animeforge serve                                   # API sur 127.0.0.1:8000
+.venv/bin/animeforge password                                # choisir le mot de passe de l'interface web
+.venv/bin/animeforge serve                                   # interface web, port 8080 (--simulate : sans GPU)
+scripts/install-web.sh                                       # compiler l'interface et poser le service
 scripts/install-comfyui.sh                                   # installer ou réparer ComfyUI
 scripts/install-llamacpp.sh                                  # compiler ou réparer llama-server
 .venv/bin/python scripts/check-llama.py MODELE.gguf GO       # mesurer llama-server sur la carte
 systemctl status comfyui ; journalctl -u comfyui             # état et journal de ComfyUI
+systemctl status animeforge-web ; journalctl -u animeforge-web # état et journal de l'interface
 ```
 
-`ANIMEFORGE_PROJECTS` et `ANIMEFORGE_GPU_LOCK` changent le dossier des projets et le verrou.
+`ANIMEFORGE_PROJECTS`, `ANIMEFORGE_GPU_LOCK` et `ANIMEFORGE_PASSWORD_FILE` changent le dossier des projets, le verrou et le fichier du mot de passe.

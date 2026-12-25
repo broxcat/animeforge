@@ -5,7 +5,13 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
+from contextlib import ExitStack
 
+from websockets.exceptions import WebSocketException
+from websockets.sync.client import connect
+
+from animeforge.engines.base import Cancelled
 from animeforge.vram import read_vram
 
 _http = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -13,6 +19,10 @@ _http = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 class ComfyError(RuntimeError):
     pass
+
+
+class ComfyDown(ComfyError):
+    """ComfyUI ne répond pas : la panne toucherait toutes les demandes."""
 
 
 class Comfy:
@@ -29,7 +39,7 @@ class Comfy:
             raise ComfyError(f"ComfyUI refuse {path} ({error.code}) : "
                              f"{error.read().decode(errors='replace')[:800]}") from error
         except OSError as error:
-            raise ComfyError(f"ComfyUI ne répond pas ({error}) : systemctl status comfyui") from error
+            raise ComfyDown(f"ComfyUI ne répond pas ({error}) : systemctl status comfyui") from error
 
     def json(self, path: str, body: dict | None = None):
         return json.loads(self.call(path, body))
@@ -57,21 +67,64 @@ class Comfy:
         if problems:
             raise ComfyError("workflow refusé :\n" + "\n".join(problems))
 
-    def run(self, workflow: dict) -> dict:
-        """Exécute un workflow et rend son historique."""
-        ident = self.json("prompt", {"prompt": workflow})["prompt_id"]
-        limit = time.monotonic() + self.timeout
-        while time.monotonic() < limit:
-            entry = self.json(f"history/{ident}").get(ident)
-            if entry:
-                if entry["status"]["status_str"] == "success":
-                    return entry
-                errors = [data for kind, data in entry["status"]["messages"] if kind == "execution_error"]
-                detail = f"{errors[0]['node_type']} : {errors[0]['exception_message']}" if errors else entry["status"]
-                raise ComfyError(f"échec dans ComfyUI, {detail}")
-            time.sleep(0.2)
-        self.call("interrupt", {"prompt_id": ident})
-        raise ComfyError(f"ComfyUI n'a pas fini en {self.timeout:g} s")
+    def run(self, workflow: dict, progress=None, cancelled=None) -> dict:
+        """Exécute un workflow et rend son historique. `progress` reçoit les pas de calcul faits et prévus."""
+        client = uuid.uuid4().hex
+        with ExitStack() as opened:
+            socket = self._listen(client, opened) if progress else None
+            ident = self.json("prompt", {"prompt": workflow, "client_id": client})["prompt_id"]
+            limit = time.monotonic() + self.timeout
+            stopping = None
+            while time.monotonic() < limit:
+                entry = self.json(f"history/{ident}").get(ident)
+                if stopping and (entry or time.monotonic() > stopping):
+                    raise Cancelled("demande annulée")
+                if entry:
+                    return self._finished(entry)
+                if not stopping and cancelled and cancelled():
+                    self.call(f"jobs/{ident}/cancel", {})
+                    stopping = time.monotonic() + 30
+                if socket:
+                    socket = self._follow(socket, ident, progress)
+                else:
+                    time.sleep(0.2)
+            self.call("interrupt", {"prompt_id": ident})
+            raise ComfyError(f"ComfyUI n'a pas fini en {self.timeout:g} s")
+
+    @staticmethod
+    def _finished(entry: dict) -> dict:
+        if entry["status"]["status_str"] == "success":
+            return entry
+        errors = [data for kind, data in entry["status"]["messages"] if kind == "execution_error"]
+        detail = f"{errors[0]['node_type']} : {errors[0]['exception_message']}" if errors else entry["status"]
+        raise ComfyError(f"échec dans ComfyUI, {detail}")
+
+    def _listen(self, client: str, opened: ExitStack):
+        """La progression est un confort : sans WebSocket, le calcul se fait quand même."""
+        try:
+            return opened.enter_context(connect(
+                f"ws{self.url.removeprefix('http')}/ws?clientId={client}", proxy=None,
+                open_timeout=5, close_timeout=1, max_size=None))
+        except (OSError, WebSocketException):
+            return None
+
+    @staticmethod
+    def _follow(socket, ident: str, progress):
+        """Lit les messages pendant 0,2 s. Rend None si la connexion est perdue."""
+        end = time.monotonic() + 0.2
+        try:
+            while (left := end - time.monotonic()) > 0:
+                message = socket.recv(timeout=left)
+                if isinstance(message, str):
+                    event = json.loads(message)
+                    data = event.get("data") or {}
+                    if event.get("type") == "progress" and data.get("prompt_id") == ident:
+                        progress(data["value"], data["max"])
+        except TimeoutError:
+            pass
+        except (OSError, WebSocketException):
+            return None
+        return socket
 
     def file(self, entry: dict, node: str, kind: str = "images") -> bytes:
         found = entry["outputs"].get(node, {}).get(kind)

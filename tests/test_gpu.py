@@ -1,7 +1,7 @@
 import pytest
 
 from animeforge.engines.fake import FakeImage, FakeVideo
-from animeforge.gpu import GpuArbiter, GpuBusy
+from animeforge.gpu import GpuArbiter, GpuBusy, lock_taken
 
 
 def test_previous_engine_is_unloaded_first(tmp_path, log):
@@ -40,3 +40,11 @@ def test_second_arbiter_is_refused_until_the_first_ends(tmp_path):
 def test_engine_needs_the_lock(tmp_path):
     with pytest.raises(RuntimeError, match="verrou"):
         GpuArbiter(tmp_path / "lock").use(FakeImage())
+
+
+def test_lock_can_be_observed_without_being_taken(tmp_path):
+    lock = tmp_path / "gpu.lock"
+    assert not lock_taken(lock)
+    with GpuArbiter(lock):
+        assert lock_taken(lock)
+    assert not lock_taken(lock)

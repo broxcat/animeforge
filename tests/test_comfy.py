@@ -2,6 +2,7 @@
 
 import json
 import threading
+from contextlib import ExitStack
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
@@ -9,7 +10,7 @@ import pytest
 from animeforge import vram
 from animeforge.comfy import Comfy, ComfyError
 from animeforge.engines.anima import AnimaEngine
-from animeforge.engines.base import Job
+from animeforge.engines.base import Cancelled, Job
 from animeforge.vram import VramShortage
 
 NODES = {
@@ -88,7 +89,7 @@ def job(tmp_path, seed=7):
 def test_image_is_requested_and_written(engine, server, tmp_path):
     engine.load()
     engine.run(job(tmp_path))
-    sent = server.posts[0][1]["prompt"]
+    sent = next(body["prompt"] for path, body in server.posts if path == "/api/prompt")
     assert sent["sampler"]["inputs"]["seed"] == 7
     assert sent["positive"]["inputs"]["text"].endswith("safe, anime screenshot, a girl")
     assert (sent["latent"]["inputs"]["width"], sent["latent"]["inputs"]["height"]) == (832, 480)
@@ -112,6 +113,38 @@ def test_load_needs_free_vram(engine, tmp_path):
     (tmp_path / "mem_info_vram_used").write_text(str(20 * 10**9))
     with pytest.raises(VramShortage, match="4,0 Go libres"):
         engine.load()
+
+
+def test_load_first_frees_what_a_killed_run_left(engine, server):
+    engine.load()
+    assert server.posts == [("/api/free", {"unload_models": True, "free_memory": True})]
+
+
+def test_cancelled_request_is_stopped_in_comfyui(engine, server, tmp_path):
+    asked = job(tmp_path)
+    asked.cancelled = lambda: True
+    server.polls = -2  # l'image n'est pas finie quand l'annulation arrive
+    with pytest.raises(Cancelled):
+        engine.run(asked)
+    assert ("/api/jobs/id-1/cancel", {}) in server.posts
+    assert not (tmp_path / "out.png").exists()
+
+
+def test_progress_comes_from_the_websocket(tmp_path):
+    from websockets.sync.server import serve
+
+    def talk(socket):
+        for data in ({"value": 3, "max": 10, "prompt_id": "autre"}, {"value": 4, "max": 10, "prompt_id": "id-1"}):
+            socket.send(json.dumps({"type": "progress", "data": data}))
+        socket.recv()
+
+    seen = []
+    with serve(talk, "127.0.0.1", 0) as fake:
+        threading.Thread(target=fake.serve_forever, daemon=True).start()
+        with ExitStack() as opened:
+            socket = Comfy(f"http://127.0.0.1:{fake.socket.getsockname()[1]}")._listen("client", opened)
+            assert Comfy._follow(socket, "id-1", lambda *step: seen.append(step)) is socket
+    assert seen == [(4, 10)]
 
 
 def test_failure_in_comfyui_is_reported(engine, server, tmp_path):

@@ -1,6 +1,7 @@
 """Arbitre du GPU : un seul rendu sur la machine, un seul moteur chargé."""
 
 import fcntl
+import os
 from pathlib import Path
 
 from animeforge.engines.base import Engine
@@ -8,6 +9,16 @@ from animeforge.engines.base import Engine
 
 class GpuBusy(RuntimeError):
     pass
+
+
+def lock_taken(lock_path: Path, locks: Path = Path("/proc/locks")) -> bool:
+    """Dit si un rendu tient le verrou, sans le prendre : l'essayer pourrait faire refuser un vrai rendu."""
+    try:
+        info = lock_path.stat()
+        wanted = f"{os.major(info.st_dev):02x}:{os.minor(info.st_dev):02x}:{info.st_ino}"
+        return any(" FLOCK " in line and wanted in line.split() for line in locks.read_text().splitlines())
+    except OSError:
+        return False
 
 
 class GpuArbiter:

@@ -31,3 +31,19 @@ Commande : `.venv/bin/python scripts/check-anima.py /srv/projects/af06-anima`, p
 - VRAM de la carte : 11,9 Go au plus haut, 0,37 Go après déchargement. Besoin annoncé dans le code : 13 Go.
 - Même graine : fichier PNG identique à l'octet, après déchargement du modèle et vidage du cache. Les 4 images sont aussi identiques d'un lancement du script à l'autre. Non testé après une mise à jour de ComfyUI, de PyTorch ou du pilote.
 - Le pilote rend la VRAM jusqu'à une demi-seconde après PyTorch : `Comfy.free()` attend qu'elle ne baisse plus.
+
+## Formats et langue d'Anima (AF-27, 25/12/2026)
+
+Même modèle et mêmes réglages, une image à la fois, modèle déjà chargé :
+
+| Taille | Temps | VRAM de la carte |
+|---|---|---|
+| 832x480 | 1,7 s | 8,7 Go |
+| 960x960 | 3,5 s | 12,1 Go |
+| 1248x720, 720x1248 | 3,4 s | 12,0 Go |
+| 1536x864 | 5,0 s | 15,3 Go |
+| 1536x1536 | 9,2 s | 24,8 Go |
+
+- L'interface propose les surfaces de 832x480 (« 480p ») et de 1248x720 (« 720p »). Au-delà, le besoin annoncé de 13 Go ne suffit plus.
+- Temps annoncé sur le bouton Générer : 1,7 ou 3,4 s par image, plus 6 s si Anima n'est pas chargé. Essais réels de 4 images en 720p dans le navigateur : 14,3 s modèle chargé (13,6 annoncées), 20,8 s chargement compris (19,6 annoncées).
+- Français : 3 textes traduits mot à mot, même graine. En anglais, les éléments demandés sont là. En français, presque tout est perdu (écharpe, pluie, pêcheur, chat, couleur des cheveux). La fiche du modèle ne dit rien des langues.

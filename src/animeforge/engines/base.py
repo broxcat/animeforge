@@ -3,6 +3,7 @@
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Callable
 
 # Causes possibles du refus d'une vidéo.
 MOTION = "motion"  # défaut de mouvement : refaire la vidéo suffit
@@ -11,6 +12,10 @@ IMAGE = "image"  # défaut déjà visible sur l'image clé : refaire l'image, pu
 
 class GpuLost(RuntimeError):
     """Le GPU ne répond plus. Un moteur la lève pour arrêter tout le rendu."""
+
+
+class Cancelled(RuntimeError):
+    """La demande a été annulée pendant le calcul."""
 
 
 @dataclass
@@ -23,6 +28,8 @@ class Job:
     shot: str = ""
     take: int = 1
     params: dict = field(default_factory=dict)
+    progress: Callable[[int, int], None] | None = None  # pas de calcul faits, pas prévus
+    cancelled: Callable[[], bool] | None = None  # un moteur qui sait s'arrêter lève Cancelled
 
 
 @dataclass

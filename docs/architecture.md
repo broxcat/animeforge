@@ -68,6 +68,7 @@ Chaque rôle a une interface Python (charger, produire, décharger) et deux vers
 - Images en 1248x720, au même format que la vidéo (832x480), qui les réduira.
 - Un préfixe de style est ajouté à chaque prompt. Avec CFG 1, un prompt négatif n'a aucun effet.
 - Mesures : `docs/mesures.md`, à refaire avec `scripts/check-anima.py`.
+- Anima ne prend que du texte, et suit mal le français : les prompts sont à écrire en anglais.
 
 ## llama.cpp (AF-04)
 
@@ -115,7 +116,22 @@ Chaque projet a son dossier dans `/srv/projects`. Les poids restent dans `/srv/m
 
 ## Accès
 
-Une ligne de commande, et une API FastAPI en lecture seule pour l'instant (la suite dans AF-24 et AF-25). Tous les services écoutent sur 127.0.0.1 seulement.
+Une ligne de commande et une interface web (AF-27). ComfyUI et llama-server écoutent sur 127.0.0.1 seulement.
+
+## Interface web (AF-27)
+
+- `web/` : React, TypeScript et Vite, compilés dans `src/animeforge/static` (hors de git) par `scripts/install-web.sh`. FastAPI sert ces fichiers et l'API sous `/api`. Police Inter et icônes Lucide sont servies par la machine ; une politique de sécurité interdit au navigateur tout autre site.
+- Toutes les couleurs, tailles et durées sont dans `web/src/styles/variables.css`. Les vignettes de l'Accueil ont été dessinées par Anima.
+- Lot A : connexion, Accueil, Générer en mode image, projets, Ressources, personnages. Vidéo, Timeline (lot B), Canvas et Agent (lot C) sont grisés « À venir ». Le Canvas a sa place dans `web/src/lots`.
+- **Service** : `animeforge-web`, sous `forge`, port 8080. Sans mot de passe, il s'arrête avec le code 78 et systemd ne le relance pas.
+- **File** (`studio.py`) : la table `media` contient créations, imports et file d'attente. Un seul fil traite une image à la fois. La graine est fixée à la demande : après un arrêt, l'image reprise est la même. AF-10 pourra y ajouter ses étapes.
+- **GPU** : la file passe par `gpu.py` et garde son verrou tant qu'Anima est chargé, 5 minutes au plus après la dernière demande. Pendant ce temps, un rendu lancé dans le terminal est refusé ; l'inverse est vrai aussi. Une panne générale met toute la file en échec, avec une phrase qui dit quoi faire ; « Réessayer » relance.
+- **Avancement** : ComfyUI donne les pas de calcul par WebSocket, le serveur les envoie aux pages par SSE.
+- **Fichiers** : tous dans `media/`, nommés par identifiant. Changer de projet ne déplace aucun fichier. Le navigateur n'envoie que des identifiants.
+- **Personnages** : @ insère un identifiant ; le serveur le remplace par la description, mot pour mot. Le texte complet est gardé avec l'image : la refaire ne dépend pas d'une fiche modifiée depuis. AF-15 enrichira ces fiches.
+- **Accès** (`auth.py`) : mot de passe haché avec scrypt dans `~/.config/animeforge/password`, 5 essais par adresse en 15 minutes, cookie HttpOnly et SameSite=Strict de 30 jours. Chaque requête est contrôlée avant toute route : adresse privée, Host, Origin, taille, session. Changer le mot de passe ferme toutes les sessions.
+- Limite connue : l'interface est en HTTP. Le mot de passe et les images circulent en clair sur le réseau local.
+- Les imports (PNG, JPEG, WebP, 20 Mo et 50 mégapixels au plus) sont décodés puis réencodés, sans métadonnées.
 
 ## Risques
 
