@@ -50,6 +50,23 @@ https://trello.com/b/vvrYqm4N/animeforge : Backlog, Ready, In Progress, In Revie
 - GitHub (`origin`, dépôt privé) : après chaque commit dont les tests passent, envoyer `main`. Jamais de push forcé.
 - Jamais de modèle, de clip, de voix, de rendu ni de secret dans le dépôt. Seules images admises : les vignettes de l'interface, `web/public/vignettes/`.
 
+## Équipe
+
+`/equipe AF-xx` lance l'équipe sur une carte (`.claude/skills/equipe`). La session principale est le chef : elle ne code pas, et elle seule utilise git et Trello. Chaque fichier a un seul propriétaire :
+
+| Rôle | Possède |
+|---|---|
+| designer | `web/`, `docs/design.md` |
+| backend | le reste de `src/animeforge/` et de `tests/`, `scripts/install-web.sh`, `pyproject.toml`, `docs/api.md` |
+| moteurs | `engines/`, `workflows/`, `comfy.py`, `gpu.py`, `llama.py`, `vram.py` et leurs tests ; `scripts/` sauf `install-web.sh` ; `docs/mesures.md` |
+| qualite | `tests/e2e/`, `docs/qualite.md` |
+| chef | `CLAUDE.md`, `README.md`, `docs/architecture.md`, `.gitignore`, `.claude/` (chaque agent écrit sa propre mémoire) |
+
+- Carte graphique : seul moteurs y lance des calculs, les autres lui demandent un créneau.
+- Aucun lot n'est commité sans l'accord de qualite. Seul Lucas donne un accord au nom de Lucas.
+- Kling sert de référence d'usage (AF-27) : parcours, organisation, densité. Les interdits des Règles restent valables.
+- Aucun secret dans `.claude/`, mémoires des agents comprises.
+
 ## Commandes utiles
 
 ```

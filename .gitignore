@@ -60,3 +60,6 @@ credentials.json
 
 # Exception : les vignettes de l'interface
 !/web/public/vignettes/*.webp
+
+# Réglages personnels de Claude Code
+.claude/settings.local.json

@@ -1,0 +1,106 @@
+# Contrôle qualité d'un lot
+
+Propriétaire : qualite. À suivre en entier avant tout commit de lot. Une case non vérifiée est écrite comme telle, jamais supposée bonne.
+
+## Préparer une instance d'essai
+
+Jamais sur les services ni les projets de Lucas. Moteur simulé, dossier et mot de passe jetables, port 8099 :
+
+```
+E=$(mktemp -d)
+export ANIMEFORGE_PROJECTS=$E/projets ANIMEFORGE_GPU_LOCK=$E/gpu.lock ANIMEFORGE_PASSWORD_FILE=$E/password
+.venv/bin/python -c "from animeforge.auth import Password; from animeforge.config import Settings; Password(Settings().password_file).save('essai-jetable')"
+.venv/bin/animeforge serve --simulate --host 127.0.0.1 --port 8099
+```
+
+- L'interface doit être compilée avant l'essai : `web/` vers `src/animeforge/static/`.
+- Un essai avec les vrais modèles demande un créneau à moteurs.
+- Chromium est dans `~/.cache/ms-playwright/`. La bibliothèque Playwright n'est pas installée dans le projet : l'ajouter demande l'accord de Lucas.
+
+## 1. Carte
+
+- [ ] Chaque critère d'acceptation est vérifié un par un, avec sa preuve.
+- [ ] Chaque condition de la DoD est remplie.
+- [ ] Rien d'annoncé n'est absent. Les fonctions futures sont grisées « À venir ».
+- [ ] `docs/api.md` et `docs/design.md` décrivent ce qui est livré.
+
+## 2. Parcours, dans un vrai navigateur
+
+- [ ] Se connecter, se déconnecter, se tromper de mot de passe.
+- [ ] Créer depuis l'Accueil et depuis Générer ; recharger la page pendant et après le calcul.
+- [ ] Grille, liste, vue agrandie, favori, téléchargement, variante, même graine.
+- [ ] Projets : créer, renommer, déplacer une image, supprimer.
+- [ ] Ressources : chaque onglet, recherche, filtres, sélection multiple, import.
+- [ ] Personnages : créer, citer avec @, modifier, supprimer.
+- [ ] Les parcours ajoutés par le lot.
+
+## 3. Pannes
+
+- [ ] Serveur coupé pendant un calcul, puis relancé : message, puis reprise sans perte ni doublon.
+- [ ] Page fermée pendant un calcul : la création se termine.
+- [ ] Disque plein (petit système de fichiers d'essai) : message clair, rien ne reste bloqué.
+- [ ] ComfyUI injoignable (adresse d'essai) : message clair, « Réessayer » aboutit ensuite.
+- [ ] VRAM prise ou verrou de la carte pris : message clair, « Réessayer » aboutit ensuite.
+- [ ] Fichier importé faux, trop lourd ou trop grand : refus expliqué.
+
+## 4. Sécurité
+
+- [ ] Chaque route répond 401 sans session.
+- [ ] `Host` et `Origin` étrangers refusés.
+- [ ] Le navigateur n'envoie que des identifiants ; un chemin à la place est refusé.
+- [ ] Un texte contenant du HTML s'affiche tel quel.
+- [ ] Aucune requête vers Internet. ComfyUI et llama-server n'écoutent que sur 127.0.0.1.
+- [ ] Aucun secret dans le code, les journaux, `.claude/` ni les mémoires des agents.
+- [ ] Aucun modèle, rendu ou image dans git, hors `web/public/vignettes/`.
+
+## 5. Visuel
+
+À 1440, 1024 et 390 px, pour chaque écran modifié :
+- [ ] Alignements, espaces, coupures : rien ne déborde, rien ne se chevauche.
+- [ ] États de `docs/design.md` : vide, chargement, en cours, terminé, erreur, connexion perdue, sans résultat, très longue liste, texte très long.
+- [ ] Aucune nouvelle valeur de style hors de `variables.css`.
+- [ ] Contraste de 4,5:1 au moins, mesuré.
+
+## 6. Clavier et mouvement
+
+- [ ] Parcours complet sans souris. Focus toujours visible, rendu à la bonne place après un panneau ou une boîte.
+- [ ] Échap ferme ce qui est ouvert au-dessus, et rien d'autre.
+- [ ] Animations d'interface de 150 à 200 ms, coupées si le système le demande.
+
+## 7. Moteurs, si le lot les touche
+
+- [ ] Temps, pic de VRAM et mémoire débordée mesurés et notés dans `docs/mesures.md`.
+- [ ] Même graine, même fichier.
+- [ ] Résultats regardés : visage, mains, couleurs, scintillement, son.
+- [ ] VRAM rendue après déchargement.
+
+## 8. Tests
+
+- [ ] `.venv/bin/pytest` entièrement vert.
+- [ ] Un test pour chaque comportement et chaque panne ajoutés.
+
+## Notes
+
+De 1 à 5, avec une phrase de justification. **En dessous de 4 sur un point, le lot est refusé.**
+
+| Point | Question |
+|---|---|
+| Clarté | Comprend-on quoi faire sans explication ? |
+| Cohérence | Tout suit-il `docs/design.md` ? |
+| Finition | Voit-on un défaut en regardant de près ? |
+| Rapidité | L'interface répond-elle aussitôt, même pendant un calcul ? |
+| Ressemblance d'usage avec Kling | Retrouve-t-on les mêmes parcours, sans rien copier d'interdit ? |
+
+## Défauts
+
+| Gravité | Sens |
+|---|---|
+| Bloquant | perte de données, faille, parcours impossible |
+| Majeur | fonction fausse ou pénible, critère de la carte non rempli |
+| Mineur | défaut visible sans conséquence |
+
+Pour chacun : gravité, étapes pour le reproduire, preuve (capture, journal ou commande), propriétaire du fichier.
+
+## Verdict
+
+**ACCEPTÉ** ou **REFUSÉ**, les notes, les défauts, puis ce qui n'a pas pu être vérifié. Un défaut bloquant ou majeur ouvert entraîne un refus.
