@@ -10,7 +10,7 @@ Transformer une idée en courte scène d'anime, entièrement en local, pour un u
 
 - Container LXC non privilégié, Ubuntu 24.04, 24 threads, 52 Go de RAM, 8 Go de swap.
 - GPU gfx1100, 24 Go de VRAM. `/dev/kfd` et `/dev/dri/renderD128` s'ouvrent en lecture et écriture ; ils appartiennent au groupe `render` (GID 993).
-- `/srv/models` : 196 Go libres. `/srv/projects` : 56 Go libres. Racine : 37 Go libres après l'installation de ComfyUI (17 Go).
+- `/srv/models` : 105 Go libres avec tous les modèles. `/srv/projects` : 56 Go libres. Racine : 111 Go libres, après son agrandissement.
 
 ## Chaîne de rendu
 
@@ -48,9 +48,18 @@ Une étape traite tous les plans avant la suivante. Seule exception : les plans 
 | Musique, bruitages | ACE-Step 1.5, MMAudio | à choisir, AF-13 et AF-19 |
 | Finition | SeedVR2, RIFE | à choisir, AF-13 |
 
-Dépôts, fichiers, tailles et licences seront vérifiés à la carte AF-05. Un choix qui se révèle mauvais est remplacé sur la base d'une mesure notée dans `docs/mesures.md`.
+Dépôts, révisions, tailles et SHA-256 sont figés dans `scripts/models.json` ; les licences sont sur la carte AF-05. Un choix qui se révèle mauvais est remplacé sur la base d'une mesure notée dans `docs/mesures.md`.
 
 Chaque rôle a une interface Python (charger, produire, décharger) et deux versions : la vraie et une version simulée. La version simulée produit de vrais fichiers (PNG, WAV, MP4) sans GPU. Les tests et le film factice utilisent donc le même orchestrateur que le vrai rendu.
+
+## Modèles (AF-05)
+
+- `scripts/models.json` est la liste approuvée : 38 fichiers, 102,0 Go. `scripts/download-models.py` ne télécharge rien d'autre.
+- Un fichier garde le nom `.part` jusqu'à ce que son SHA-256 soit vérifié : aucun moteur ne peut le charger avant. S'il est faux, il est supprimé et repris une fois, puis signalé en échec.
+- Le téléchargement tourne dans un service systemd temporaire, sous `forge` : il survit à la session, mais pas à un redémarrage du container. `start` le reprend au même octet.
+- Il s'arrête si la suite du fichier en cours laissait moins de 30 Go libres sur `/srv/models`.
+- Fichiers de ComfyUI dans `comfyui/models`, Qwen4 dans `llm/qwen4-35b-a3b`, Qwen3-TTS dans `tts`. Journal : `/srv/models/download.log`.
+- llama.cpp b13708 contient la prise en charge de Qwen4 (PR #33626, fusionnée le 03/12/2026).
 
 ## ComfyUI (AF-03)
 
@@ -98,7 +107,7 @@ Le JSON contient un titre, des personnages (identifiant, nom, description, voix)
 
 ## Durée des plans
 
-La durée d'un plan est la plus longue entre la durée souhaitée et celle de ses répliques plus une courte marge. Elle est limitée à 5 s : si des répliques dépassent, le rendu s'arrête après les voix, avant toute image, et liste en une fois tous les plans à découper. Elle est arrondie au-dessus à un nombre d'images de la forme 4n+1 : 65 images à 16 images/s pour 4 s, d'après AF-07, et 81 au plus pour 5 s. La forme 4n+1 reste à confirmer sur AniSora (AF-07).
+La durée d'un plan est la plus longue entre la durée souhaitée et celle de ses répliques plus une courte marge. Elle est limitée à 5 s : si des répliques dépassent, le rendu s'arrête après les voix, avant toute image, et liste en une fois tous les plans à découper. Elle est arrondie au-dessus à un nombre d'images de la forme 4n+1 : 65 images à 16 images/s pour 4 s, d'après AF-07, et 81 au plus pour 5 s. Le README d'AniSora V3.2 demande la forme 8x+1 : 65, 73 et 81 conviennent aux deux, 69 et 77 non. À trancher dans AF-07.
 
 ## Données et reprise
 

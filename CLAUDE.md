@@ -62,6 +62,7 @@ python3 -m venv .venv && .venv/bin/pip install -e '.[dev]'   # installer
 scripts/install-web.sh                                       # compiler l'interface et poser le service
 scripts/install-comfyui.sh                                   # installer ou réparer ComfyUI
 scripts/install-llamacpp.sh                                  # compiler ou réparer llama-server
+scripts/download-models.py start                             # télécharger les modèles (status, stop, verify)
 .venv/bin/python scripts/check-llama.py MODELE.gguf GO       # mesurer llama-server sur la carte
 systemctl status comfyui ; journalctl -u comfyui             # état et journal de ComfyUI
 systemctl status animeforge-web ; journalctl -u animeforge-web # état et journal de l'interface
