@@ -13,5 +13,6 @@ python3 -m venv .venv
 ```
 
 `scripts/install-comfyui.sh` installe ComfyUI et PyTorch ROCm (17 Go sur la racine).
+`scripts/install-llamacpp.sh` compile llama-server avec Vulkan (moins de 1 Go).
 
 `demo` écrit un film factice de 3 plans dans `/srv/projects`. Voir `animeforge --help` pour les autres commandes.

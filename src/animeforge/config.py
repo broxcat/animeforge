@@ -14,6 +14,8 @@ class Settings:
     projects_dir: Path = _env_path("ANIMEFORGE_PROJECTS", "/srv/projects")
     # Un seul verrou pour toute la machine, quel que soit le dossier des projets.
     gpu_lock: Path = _env_path("ANIMEFORGE_GPU_LOCK", "/var/lock/animeforge-gpu.lock")
+    llama_server: Path = _env_path("ANIMEFORGE_LLAMA_SERVER", "/home/forge/llama.cpp/build/bin/llama-server")
+    llama_port: int = 8190
     width: int = 832
     height: int = 480
     final_width: int = 1920

@@ -1,6 +1,6 @@
 # Architecture d'AnimeForge
 
-État au 25/12/2026 : le squelette tourne avec des moteurs simulés. ComfyUI est installé et répond, mais aucun vrai modèle n'a encore été exécuté.
+État au 25/12/2026 : le squelette tourne avec des moteurs simulés. ComfyUI et llama-server sont installés. Seul un petit modèle de test a été exécuté, par llama-server ; aucun modèle du rendu ne l'a encore été.
 
 ## But
 
@@ -61,13 +61,23 @@ Chaque rôle a une interface Python (charger, produire, décharger) et deux vers
 - `--offline`, d'après le code de la v0.50.0 : ajoute un en-tête qui interdit au navigateur de joindre un autre site, ne charge pas les nœuds partenaires (payants, distants) et refuse l'envoi vers le cloud de Comfy. L'option ne coupe pas le réseau du serveur Python lui-même : la preuve hors ligne reste à faire avec Internet coupé (AF-14).
 - Au repos, sans modèle, ComfyUI occupe 101 Mo de VRAM.
 
+## llama.cpp (AF-04)
+
+- Version b13708 (commit 237d0448), compilée avec Vulkan (pilote RADV de Mesa) par `scripts/install-llamacpp.sh`, que l'on peut relancer. Code et binaire dans `/home/forge/llama.cpp`.
+- Aucun service : `llama.py` démarre `llama-server` sur 127.0.0.1:8190, attend `/health`, puis l'arrête, même en cas d'erreur. Si AnimeForge est tué, le noyau tue `llama-server` aussi (`setpriv --pdeathsig`). Un port déjà pris est refusé, et son occupant laissé en paix.
+- `--n-gpu-layers all --fit off` : par défaut, llama.cpp placerait des couches en RAM sans le dire.
+- Mesures : `docs/mesures.md`, à refaire avec `scripts/check-llama.py`.
+
 ## Gestion de la VRAM
 
 - `gpu.py` est seul à charger et décharger. Il décharge le moteur en place avant d'en charger un autre ; si le déchargement échoue, rien d'autre n'est chargé.
 - Un rendu garde un verrou de fichier (`flock`) du début à la fin. Il vaut pour toute la machine : un second rendu est refusé avant d'avoir rien écrit. Le noyau libère le verrou si le processus est tué.
+- `vram.py` lit les compteurs du pilote, qui couvrent toute la carte, autres containers compris. `require_vram` refuse un modèle avant son chargement et donne la VRAM libre et la VRAM nécessaire.
+- Si un autre programme prend la carte ensuite, amdgpu ne signale rien : il repousse le modèle en RAM, et tout ralentit. `check_spill` le détecte après le chargement et avant chaque requête.
+- Dans les deux cas, le rendu s'arrête comme pour une panne générale, et `resume` le reprend. AnimeForge n'arrête jamais un processus qu'il n'a pas lancé.
 - `llama-server` est lancé à la demande, puis arrêté. ComfyUI reste actif, mais ses modèles doivent être déchargés avant de passer la main.
 - Les deux experts de la vidéo sont chargés l'un après l'autre.
-- À faire avec les vrais moteurs (AF-10) : mesurer la VRAM libre entre deux moteurs, et arrêter le rendu si elle n'est pas rendue.
+- À faire avec les vrais moteurs (AF-10) : appeler `require_vram` avant chaque chargement, y compris pour ComfyUI, et surveiller le débordement en RAM de ComfyUI.
 
 ## Storyboard
 
@@ -101,8 +111,8 @@ Une ligne de commande, et une API FastAPI en lecture seule pour l'instant (la su
 
 ## Risques
 
-- VRAM prise par un programme extérieur au container : `gpu.py` ne le voit pas. Constaté le 25/12/2026, 25,1 Go occupés depuis l'hôte ou un autre container.
+- VRAM prise par un autre container (Ollama, constaté le 25/12/2026) : détectée, mais pas empêchée. Le rendu s'arrête, il faut libérer la carte puis lancer `resume`.
 - Vitesse et mémoire de la vidéo sur ROCm : mesurées par AF-08.
-- VRAM mal rendue entre ComfyUI et llama.cpp : testée par AF-04 et AF-10.
+- VRAM mal rendue entre ComfyUI et llama.cpp : llama-server la rend toute (AF-04) ; ComfyUI reste à tester (AF-10).
 - Constance des personnages : validée par AF-18.
 - Place disque : garder 30 Go libres sur `/srv/models` (AF-05).

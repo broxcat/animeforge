@@ -29,6 +29,7 @@ https://trello.com/b/vvrYqm4N/animeforge : Backlog, Ready, In Progress, In Revie
 ## Invariants
 
 - Un seul gros modèle en VRAM, garanti par `gpu.py` et son verrou ; tous les plans d'une étape avant de changer de modèle.
+- Avant de charger un modèle, comparer la VRAM libre au besoin (`vram.py`) : un autre container peut prendre la carte. Ne jamais arrêter un processus qu'AnimeForge n'a pas lancé.
 - Les voix passent avant la vidéo : elles fixent la durée des plans.
 - Storyboard validé par un schéma. Le LLM cite l'identifiant d'un personnage ; le code ajoute sa description, toujours identique.
 - Les images clés sont contrôlées avant toute vidéo. Un refus de vidéo donne sa cause : mouvement ou image clé.
@@ -58,6 +59,8 @@ python3 -m venv .venv && .venv/bin/pip install -e '.[dev]'   # installer
 .venv/bin/animeforge status [PROJET]                         # projets, ou prises d'un projet
 .venv/bin/animeforge serve                                   # API sur 127.0.0.1:8000
 scripts/install-comfyui.sh                                   # installer ou réparer ComfyUI
+scripts/install-llamacpp.sh                                  # compiler ou réparer llama-server
+.venv/bin/python scripts/check-llama.py MODELE.gguf GO       # mesurer llama-server sur la carte
 systemctl status comfyui ; journalctl -u comfyui             # état et journal de ComfyUI
 ```
 
