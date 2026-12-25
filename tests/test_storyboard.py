@@ -39,7 +39,7 @@ def test_voice_sets_the_shot_length(data):
     assert shot_frames(shot, 0) == 33
     assert shot_frames(shot, 3.7) == 65
     assert shot_frames(shot, 4.7) == 81
-    with pytest.raises(ShotTooLong, match="découper"):
+    with pytest.raises(ShotTooLong, match="p2 : 5.1 s"):
         shot_frames(shot, 4.8)
 
 

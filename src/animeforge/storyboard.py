@@ -15,7 +15,7 @@ Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 
 
 class ShotTooLong(ValueError):
-    pass
+    """Les répliques d'un plan dépassent la durée maximale."""
 
 
 class Strict(BaseModel):
@@ -79,6 +79,6 @@ def shot_frames(shot: Shot, voice_seconds: float) -> int:
     if seconds > MAX_SECONDS:
         raise ShotTooLong(
             f"plan {shot.id} : {seconds:.1f} s nécessaires pour les répliques, "
-            f"maximum {MAX_SECONDS:.0f} s. Il faut le découper."
+            f"maximum {MAX_SECONDS:.0f} s"
         )
     return 4 * math.ceil((math.ceil(seconds * FPS) - 1) / 4) + 1

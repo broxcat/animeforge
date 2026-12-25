@@ -29,9 +29,13 @@ class GpuArbiter:
         self._file = file
         return self
 
-    def __exit__(self, *exc):
+    def __exit__(self, kind, error, trace):
         try:
             self.release()
+        except Exception as failed:
+            if error is None:
+                raise
+            error.add_note(f"déchargement impossible : {failed}")  # ne masque pas la cause
         finally:
             self._file.close()
             self._file = None

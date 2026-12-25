@@ -4,10 +4,18 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from pathlib import Path
 
+# Causes possibles du refus d'une vidéo.
+MOTION = "motion"  # défaut de mouvement : refaire la vidéo suffit
+IMAGE = "image"  # défaut déjà visible sur l'image clé : refaire l'image, puis la vidéo
+
+
+class GpuLost(RuntimeError):
+    """Le GPU ne répond plus. Un moteur la lève pour arrêter tout le rendu."""
+
 
 @dataclass
 class Job:
-    step: str  # storyboard, voice, image, video, qc, upscale, music
+    step: str  # storyboard, voice, image, qc-image, video, qc-video, upscale, music
     prompt: str
     seed: int = 0
     out: Path | None = None  # fichier à écrire
@@ -21,6 +29,7 @@ class Job:
 class Result:
     text: str | None = None  # storyboard
     score: float | None = None  # contrôle qualité, de 0 à 1
+    cause: str | None = None  # MOTION ou IMAGE, obligatoire si une vidéo est refusée
 
 
 class Engine(ABC):

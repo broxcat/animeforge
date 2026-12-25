@@ -22,10 +22,19 @@ CREATE TABLE IF NOT EXISTS takes (
     seed INTEGER NOT NULL,
     model TEXT NOT NULL,
     seconds REAL NOT NULL,              -- temps de calcul
-    score REAL,                         -- contrôle qualité, vidéo seulement
+    score REAL,                         -- contrôle qualité, image et vidéo
+    cause TEXT,                         -- cause du refus d'une vidéo : motion ou image
+    source INTEGER REFERENCES takes(id), -- image clé d'où part une vidéo
     active INTEGER NOT NULL DEFAULT 1,  -- 0 si le plan a été refait depuis
     created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     UNIQUE (project, step, shot, part, number)
+);
+CREATE TABLE IF NOT EXISTS failures (   -- plans en échec au dernier passage
+    project TEXT NOT NULL REFERENCES projects(id),
+    shot TEXT NOT NULL,                 -- vide pour une étape de toute la scène
+    step TEXT NOT NULL,
+    error TEXT NOT NULL,
+    PRIMARY KEY (project, shot)
 );
 """
 
@@ -37,6 +46,11 @@ class Database:
         self.conn.row_factory = sqlite3.Row
         self.conn.execute("PRAGMA foreign_keys = ON")
         self.conn.executescript(SCHEMA)
+        # Bases créées avant l'ajout de ces colonnes.
+        known = {row["name"] for row in self.conn.execute("PRAGMA table_info(takes)")}
+        for name, kind in (("cause", "TEXT"), ("source", "INTEGER REFERENCES takes(id)")):
+            if name not in known:
+                self.conn.execute(f"ALTER TABLE takes ADD COLUMN {name} {kind}")
 
     def close(self):
         self.conn.close()
@@ -68,8 +82,19 @@ class Database:
         marks = ", ".join("?" * len(values))
         self.conn.execute(f"INSERT INTO takes ({columns}) VALUES ({marks})", [*values.values()])
 
-    def set_score(self, take_id: int, score: float):
-        self.conn.execute("UPDATE takes SET score = ? WHERE id = ?", (score, take_id))
+    def set_score(self, take_id: int, score: float, cause: str | None = None):
+        self.conn.execute("UPDATE takes SET score = ?, cause = ? WHERE id = ?", (score, cause, take_id))
+
+    def add_failure(self, project: str, shot: str, step: str, error: str):
+        self.conn.execute("INSERT OR REPLACE INTO failures VALUES (?, ?, ?, ?)",
+                          (project, shot, step, error))
+
+    def failures(self, project: str):
+        return self.conn.execute("SELECT * FROM failures WHERE project = ? ORDER BY rowid",
+                                 (project,)).fetchall()
+
+    def clear_failures(self, project: str):
+        self.conn.execute("DELETE FROM failures WHERE project = ?", (project,))
 
     def deactivate(self, project: str, targets: list[tuple[str, str]]):
         """Écarte les prises de chaque (étape, plan), en une seule transaction."""

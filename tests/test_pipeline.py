@@ -35,9 +35,10 @@ def test_film_has_three_shots_with_sound(make, db):
 def test_every_shot_of_a_step_runs_before_the_engine_changes(make, log):
     make().render("idée")
     steps = [step for step, _ in groupby(e[1] for e in log if e[0] == "run")]
-    assert steps == ["storyboard", "voice", "image", "video", "qc", "upscale", "music"]
+    assert steps == ["storyboard", "voice", "image", "qc-image", "video", "qc-video",
+                     "upscale", "music"]
     loads = [e[1] for e in log if e[0] == "load"]
-    assert loads == ["FakeLLM", "FakeVoice", "FakeImage", "FakeVideo", "FakeLLM",
+    assert loads == ["FakeLLM", "FakeVoice", "FakeImage", "FakeLLM", "FakeVideo", "FakeLLM",
                      "FakeUpscale", "FakeMusic"]
 
 
@@ -48,17 +49,19 @@ def test_takes_keep_what_is_needed_to_replay_them(make, db):
 
 
 def test_refused_shots_are_redone_together_with_another_seed(make, db, log):
-    ident, _ = make(score=lambda j: 0.3 if j.shot != "p1" and j.take == 1 else 0.8).render("idée")
+    ident, _ = make(score=lambda j: 0.3 if j.step == "qc-video" and j.shot != "p1" and j.take == 1 else 0.8).render("idée")
     assert [len(db.takes(ident, "video", s)) for s in ("p1", "p2", "p3")] == [1, 2, 2]
     first, second = db.takes(ident, "video", "p2")
     assert first["seed"] != second["seed"]
-    runs = [e[1:] for e in log if e[0] == "run" and e[1] in ("video", "qc")]
-    assert runs[6:] == [("video", "p2", 2), ("video", "p3", 2), ("qc", "p2", 2), ("qc", "p3", 2)]
+    runs = [e[1:] for e in log if e[0] == "run" and e[1] in ("video", "qc-video")]
+    assert runs[6:] == [("video", "p2", 2), ("video", "p3", 2), ("qc-video", "p2", 2),
+                        ("qc-video", "p3", 2)]
+    assert len(db.takes(ident, "image")) == 3  # défaut de mouvement : images gardées
 
 
 def test_best_take_is_kept_when_none_passes(make, db):
     scores = {1: 0.2, 2: 0.6, 3: 0.4}
-    pipeline = make(score=lambda j: scores[j.take] if j.shot == "p2" else 0.9)
+    pipeline = make(score=lambda j: scores[j.take] if (j.step, j.shot) == ("qc-video", "p2") else 0.9)
     jobs, run = [], pipeline.engines.upscale.run
     pipeline.engines.upscale.run = lambda job: jobs.append(job) or run(job)
     ident, film = pipeline.render("idée")
@@ -76,7 +79,7 @@ def test_redo_touches_only_one_shot(make, db, log):
     log.clear()
     film = pipeline.redo(ident, "p2")
     assert [e[1:3] for e in log if e[0] == "run"] == [
-        ("image", "p2"), ("video", "p2"), ("qc", "p2"), ("upscale", "p2")]
+        ("image", "p2"), ("qc-image", "p2"), ("video", "p2"), ("qc-video", "p2"), ("upscale", "p2")]
     replaced = before - {t["id"] for t in db.takes(ident)}
     assert len(replaced) == 4  # image, vidéo, agrandissement, film
     images = db.takes(ident, "image", "p2", active_only=False)

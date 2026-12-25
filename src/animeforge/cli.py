@@ -9,12 +9,11 @@ from animeforge.db import Database
 from animeforge.engines.fake import fake_engines
 from animeforge.gpu import GpuBusy
 from animeforge.pipeline import SHOT_STEPS, Pipeline, PipelineError
-from animeforge.storyboard import ShotTooLong
 
 
 def demo_score(job) -> float:
-    """Refuse la première prise du deuxième plan, pour montrer le contrôle qualité."""
-    return 0.4 if (job.shot, job.take) == ("p2", 1) else 0.9
+    """Refuse la première vidéo du deuxième plan, pour montrer le contrôle qualité."""
+    return 0.4 if (job.step, job.shot, job.take) == ("qc-video", "p2", 1) else 0.9
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -44,8 +43,12 @@ def show_status(db: Database, ident: str | None):
         raise PipelineError(f"projet inconnu : {ident}")
     for t in db.takes(ident, active_only=False):
         score = "" if t["score"] is None else f" note {t['score']:.2f}"
+        if t["cause"]:
+            score += f" cause {t['cause']}"
         old = "" if t["active"] else " (remplacée)"
         print(f"{t['path']} graine {t['seed']} {t['model']} {t['seconds']:.2f} s{score}{old}")
+    for f in db.failures(ident):
+        print(f"ÉCHEC {f['shot'] or 'scène'}, étape {f['step']} : {f['error']}")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -73,7 +76,7 @@ def main(argv: list[str] | None = None) -> int:
     except GpuBusy as error:
         print(error, file=sys.stderr)
         return 2
-    except (PipelineError, ShotTooLong) as error:
+    except PipelineError as error:
         print("Erreur :", error, file=sys.stderr)
         return 1
     return 0

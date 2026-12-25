@@ -27,6 +27,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             found = db.project(ident)
             if found is None:
                 raise HTTPException(404, "projet inconnu")
-            return {**found, "takes": [dict(t) for t in db.takes(ident, active_only=False)]}
+            return {**found, "failures": [dict(f) for f in db.failures(ident)],
+                    "takes": [dict(t) for t in db.takes(ident, active_only=False)]}
 
     return app

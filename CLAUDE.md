@@ -31,6 +31,8 @@ https://trello.com/b/vvrYqm4N/animeforge : Backlog, Ready, In Progress, In Revie
 - Un seul gros modèle en VRAM, garanti par `gpu.py` et son verrou ; tous les plans d'une étape avant de changer de modèle.
 - Les voix passent avant la vidéo : elles fixent la durée des plans.
 - Storyboard validé par un schéma. Le LLM cite l'identifiant d'un personnage ; le code ajoute sa description, toujours identique.
+- Les images clés sont contrôlées avant toute vidéo. Un refus de vidéo donne sa cause : mouvement ou image clé.
+- Un plan en échec n'arrête pas les autres, mais aucun film incomplet n'est monté. Une panne générale arrête tout.
 - Chaque modèle est derrière une interface commune, avec une version simulée.
 - Chaque étape finie est enregistrée : reprise après coupure, plan refaisable seul.
 

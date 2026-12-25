@@ -16,14 +16,25 @@ Transformer une idée en courte scène d'anime, entièrement en local, pour un u
 
 1. **Storyboard** : le LLM écrit un JSON contraint par un schéma.
 2. **Voix** : une réplique par fichier. Leur durée fixe celle des plans.
-3. **Images clés** : une image de départ par plan.
-4. **Vidéo** : chaque image clé est animée.
-5. **Contrôle qualité** : le LLM note des images de chaque plan.
+3. **Images clés** : une image de départ par plan, puis contrôle par le LLM avant toute vidéo.
+4. **Vidéo** : chaque image clé acceptée est animée.
+5. **Contrôle des vidéos** : le LLM note chaque plan, comparé à son image clé.
 6. **Agrandissement** : passage en 1080p, puis interpolation si besoin.
 7. **Musique** : une piste pour la scène. Les bruitages s'ajouteront ici (AF-19).
 8. **Montage** : FFmpeg assemble images et son.
 
-Une étape traite tous les plans avant la suivante. Seule exception : les plans refusés au contrôle qualité repassent ensemble en vidéo avec une autre graine, 3 prises au plus. La meilleure prise est gardée si aucune ne passe.
+Une étape traite tous les plans avant la suivante. Seule exception : les plans refusés au contrôle repassent ensemble, avec une autre graine.
+
+## Contrôle qualité
+
+- **Images clés** : une image refusée est refaite, 3 prises au plus. Aucune vidéo ne démarre avant la fin de ce contrôle.
+- **Vidéos** : un refus donne sa cause. `motion` (défaut de mouvement) : la vidéo est refaite depuis la même image. `image` (défaut du personnage déjà visible sur l'image clé) : l'image est refaite et contrôlée, puis la vidéo. Un refus sans cause est une erreur du moteur.
+- La limite est de 3 images et 3 vidéos par plan, toutes causes confondues. Si aucune ne passe, la meilleure note est gardée et le rendu le signale. Une image mise en cause par une vidéo n'est reprise qu'en dernier recours.
+
+## Échecs
+
+- **Échec isolé** : si un moteur échoue sur un plan, il est rechargé et le plan retenté une fois. Au second échec, le plan est marqué en échec et sauté ; les autres continuent. À la fin, la liste est affichée et le film n'est pas monté. `resume` ne retente que les plans en échec.
+- **Panne générale** : GPU perdu (le moteur lève `GpuLost`), disque plein, base illisible, moteur qui ne se charge ou ne se décharge plus. Tout s'arrête et aucun plan n'est accusé ; `resume` reprend au même point.
 
 ## Moteurs
 
@@ -59,14 +70,15 @@ Le JSON contient un titre, des personnages (identifiant, nom, description, voix)
 
 ## Durée des plans
 
-La durée d'un plan est la plus longue entre la durée souhaitée et celle de ses répliques plus une courte marge. Elle est limitée à 5 s : si les répliques dépassent, le storyboard est refusé et le plan doit être découpé. Elle est arrondie au-dessus à un nombre d'images de la forme 4n+1 : 65 images à 16 images/s pour 4 s, d'après AF-07, et 81 au plus pour 5 s. La forme 4n+1 reste à confirmer sur AniSora (AF-07).
+La durée d'un plan est la plus longue entre la durée souhaitée et celle de ses répliques plus une courte marge. Elle est limitée à 5 s : si des répliques dépassent, le rendu s'arrête après les voix, avant toute image, et liste en une fois tous les plans à découper. Elle est arrondie au-dessus à un nombre d'images de la forme 4n+1 : 65 images à 16 images/s pour 4 s, d'après AF-07, et 81 au plus pour 5 s. La forme 4n+1 reste à confirmer sur AniSora (AF-07).
 
 ## Données et reprise
 
-SQLite garde l'état, le disque garde les fichiers. Deux tables suffisent :
+SQLite garde l'état, le disque garde les fichiers. Trois tables suffisent :
 
 - **projet** : idée, storyboard validé.
-- **prise** : étape, plan, réplique, numéro, fichier, prompt, graine, modèle, temps de calcul, note, active ou remplacée.
+- **prise** : étape, plan, réplique, numéro, fichier, prompt, graine, modèle, temps de calcul, note, cause du refus, image clé d'origine, active ou remplacée.
+- **échec** : plan, étape et erreur du dernier passage ; vidée à chaque reprise.
 
 Un fichier est écrit sous un nom temporaire puis renommé, et la prise n'est enregistrée qu'après. Une étape est donc finie quand sa prise existe. À chaque lancement, le code déduit de la base ce qui manque : une reprise ne refait que cela. La graine dépend du projet, du plan et du numéro de prise ; une prise coupée est donc refaite à l'identique, et une nouvelle prise a une autre graine.
 

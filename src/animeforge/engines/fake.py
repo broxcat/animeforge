@@ -8,7 +8,7 @@ from array import array
 from pathlib import Path
 from typing import Callable
 
-from animeforge.engines.base import Engine, Engines, Job, Result
+from animeforge.engines.base import MOTION, Engine, Engines, Job, Result
 from animeforge.montage import X264, ffmpeg
 
 RATE = 24000
@@ -75,16 +75,18 @@ def demo_storyboard(idea: str) -> str:
 
 
 class FakeLLM(FakeEngine):
-    """`score` décide de la note d'une prise ; `replies` impose les réponses au storyboard."""
+    """`score` et `cause` décident du contrôle d'une prise ; `replies` impose les réponses au storyboard."""
 
-    def __init__(self, log=None, score: Callable[[Job], float] = lambda job: 0.9, replies=()):
+    def __init__(self, log=None, score: Callable[[Job], float] = lambda job: 0.9,
+                 cause: Callable[[Job], str | None] = lambda job: MOTION, replies=()):
         super().__init__(log)
         self.score = score
+        self.cause = cause
         self.replies = list(replies)
 
     def produce(self, job):
-        if job.step == "qc":
-            return Result(score=self.score(job))
+        if job.step.startswith("qc-"):
+            return Result(score=self.score(job), cause=self.cause(job))
         return Result(text=self.replies.pop(0) if self.replies else demo_storyboard(job.prompt))
 
 
