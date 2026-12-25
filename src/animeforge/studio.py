@@ -296,6 +296,12 @@ class Studio:
 
     def _take(self):
         with self.lock, self.db() as db:
+            # La file est seule à calculer : une ligne encore en cours ici n'a pas pu enregistrer sa fin.
+            lost = [r["id"] for r in db.conn.execute("SELECT id FROM media WHERE status = 'running'")]
+            if lost:
+                self.update(lost, status="failed", finished=time.time(),
+                            error="L'état de cette création n'a pas pu être enregistré. "
+                                  "Vérifie l'espace disque, puis réessaie.")
             row = db.conn.execute("SELECT * FROM media WHERE status = 'queued' "
                                   "ORDER BY created, seq DESC LIMIT 1").fetchone()
             if row is None:

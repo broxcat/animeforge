@@ -98,7 +98,7 @@ function Wall({ list }: { list: MediaList }) {
   return <><div ref={ref} className="wall">{stacks.map((stack, i) => <div key={i}>{stack.map((m) =>
     <Tile key={m.id} m={m} actions={actions} onOpen={() => setOpen(m.id)} style={{ aspectRatio: `${m.width} / ${m.height}` }} />)}</div>)}</div>
     <More next={list.next} more={list.more} />
-    {open && <Viewer items={list.items} id={open} setId={setOpen} actions={actions} />}{actions.dialogs}</>;
+    {open && <Viewer list={list} id={open} setId={setOpen} actions={actions} />}{actions.dialogs}</>;
 }
 
 function ProjectWall({ q }: { q: string }) {

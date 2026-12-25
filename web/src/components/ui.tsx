@@ -1,7 +1,8 @@
 /** Briques communes : panneau flottant, menu, boîte de dialogue, états, messages. */
 import { LoaderCircle, TriangleAlert, WifiOff, X, type LucideIcon } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
+import { emit, events } from "../api";
 import { useStore } from "../store";
 
 export const cx = (...names: (string | false | null | undefined)[]) => names.filter(Boolean).join(" ");
@@ -87,9 +88,18 @@ export function Menu({ items, close, label }: { items: (Choice | false | undefin
   </div>;
 }
 
+/** Ouvre une boîte modale. Les messages y passent : dehors, ils seraient cachés et inertes. */
+export function useModal(ref: RefObject<HTMLDialogElement | null>) {
+  useEffect(() => {
+    const d = ref.current!;
+    d.showModal(); emit("modal");
+    return () => { d.close(); emit("modal"); };
+  }, [ref]);
+}
+
 export function Dialog({ title, children, onClose, wide }: { title: string; children: ReactNode; onClose: () => void; wide?: boolean }) {
   const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => { const d = ref.current!; d.showModal(); return () => d.close(); }, []);
+  useModal(ref);
   return createPortal(<dialog ref={ref} className={cx("dialog", wide && "wide")} aria-label={title}
     onCancel={(e) => { if (e.target === ref.current) { e.preventDefault(); onClose(); } }}
     onPointerDown={(e) => { if (e.target === ref.current) onClose(); }}>
@@ -143,13 +153,20 @@ export const Loading = ({ text = "Chargement…" }: { text?: string }) =>
 
 export function Messages() {
   const { online, toasts, dismiss } = useStore();
-  return <div className="messages">
+  const [host, setHost] = useState<Element>(document.body);
+  useEffect(() => {
+    const look = () => setHost([...document.querySelectorAll("dialog[open]")].at(-1) ?? document.body);
+    look();
+    events.addEventListener("modal", look);
+    return () => events.removeEventListener("modal", look);
+  }, []);
+  return createPortal(<div className="messages">
     {!online && <div className="toast lost" role="alert"><WifiOff size={16} aria-hidden />
       <span><b>Connexion perdue.</b> Nouvelle tentative en cours. Les créations continuent sur le serveur.</span></div>}
     {toasts.map((t) => <div key={t.id} className={cx("toast", t.error && "error")} role={t.error ? "alert" : "status"}>
       <span>{t.text}</span><button type="button" className="icon-button small" aria-label="Fermer le message" onClick={() => dismiss(t.id)}><X size={14} /></button>
     </div>)}
-  </div>;
+  </div>, host);
 }
 
 export function Segmented<T extends string>({ value, options, onChange, label, className }: {

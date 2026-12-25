@@ -6,11 +6,11 @@ import {
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { call, download, emit, fileUrl, received, seconds, thumbUrl, titleOf, type Media } from "../api";
-import { useStore } from "../store";
+import { useStore, type MediaList } from "../store";
 import { CharacterDialog } from "./CharacterDialog";
 import { focusBar } from "./CreationBar";
 import { PromptText } from "./PromptInput";
-import { Confirm, cx, Dialog, Menu, Popover } from "./ui";
+import { Confirm, cx, Dialog, Menu, Popover, useModal } from "./ui";
 
 /** Actions sur un média, et boîtes de dialogue à afficher avec. */
 export function useMediaActions(after?: { redone?: (m: Media) => void; reused?: () => void }) {
@@ -147,16 +147,17 @@ export function EditButtons({ m, actions }: { m: Media; actions: MediaActions })
   </div>;
 }
 
-export function Viewer({ items, id, setId, actions }: { items: Media[]; id: string; setId: (id: string | null) => void; actions: MediaActions }) {
+export function Viewer({ list: { items, next, more }, id, setId, actions }: { list: MediaList; id: string; setId: (id: string | null) => void; actions: MediaActions }) {
   const ref = useRef<HTMLDialogElement>(null);
   const done = items.filter((m) => m.status === "done");
   const at = done.findIndex((m) => m.id === id);
   const lastAt = useRef(at);
   if (at >= 0) lastAt.current = at;
   const m = done[at];
-  const step = (n: number) => { const next = done[at + n]; if (next) setId(next.id); };
+  const step = (n: number) => { const other = done[at + n]; if (other) setId(other.id); };
 
-  useEffect(() => { const d = ref.current; d?.showModal(); return () => d?.close(); }, []);
+  useModal(ref);
+  useEffect(() => { if (next && at >= done.length - 5) more(next); }, [at, done.length, next, more]);
   useEffect(() => { // image supprimée ou déplacée : passer à sa voisine
     if (at < 0) setId((done[lastAt.current] ?? done[lastAt.current - 1])?.id ?? null);
   }, [at]); // eslint-disable-line

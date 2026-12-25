@@ -50,8 +50,10 @@ export function Generate() {
             : <div className={cx("grid", display.size, display.fit)}>{list.items.map((m) => <Tile key={m.id} m={m} actions={actions} onOpen={() => setOpen(m.id)} />)}</div>}
       <More next={list.next} more={list.more} />
     </div>
-    <div className="bar-dock"><CreationBar key={display.view} compact={!isList} onCreated={() => { if (display.sort === "new") window.scrollTo({ top: 0, behavior: "smooth" }); }} /></div>
-    {open && <Viewer items={list.items} id={open} setId={setOpen} actions={actions} />}
+    <div className="bar-dock"><CreationBar key={display.view} compact={!isList} onCreated={() => {
+      setSearch(""); setSearching(false); setFilters({}); // sinon la création pourrait rester cachée
+      if (display.sort === "new") window.scrollTo({ top: 0, behavior: "smooth" }); }} /></div>
+    {open && <Viewer list={list} id={open} setId={setOpen} actions={actions} />}
     {actions.dialogs}
   </main>;
 }

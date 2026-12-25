@@ -2,6 +2,7 @@
 
 import io
 import json
+import sqlite3
 import threading
 import time
 from dataclasses import replace
@@ -269,6 +270,24 @@ def test_general_failure_stops_the_queue_and_says_what_to_do(client, engine, err
     assert client.post(f"/api/media/{idents[0]}/retry").status_code == 200
     wait(client, idents[0], "done")
     assert client.get(f"/api/media/{idents[1]}").json()["status"] == "failed"
+
+
+def test_creation_whose_end_was_not_saved_can_be_retried(client, app, monkeypatch):
+    studio, broken = app.state.studio, [True, True]
+    update = studio.update
+
+    def failing(idents, **values):
+        if values.get("status") in ("done", "failed") and broken:
+            broken.pop()
+            raise sqlite3.OperationalError("database or disk is full")
+        return update(idents, **values)
+
+    monkeypatch.setattr(studio, "update", failing)
+    monkeypatch.setattr(studio.stopping, "wait", lambda seconds: False)
+    ident, = ask(client)
+    assert "espace disque" in wait(client, ident, "failed")["error"]
+    assert client.post(f"/api/media/{ident}/retry").status_code == 200
+    wait(client, ident, "done")
 
 
 def test_full_card_is_shown_before_any_request(client, engine, tmp_path):

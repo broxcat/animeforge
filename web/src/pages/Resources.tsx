@@ -66,7 +66,7 @@ function MediaGrid({ tab, q, filters, selection, setSelection }: {
       <button type="button" className="button small" disabled={!chosen.length} onClick={() => download(chosen)}><Download size={15} aria-hidden /><span>Télécharger</span></button>
       <button type="button" className="button small danger" disabled={!chosen.length} onClick={() => actions.remove(chosen)}><Trash2 size={15} aria-hidden /><span>Supprimer</span></button>
       <button type="button" className="icon-button" aria-label="Quitter la sélection" onClick={() => setSelection(null)}><X size={16} /></button></div>}
-    {open && <Viewer items={list.items} id={open} setId={setOpen} actions={actions} />}{actions.dialogs}
+    {open && <Viewer list={list} id={open} setId={setOpen} actions={actions} />}{actions.dialogs}
   </>;
 }
 
