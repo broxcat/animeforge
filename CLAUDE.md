@@ -90,6 +90,7 @@ scripts/install-llamacpp.sh                                  # compiler ou répa
 scripts/download-models.py start                             # télécharger les modèles (status, stop, verify)
 .venv/bin/python scripts/check-llama.py MODELE.gguf GO       # mesurer llama-server sur la carte
 .venv/bin/python scripts/check-anisora.py DOSSIER [PLAN]      # animer les images d'AF-06 et mesurer
+.venv/bin/python scripts/make-keyframes.py SOURCE DOSSIER NOM=PROJET # images clés d'un storyboard et planche, sans vidéo
 .venv/bin/python scripts/check-thermal.py DOSSIER             # éprouver la coupure thermique, seuil abaissé
 systemctl status comfyui ; journalctl -u comfyui             # état et journal de ComfyUI
 systemctl status animeforge-web ; journalctl -u animeforge-web # état et journal de l'interface

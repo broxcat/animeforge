@@ -351,3 +351,15 @@ Série C, la dernière : mêmes dix idées, mêmes réglages et mêmes graines, 
 - Tournures « off frame » et proches dans les storyboards acceptés : aucune, contre sept en B. Mais six plans à un seul personnage nomment encore l'autre sans dire qu'il est absent (« looking at the girl » : idées 2, 7, 8 deux fois, 9 et 10), contre neuf en B. La règle ne les voit pas.
 - Défauts lus : idée 6, la fille garde son parapluie à la fin au lieu de le prêter ; idée 10, la boulangère de 44 ans est appelée « the girl » dans les plans ; idée 8, une capitaine de lycée de 23 ans ; idée 9, le mot est mis dans la boîte puis montré à côté. Fautes de français : « vieux homme », « il reste garder », « comme le matin d'après ».
 - VRAM : 0,72 Go avant et après chaque commande, 21,00 Go au plus sur toute la carte. Point chaud : 93 °C au plus.
+
+## Images clés tirées des storyboards (AF-09, 26/12/2026)
+
+`scripts/make-keyframes.py`, carte limitée à 303 W. Tous les plans des idées 6 et 7 de la série B, 1248x720, une prise par plan, prompts et graines de la chaîne, rien de trié. Planches et images dans `/srv/projects/af09/planches`.
+
+- Première image : 12,1 s, chargement compris. Les 15 autres : 3,4 à 3,6 s.
+- Enchaînement de Qwen4 puis d'Anima, relevé juste avant sur un vrai `animeforge write` : 0,71 Go de VRAM avant, 20,97 Go au plus pendant, 0,71 Go après et juste avant Anima, sans `llama-server` ; 12,27 Go avec Anima.
+- Décors, lumière et vêtements principaux sont bien suivis.
+- Six images sur seize sont à refaire. Parapluie : p4 (esprit géant et debout), p5 (parapluie pas donné, troisième œil), p7 (parapluie resté à la fille). Thé : p2 (homme en trop, sans visage), p5 (Marc en double), p6 (tasse dans la main de Marc).
+- Le visage, l'âge et la taille d'un personnage changent d'un plan à l'autre avec le texte seul. Les cadrages serrés sortent souvent en plan large.
+- Causes probables, non testées : aucune image de référence ne fixe le personnage d'un plan à l'autre ; les fiches décrivent les personnages en pied, ce qui pèserait plus que le cadrage demandé. À traiter hors d'AF-09.
+- Une personne citée hors champ peut être dessinée : les prompts de thé p2 (« the detective who is off frame ») et p5 (« the detective standing off frame ») en citent une, et ces deux images montrent une personne en trop. Les consignes et une règle l'interdisent depuis.
