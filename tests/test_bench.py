@@ -11,9 +11,10 @@ import pytest
 
 from animeforge.comfy import ComfyDown, ComfyError
 from animeforge.config import Settings
-from animeforge.engines.base import Cancelled, Result
+from animeforge.engines.base import GpuLost, Overheated, Result
 from animeforge.gpu import GpuArbiter
 from animeforge.vram import VramShortage
+from test_thermal import heat  # noqa: F401 : fausse carte, jamais la vraie
 
 SCRIPTS = Path(__file__).parents[1] / "scripts"
 sys.path.insert(0, str(SCRIPTS))
@@ -213,35 +214,7 @@ def test_shots_are_varied():
         "visage", "corps entier", "marche", "course", "dialogue", "décor", "deux personnages"}
 
 
-# Sécurité thermique : de faux capteurs, écrits dans un dossier.
-
-@pytest.fixture
-def card(tmp_path):
-    folder = tmp_path / "hwmon" / "hwmon3"
-    folder.mkdir(parents=True)
-    for name, label in thermique.LABELS.items():
-        (folder / f"{name}_label").write_text(label + "\n")
-
-    def heat(junction, edge=60):
-        for name, value in (("temp1", edge * 1000), ("temp3", 75000), ("freq1", 2_400_000_000),
-                            ("freq2", 1_249_000_000), ("fan1", 1500), ("temp2", junction * 1000)):
-            part = folder / "part"
-            part.write_text(str(value))
-            part.replace(folder / f"{name}_input")
-    (folder / "power1_average").write_text("340000000")
-    heat(60)
-    heat.folder, heat.path = folder, tmp_path / "thermique.csv"
-    guards = []
-
-    def guard():
-        guards.append(thermique.Guard(heat.path, thermique.Sensors(tmp_path), tick=0.01))
-        return guards[-1]
-    heat.guard = guard
-    yield heat
-    for one in guards:
-        if one.is_alive():
-            one.close()
-
+# Relevé thermique. La pause et la coupure elles-mêmes sont testées dans test_thermal.py.
 
 def until(condition, seconds=10):
     end = time.monotonic() + seconds
@@ -250,133 +223,61 @@ def until(condition, seconds=10):
         time.sleep(0.01)
 
 
-def test_pause_needs_thirty_seconds_in_a_row(card):
-    guard = card.guard()
-    for second in range(30):
-        guard.judge_second(106, second)
-    assert not guard.hot
-    guard.judge_second(105, 30)  # une seconde plus fraîche : le compte repart de zéro
-    for second in range(31, 61):
-        guard.judge_second(108, second)
-    assert not guard.hot
-    guard.judge_second(106, 61)
-    assert guard.hot and guard.reason() is None
-
-
-def test_one_measure_at_109_stops(card):
-    guard = card.guard()
-    guard.judge(108)
-    assert guard.reason() is None
-    guard.judge(109)
-    guard.judge(80)
-    assert "109 °C" in guard.reason()  # l'arrêt reste acquis
-
-
-def test_overheating_cancels_the_running_shot(play, card):
-    """Le plan en cours est annulé, ceux qui sont finis sont gardés, rien d'autre n'est lancé."""
-    guard = card.guard()
-    guard.start()
-
-    class Heating(FakeEngine):
-        def run(self, job):
-            if job.seed == SHOTS[1].seed:
-                card(109)
-                until(job.cancelled)
-                raise Cancelled("demande annulée")
-            return super().run(job)
-
-    engine = Heating()
-    with pytest.raises(bench.Stop, match="point chaud à 109 °C pendant 02-visage-ren"):
-        play(engine, guard.reason, guard=guard)
-    assert engine.made == seeds(0)
-    assert bench.finished(play.folder) == {SHOTS[0].name}
-
-
-def test_overheating_during_pictures_stops(play, card):
-    for shot in SHOTS:
-        (play.folder / f"{shot.name}.png").unlink()
-    guard = card.guard()
-    guard.judge(110)
-    engine = FakeEngine()
-    with pytest.raises(bench.Stop, match="110 °C"):
-        bench.make_images(play.folder, SHOTS, play.arbiter, engine, Settings(), guard.reason, guard)
-    assert engine.made == []
-
-
-def test_pause_after_the_shot_until_under_70(play, card):
-    guard = card.guard()
-    guard.start()
-
+def test_waiting_for_a_cooler_card_is_noted_and_not_counted(play, heat):
+    """Coupure pendant le deuxième plan : il est refait, sans compter l'attente dans son temps."""
     class Hot(FakeEngine):
         def run(self, job):
-            result = super().run(job)
-            if job.seed == SHOTS[1].seed:
-                card(107)
-                until(lambda: guard.last == 107)
-                guard.hot = True  # comme après 30 s
-            return result
+            def work():
+                if job.seed == SHOTS[1].seed and not heat.guard.cuts:
+                    heat.value = 111.0
+                    until(lambda: heat.guard.cut)
+                    raise ComfyDown("coupé")
+                return FakeEngine.run(self, job)
 
-    checked = []
+            def paused(cause, degrees):
+                if cause:
+                    time.sleep(0.3)
+                    heat.value = 60.0
+            return heat.guard.unit(work, lambda: lambda: None, lambda cancelled: None, job.cancelled, paused)
 
-    def cooling(guard, halted, note):
-        def sleep(seconds):
-            card(70 if not checked else 69)  # 70 ne suffit pas : il faut repasser dessous
-            checked.append(guard.last)
-            until(lambda: guard.last == (70 if len(checked) == 1 else 69))
-        return thermique.cool_down(guard, halted, note, sleep=sleep)
-
-    engine, original = Hot(), bench.cool_down
-    bench.cool_down = cooling
-    try:
-        assert play(engine, guard.reason, guard=guard) == 0
-    finally:
-        bench.cool_down = original
-    assert engine.made == seeds(0, 1, 2, 3) and checked == [107, 70] and not guard.hot
+    path, engine = play.folder / "thermique.csv", Hot()
+    with thermique.Record(path, lambda line: bench.note(play.folder, line)) as record:
+        assert play(engine, lambda: record.failed, guard=record) == 0
+    assert engine.made == seeds(0, 1, 2, 3)
     lines = bench.read_results(play.folder)
-    places = [line.get("plan", "pause") for line in lines]
-    assert places == [SHOTS[0].name, SHOTS[1].name, "pause", SHOTS[2].name, SHOTS[3].name]
-    pause = lines[2]["pause"]
-    assert pause["avant"] == 107 and pause["apres"] == 69 and pause["reprise"] and pause["debut"] <= pause["fin"]
-    assert "de 107 à 69 °C" in bench.report(play.folder)
+    shot = next(line for line in lines if line.get("plan") == SHOTS[1].name)
+    pause = next(line["pause"] for line in lines if "pause" in line)
+    assert shot["coupures"] == 1 and shot["pause_s"] >= 0.3 and shot["secondes"] < 0.3
+    assert pause["avant"] == 111 and pause["apres"] == 60 and pause["reprise"] and pause["cause"] == "coupure"
+    report = bench.report(play.folder)
+    assert "de 111 à 60 °C" in report and "coupure décidée : point chaud à 111 °C" in report
 
 
-def test_unreadable_sensor_stops(play, card, monkeypatch):
-    monkeypatch.setattr(thermique, "BLIND", 0.2)
-    guard = card.guard()
-    guard.start()
-    until(lambda: card.path.exists() and guard.reason() is None)
-    (card.folder / "temp2_input").unlink()
-    until(guard.reason)
-    with pytest.raises(bench.Stop, match="capteurs illisibles"):
-        play(FakeEngine(), guard.reason, guard=guard)
+@pytest.mark.parametrize("error", [GpuLost("capteurs illisibles"), Overheated("La carte graphique surchauffe")])
+def test_thermal_failure_stops_the_bench(play, error):
+    engine = FakeEngine({SHOTS[1].seed: error})
+    with pytest.raises(bench.Stop, match=str(error)):
+        play(engine)
+    assert engine.made == seeds(0)
 
 
-def test_missing_or_swapped_sensors_are_refused(card, tmp_path):
-    (card.folder / "temp2_label").write_text("edge")
-    with pytest.raises(ValueError, match="temp2"):
-        thermique.Sensors(tmp_path)
-    (card.folder / "temp2_label").unlink()
-    with pytest.raises(OSError):
-        thermique.Sensors(tmp_path)
+def test_record_that_cannot_be_written_stops_the_bench(play, heat):
+    with thermique.Record(play.folder / "thermique.csv") as record:
+        record.writer.writerow = lambda row: (_ for _ in ()).throw(OSError(28, "disque plein"))
+        until(lambda: record.failed)
+        with pytest.raises(bench.Stop, match="disque plein"):
+            play(FakeEngine(), lambda: record.failed, guard=record)
 
 
-def test_dead_watch_stops(card):
-    guard = card.guard()  # jamais démarré : aucune mesure
-    guard.seen -= 60
-    assert "ne répond plus" in guard.reason()
-
-
-def test_record_survives_a_cut(card):
-    card(80)
+def test_record_survives_a_cut(heat, tmp_path):
+    path, heat.value = tmp_path / "thermique.csv", 80.0
     for lines in (2, 4):  # en-tête et mesure, puis ligne coupée et mesure
-        guard = card.guard()
-        guard.plan, guard.phase = "01-visage-mika", "HIGH"
-        guard.start()
-        until(lambda: card.path.exists() and card.path.read_text().count("\n") >= lines)
-        guard.close()
-        with open(card.path, "a") as file:
+        with thermique.Record(path) as record:
+            record.plan, record.phase = "01-visage-mika", "HIGH"
+            until(lambda: path.read_text().count("\n") >= lines)
+        with open(path, "a") as file:
             file.write("2026-12-26T01:00")
-    rows = thermique.load(card.path)
+    rows = thermique.load(path)
     assert len(rows) >= 2 and rows[0]["junction"] == 80 and rows[0]["watts"] == 340 and rows[0]["sclk_mhz"] == 2400
 
 

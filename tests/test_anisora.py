@@ -7,10 +7,11 @@ import subprocess
 import pytest
 from PIL import Image
 from test_comfy import server  # noqa: F401
+from test_thermal import heat  # noqa: F401 : fausse carte, jamais la vraie
 
 from animeforge import comfy, vram
 from animeforge.comfy import Comfy, ComfyBusy, ComfyDown, ComfyError
-from animeforge.engines.anisora import AniSoraEngine, high_steps
+from animeforge.engines.anisora import AniSoraEngine, describe, high_steps
 from animeforge.engines.base import Job
 from animeforge.vram import VramShortage
 
@@ -165,3 +166,50 @@ def test_file_cache_is_dropped_without_touching_files(tmp_path, monkeypatch):
     vram.drop_file_cache(tmp_path)
     assert seen == [os.POSIX_FADV_DONTNEED]
     assert (tmp_path / "a/m.safetensors").read_bytes() == b"poids"
+
+
+def test_cut_video_is_done_again_from_the_upload(engine, server, job, heat, monkeypatch):  # noqa: F811
+    """ComfyUI relancé a perdu l'image déposée et le résultat du modèle HIGH : tout est refait."""
+    frames(engine, monkeypatch, 5)
+    run, targets = engine.comfy._run, []
+
+    def running(workflow, progress, cancelled, wanted):
+        targets.append(wanted[0])
+        if wanted == ["low_done"] and not heat.guard.cuts:
+            heat.value, server.polls = 110.0, -10**6
+        return run(workflow, progress, cancelled, wanted)
+
+    def paused(cause, degrees):
+        heat.value, server.polls = 60.0, 1
+
+    engine.comfy._run, job.paused = running, paused
+    engine.run(job)
+    assert targets == ["start_done", "high_done", "low_done", "start_done", "high_done", "low_done", "output"]
+    assert len(server.uploads) == 2 and heat.guard.cuts == 1 and job.out.exists()
+
+
+def test_description_follows_the_fixed_order():
+    mika = "a 17 year old girl  with amber eyes, a long red scarf"  # deux espaces : rien n'est retouché
+    text = describe("A small train station in summer.", [mika],
+                    ["She blinks", "Mika turns her head.", "The wind lifts her scarf"],
+                    "The camera stays still", "The bench and her face stay the same.")
+    assert text == (
+        "Anime film scene. A small train station in summer. Character: " + mika + ". First, she blinks. "
+        "Then, Mika turns her head. Finally, the wind lifts her scarf. The camera stays still. "
+        "The bench and her face stay the same.")
+
+
+def test_description_with_two_people_or_nobody():
+    two = describe("A street.", ["a girl.", "a boy."], ["They walk."], "It follows them.", "The street stays.")
+    assert "Characters: a girl.; a boy. They walk." in two and "First" not in two
+    assert "There is nobody in the frame. The rain falls." in describe(
+        "A street.", [], "The rain falls.", "It stays still.", "The street stays.")
+
+
+@pytest.mark.parametrize("change", [{"setting": " "}, {"characters": [""]}, {"movements": []}, {"movements": ["", "x"]},
+                                    {"camera": ""}, {"unchanged": ""}])
+def test_every_part_of_the_description_is_required(change):
+    parts = {"setting": "A.", "characters": ["b"], "movements": ["C."], "camera": "D.", "unchanged": "E."}
+    describe(**parts)
+    with pytest.raises(ValueError, match="description de vidéo"):
+        describe(**parts | change)

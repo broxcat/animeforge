@@ -4,6 +4,8 @@ import asyncio
 import json
 import logging
 import os
+import re
+import secrets
 import shutil
 import sqlite3
 import tempfile
@@ -34,6 +36,9 @@ from animeforge.vram import DEVICE, read_vram
 STATIC = Path(__file__).parent / "static"
 PAGES = ("/", "/connexion", "/generer", "/canvas", "/ressources", "/compte")
 PAGE_SIZE = 60
+ZIP_KEPT_SECONDS = 600  # un ZIP préparé et jamais demandé
+# Les seuls fichiers que le ménage efface : le ZIP prêt, et celui que mkstemp est en train d'écrire.
+ARCHIVE_NAME = re.compile(r"zip-[0-9a-f]{32}\.zip|zip-[a-z0-9_]{8}\.zip\.part")
 
 Ident = Annotated[str, StringConstraints(pattern=r"^[0-9a-z-]{1,40}$")]
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80, pattern=r"^[^\[\]\r\n]+$")]
@@ -154,6 +159,7 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None, a
     async def lifespan(app):
         hub.loop = asyncio.get_running_loop()
         await run_in_threadpool(studio.start)
+        forget_archives()
         watcher = asyncio.create_task(watch_gpu())
         yield
         watcher.cancel()
@@ -452,26 +458,63 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None, a
         studio.delete(body.ids)
         return {"ok": True}
 
-    @app.get("/api/media/archive")
-    def archive(ids: str = Query(max_length=8000)):
+    def ready(ids: list[str]) -> list:
+        """Les médias terminés parmi ceux demandés."""
         with database() as db:
-            wanted = [i for i in ids.split(",") if i][:200]
             rows = db.conn.execute(f"SELECT * FROM media WHERE status = 'done' AND id IN "
-                                   f"({', '.join('?' * len(wanted))}) ORDER BY seq", wanted).fetchall()
+                                   f"({', '.join('?' * len(ids))}) ORDER BY seq", ids).fetchall()
         if not rows:
             raise Refused("Aucune image à télécharger.", 404)
-        handle, name = tempfile.mkstemp(dir=settings.media_dir, suffix=".zip.part")
+        return rows
+
+    def archive_path(token: str) -> Path:
+        return settings.media_dir / f"zip-{token}.zip"
+
+    def forget_archives(older_than: float = 0):
+        for path in settings.media_dir.glob("zip-*"):
+            if not ARCHIVE_NAME.fullmatch(path.name):
+                continue
+            try:
+                if time.time() - path.stat().st_mtime >= older_than:
+                    path.unlink()
+            except FileNotFoundError:  # envoyé et effacé entre-temps
+                pass
+
+    def make_archive(rows: list) -> str:
+        """Rend le jeton du ZIP. Il n'a son nom définitif qu'une fois complet."""
+        handle, name = tempfile.mkstemp(dir=settings.media_dir, prefix="zip-", suffix=".zip.part")
         os.close(handle)
-        path = Path(name)
+        part, token = Path(name), secrets.token_hex(16)
         try:
-            with zipfile.ZipFile(path, "w", zipfile.ZIP_STORED) as bundle:
+            with zipfile.ZipFile(part, "w", zipfile.ZIP_STORED) as bundle:
                 for row in rows:
                     bundle.write(studio.path(row), download_name(row))
+            part.replace(archive_path(token))
         except BaseException:
-            path.unlink(missing_ok=True)
+            part.unlink(missing_ok=True)
             raise
+        return token
+
+    def send_archive(token: str) -> FileResponse:
+        path = archive_path(token)
+        if not path.is_file():
+            raise Refused("Ce téléchargement n'est plus disponible. Relance-le.", 404)
         return FileResponse(path, media_type="application/zip", filename="animeforge.zip",
                             background=BackgroundTask(path.unlink, missing_ok=True))
+
+    @app.post("/api/media/downloads", status_code=201)
+    def prepare_download(body: Selection):
+        forget_archives(ZIP_KEPT_SECONDS)
+        rows = ready(body.ids)
+        if len(rows) == 1:
+            if not studio.path(rows[0]).is_file():
+                raise Refused("Cette image n'est pas disponible.", 404)
+            return {"url": f"/api/media/{rows[0]['id']}/file?download=1"}
+        return {"url": f"/api/media/archive/{make_archive(rows)}"}
+
+    @app.get("/api/media/archive/{token}")
+    def prepared_archive(token: Ident):
+        return send_archive(token)
 
     def download_name(row) -> str:
         return f"animeforge-{row['id']}.{row['ext']}"

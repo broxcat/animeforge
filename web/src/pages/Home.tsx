@@ -3,7 +3,7 @@ import { useDeferredValue, useEffect, useLayoutEffect, useRef, useState } from "
 import { thumbUrl } from "../api";
 import { CreationBar, focusBar } from "../components/CreationBar";
 import { Tile, useMediaActions, Viewer } from "../components/media";
-import { cx, Empty, Failure, Loading, More, Segmented, smooth, Soon } from "../components/ui";
+import { cx, Empty, Failure, Loading, More, reveal, Segmented, smooth, Soon } from "../components/ui";
 import { go } from "../router";
 import { useMedia, useStore, type MediaList } from "../store";
 
@@ -38,7 +38,7 @@ function Shelf() {
   const slide = (way: number) => row.current!.scrollBy({ left: way * row.current!.clientWidth * 0.8, behavior: smooth() });
   const last = projects.filter((p) => p.count).sort((a, b) => b.updated - a.updated)[0];
   return <section className="shelf" aria-label="Outils">
-    <div ref={row} className="shelf-row" onScroll={look}>
+    <div ref={row} className="shelf-row" onScroll={look} onFocus={reveal}>
       <button type="button" className="resume" onClick={() => { if (last) { setProject(last.id); go("/generer"); } else focusBar(); }}>
         <img src={last?.cover ? thumbUrl(last.cover) : "/vignettes/accueil.webp"} alt="" />
         <span><small>{last ? "Reprendre" : "Pour commencer"}</small><b className={last && "one-line"}>{last ? last.name : "Crée ta première image"}</b>

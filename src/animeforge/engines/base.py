@@ -14,6 +14,14 @@ class GpuLost(RuntimeError):
     """Le GPU ne répond plus. Un moteur la lève pour arrêter tout le rendu."""
 
 
+class Overheated(GpuLost):
+    """La carte surchauffe malgré les pauses : panne générale. Le texte peut être montré tel quel."""
+
+
+class TemperatureUnknown(Overheated):
+    """La température est illisible : aucun calcul à l'aveugle. Le texte peut être montré tel quel."""
+
+
 class Cancelled(RuntimeError):
     """La demande a été annulée pendant le calcul."""
 
@@ -30,6 +38,9 @@ class Job:
     params: dict = field(default_factory=dict)
     progress: Callable[[int, int], None] | None = None  # pas de calcul faits, pas prévus
     cancelled: Callable[[], bool] | None = None  # un moteur qui sait s'arrêter lève Cancelled
+    # Carte trop chaude : reçoit « pause » ou « coupure » et le point chaud pendant l'attente, puis None à la reprise.
+    # Après une coupure, `progress` repart de zéro.
+    paused: Callable[[str | None, float], None] | None = None
 
 
 @dataclass

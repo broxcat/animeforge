@@ -1,9 +1,9 @@
 ---
 name: images-hauteur-rempli
-description: Rognage des images en hauteur dans la grille « Rempli » - décision en attente de Lucas, ne pas y toucher
+description: Décision de Lucas - dans la grille, une image en hauteur est toujours montrée entière, même en « Rempli »
 metadata:
   type: project
 ---
-En grille « Rempli », une image 9:16 est rognée aux deux tiers. Proposition : l'afficher entière sur fond neutre. Le 25/12/2026, le chef a gardé la question pour Lucas.
-**Why:** « Rempli » est un réglage choisi par l'utilisateur ; en changer le sens est une décision de produit.
-**How to apply:** ne pas modifier ce cadrage sans la réponse de Lucas ; vérifier d'abord si « Écarts connus » de docs/design.md le mentionne encore.
+Lucas a tranché (AF-09, 26/12/2026) : en grille, les images en hauteur sont affichées entières sur fond neutre, y compris en « Rempli ». Les autres formats gardent leur comportement.
+**Why:** en « Rempli », une image 9:16 était rognée aux deux tiers.
+**How to apply:** ne pas revenir au recadrage ; garder la règle pour toute nouvelle grille (vidéos comprises). Détail dans docs/design.md, « Cadrage ».

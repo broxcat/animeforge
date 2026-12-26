@@ -1,19 +1,27 @@
-"""Client de l'API de ComfyUI : contrôle d'un workflow, exécution, déchargement."""
+"""Client de l'API de ComfyUI : contrôle d'un workflow, exécution, déchargement.
+
+Tout calcul passe par `Comfy.run`, donc par la protection thermique (thermal.py), qui peut tuer le service.
+"""
 
 import json
+import os
+import subprocess
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
 from contextlib import ExitStack
+from pathlib import Path
 
 from websockets.exceptions import WebSocketException
 from websockets.sync.client import connect
 
+from animeforge import thermal
 from animeforge.engines.base import Cancelled
 from animeforge.vram import read_vram
 
+SERVICE = "comfyui"
 _http = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
@@ -29,9 +37,39 @@ class ComfyBusy(ComfyDown):
     """ComfyUI tourne mais tarde à répondre, ce qui arrive pendant qu'il lit un gros modèle."""
 
 
+def service_pid() -> int:
+    """Processus principal du service ComfyUI, d'après systemd ; 0 s'il est arrêté."""
+    try:
+        return int(subprocess.run(["systemctl", "show", "-p", "MainPID", "--value", SERVICE],
+                                  capture_output=True, text=True, timeout=10).stdout)
+    except (OSError, ValueError, subprocess.TimeoutExpired) as error:
+        raise ComfyDown(f"état du service ComfyUI illisible : {error}") from error
+
+
+def is_service(pid: int, port: int, proc: Path = Path("/proc")) -> bool:
+    """Ce processus est-il bien ComfyUI : le groupe du service, notre utilisateur, et le port que nous appelons ?"""
+    try:
+        folder = proc / str(pid)
+        groups = [line.rpartition(":")[2] for line in (folder / "cgroup").read_text().splitlines()]
+        command = (folder / "cmdline").read_bytes().split(b"\0")
+        return (folder.stat().st_uid == os.getuid() and f"/system.slice/{SERVICE}.service" in groups
+                and [b"--port", str(port).encode()] in [command[i:i + 2] for i in range(len(command))])
+    except OSError:  # processus terminé
+        return False
+
+
+def service_processes(groups: Path = Path("/sys/fs/cgroup")) -> list[int]:
+    """Processus du service en ce moment. Lecture directe, plus rapide et plus sûre que systemctl pendant une coupure."""
+    try:
+        return [int(pid) for pid in (groups / f"system.slice/{SERVICE}.service/cgroup.procs").read_text().split()]
+    except (OSError, ValueError):  # service arrêté
+        return []
+
+
 class Comfy:
-    def __init__(self, url: str = "http://127.0.0.1:8188", timeout: float = 1800):
-        self.url, self.timeout = url, timeout
+    def __init__(self, url: str = "http://127.0.0.1:8188", timeout: float = 1800, restart_timeout: float = 180):
+        self.url, self.timeout, self.restart_timeout = url, timeout, restart_timeout
+        self._inside = False  # une unité protégée est en cours
 
     def call(self, path: str, body: dict | bytes | None = None, kind: str = "application/json") -> bytes:
         data = body if body is None or isinstance(body, bytes) else json.dumps(body).encode()
@@ -84,19 +122,65 @@ class Comfy:
         if problems:
             raise ComfyError("workflow refusé :\n" + "\n".join(problems))
 
+    def unit(self, work, cancelled=None, paused=None):
+        """Protège une unité de calcul : toute une image ou toute une vidéo, dépôt et lecture des fichiers compris.
+
+        Si ComfyUI est coupé parce que la carte est trop chaude, il perd ses fichiers temporaires et ses résultats
+        intermédiaires : `work` est refait en entier.
+        """
+        if self._inside:
+            return work()
+        self._inside = True
+        try:
+            return thermal.guard().unit(work, self._aim, self._wait_restarted, cancelled, paused)
+        finally:
+            self._inside = False
+
+    def _aim(self):
+        """Prépare la coupure avant de calculer : sans processus vérifié à tuer, aucun calcul ne commence."""
+        pid, port = service_pid(), urllib.parse.urlsplit(self.url).port
+        if not pid:
+            raise ComfyDown("ComfyUI est arrêté : systemctl status comfyui")
+        if not is_service(pid, port):
+            raise ComfyError(f"le processus {pid} n'est pas le ComfyUI du port {port} : calcul refusé, "
+                             "la protection thermique ne pourrait pas le couper")
+
+        def current() -> int | None:
+            """Le service peut avoir redémarré depuis : c'est son processus actuel qu'il faut couper."""
+            return next((found for found in (pid, *service_processes()) if is_service(found, port)), None)
+        return current
+
+    def _wait_restarted(self, cancelled=None):
+        """Après une coupure, systemd relance le service : attendre qu'il réponde."""
+        end = time.monotonic() + self.restart_timeout
+        while True:
+            try:
+                return self.json("system_stats")
+            except ComfyDown:
+                if time.monotonic() > end:
+                    raise
+            if cancelled and cancelled():
+                raise Cancelled("demande annulée")
+            time.sleep(0.5)
+
     def run(self, workflow: dict, progress=None, cancelled=None, targets: list[str] | None = None) -> dict:
         """Exécute un workflow et rend son historique. `progress` reçoit les pas de calcul faits et prévus.
 
         `targets` limite le calcul à certains nœuds de sortie ; ComfyUI garde le reste pour l'appel suivant.
         """
+        return self.unit(lambda: self._run(workflow, progress, cancelled, targets), cancelled)
+
+    def _run(self, workflow: dict, progress, cancelled, targets) -> dict:
         body = {"prompt": workflow} | ({"partial_execution_targets": targets} if targets else {})
         client = uuid.uuid4().hex
         with ExitStack() as opened:
             socket = self._listen(client, opened) if progress else None
+            thermal.guard().check()  # après une coupure, rien ne part vers un ComfyUI relancé
             ident = self.json("prompt", {**body, "client_id": client})["prompt_id"]
             limit = time.monotonic() + self.timeout
             stopping = None
             while time.monotonic() < limit:
+                thermal.guard().check()
                 try:
                     entry = self.json(f"history/{ident}").get(ident)
                 except ComfyBusy:
@@ -163,6 +247,10 @@ class Comfy:
 
     def free(self, limit: int = 1_000_000_000, timeout: float = 60, cache: bool = True):
         """Décharge les modèles et attend que la VRAM soit vraiment rendue. `cache` : oublie aussi les résultats."""
+        if self._inside:
+            thermal.guard().check()
+        elif thermal.guard().cut:
+            self._wait_restarted()  # tué puis relancé : il ne garde rien, mais met quelques secondes à répondre
         self.call("free", {"unload_models": True, "free_memory": cache})
         end = time.monotonic() + timeout
         while (held := self.held()) > limit:

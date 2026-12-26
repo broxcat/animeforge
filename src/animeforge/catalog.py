@@ -15,7 +15,7 @@ MODELS = [
     {"id": "anima-turbo-v1.2", "name": "Anima Turbo", "kind": "image", "available": True,
      "references": False,  # la fiche du modèle ne décrit qu'une entrée texte
      "languages": ["en"],  # essai du 25/12/2026 : le français est mal suivi
-     "seconds": {"480p": 1.7, "720p": 3.4}, "load_seconds": 6},
+     "seconds": {"480p": 1.6, "720p": 3.6}, "load_seconds": 17},  # à 272 W ; chargement : cas lent, fichiers relus
     {"id": "anisora-v3.2", "name": "AniSora V3.2", "kind": "video", "available": False},
 ]
 

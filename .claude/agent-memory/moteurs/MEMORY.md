@@ -1,2 +1,3 @@
-- [Seuils thermiques](seuils-thermiques-banc.md) — pause à 106 °C pendant 30 s, arrêt à 109 °C, images clés comprises
+- [Seuils thermiques](seuils-thermiques-banc.md) — tous les calculs : 109 °C x3 coupure, 106 °C 30 s pause, reprise sous 70 °C
 - [Format vidéo choisi](format-video-choisi.md) — 832x480 puis 1080p, pas de 720p, réglage par défaut au choix de Lucas
+- [Pièges des mesures](epreuves-comfyui-cache.md) — cache de résultats de ComfyUI, verrou gardé 5 min par le service web

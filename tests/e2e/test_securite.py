@@ -50,7 +50,8 @@ def test_toutes_les_routes_demandent_une_session(site, tmp_path):
     found = routes(tmp_path)
     api = [(m, p) for m, p in found if p.startswith("/api")]
     assert len(api) >= 30, found
-    extra = [("GET", "/api"), ("GET", "/api/"), ("GET", "/api/inconnue"), ("GET", "/api/media/archive?ids=b00000000001"),
+    extra = [("GET", "/api"), ("GET", "/api/"), ("GET", "/api/inconnue"), ("GET", "/api/media/archive"), ("GET", "/api/media/archive?ids=b00000000001"),
+             ("GET", f"/api/media/archive/{'0' * 32}"), ("HEAD", f"/api/media/archive/{'0' * 32}"),
              ("GET", "/api//media"), ("GET", "//api/media"), ("GET", "/API/media"), ("GET", "/%61pi/media"), ("GET", "/x/../api/media"),
              ("HEAD", "/api/media/b00000000001/file"), ("OPTIONS", "/api/media"), ("TRACE", "/api/media")]
     bad = []

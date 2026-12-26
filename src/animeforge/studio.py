@@ -13,11 +13,11 @@ import threading
 import time
 from contextlib import closing
 
-from animeforge import catalog, pictures
+from animeforge import catalog, pictures, thermal
 from animeforge.comfy import ComfyDown
 from animeforge.config import Settings
 from animeforge.db import Database
-from animeforge.engines.base import Cancelled, Engine, GpuLost, Job
+from animeforge.engines.base import Cancelled, Engine, GpuLost, Job, Overheated
 from animeforge.gpu import GpuArbiter, GpuBusy
 from animeforge.vram import VramShortage, gb, read_vram
 
@@ -62,6 +62,8 @@ def explain(error: Exception) -> tuple[str, bool]:
     if isinstance(error, ComfyDown):
         return ("Le moteur d'images est arrêté. Lance « sudo systemctl restart comfyui » dans le container, "
                 "puis réessaie."), True
+    if isinstance(error, Overheated):
+        return str(error), True  # déjà rédigé pour l'utilisateur
     if isinstance(error, GpuLost):
         return "La carte graphique ne répond plus. Redémarre le container, puis réessaie.", True
     if disk_full(error):
@@ -84,6 +86,7 @@ class Studio:
         self.current: str | None = None
         self.cancel = threading.Event()
         self.live: dict = {}
+        self.resumed: str | None = None
         self.thread: threading.Thread | None = None
 
     # --- vie du service
@@ -325,6 +328,7 @@ class Studio:
             db.conn.execute("UPDATE media SET status = 'running' WHERE id = ?", (row["id"],))
             self.current = row["id"]
             self.cancel.clear()
+            self.resumed = None  # étape affichée avant une pause
             self.live = {"step": "Préparation" if self.loaded else "Chargement du modèle",
                          "value": 0, "max": 0, "started": time.monotonic()}
         self._changed(row["id"])
@@ -333,15 +337,18 @@ class Studio:
     def _work(self, row):
         ident, started = row["id"], time.monotonic()
         part = self.settings.media_dir / f"{ident}.part.png"
+        rested = thermal.guard().stopped  # secondes d'attente de la carte, à ne pas compter
         try:
             self._engine().run(Job("image", row["full_prompt"], row["seed"], part,
                                    params={"width": row["width"], "height": row["height"]}, progress=self._progress,
+                                   paused=self._paused,
                                    cancelled=lambda: self.cancel.is_set() or self.stopping.is_set()))
             if self.cancel.is_set():
                 raise Cancelled("demande annulée")
             pictures.write_thumb(part, self.path(row, thumb=True))
             part.replace(self.path(row))
-            self._finish(ident, status="done", seconds=round(time.monotonic() - started, 2), finished=time.time())
+            self._finish(ident, status="done", seconds=round(time.monotonic() - started - (thermal.guard().stopped - rested), 2),
+                         finished=time.time())
         except Cancelled:
             with self.lock:
                 self.current = None
@@ -381,6 +388,24 @@ class Studio:
             if self.current is None or self.cancel.is_set():
                 return
             self.live.update(step="Dessin" if value < maximum else "Finition", value=value, max=maximum)
+            ident = self.current
+        self._changed(ident)
+
+    def _paused(self, cause: str | None, degrees: float):
+        """Appelé sans cesse pendant que la carte refroidit, puis avec None à la reprise."""
+        with self.lock:
+            if self.current is None or self.cancel.is_set():
+                return  # « Annulation » reste affiché
+            if cause:
+                self.resumed = self.resumed or self.live["step"]
+                step = f"Pause, carte trop chaude ({degrees:.0f} °C)"
+                if cause == "coupure":  # le calcul coupé sera refait depuis le début
+                    self.live.update(value=0, max=0)
+            else:
+                step, self.resumed = self.resumed or self.live["step"], None
+            if step == self.live["step"]:
+                return
+            self.live["step"] = step
             ident = self.current
         self._changed(ident)
 

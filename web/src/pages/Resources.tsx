@@ -62,9 +62,9 @@ function MediaGrid({ tab, q, filters, selection, setSelection }: {
     <More next={list.next} more={list.more} />
     {selection && <div className="selection" role="toolbar" aria-label="Sélection"><b>{chosen.length} sélectionnée{chosen.length > 1 ? "s" : ""}</b>
       <button type="button" className="button small" onClick={() => setSelection(chosen.length === usable.length ? [] : usable.map((m) => m.id).slice(0, 200))}>{chosen.length && chosen.length === usable.length ? "Aucune" : "Toutes"}</button>
-      <button type="button" className="button small" disabled={!chosen.length} onClick={() => actions.move(chosen)}><FolderInput size={15} aria-hidden /><span>Déplacer</span></button>
-      <button type="button" className="button small" disabled={!chosen.length} onClick={() => actions.download(chosen)}><Download size={15} aria-hidden /><span>Télécharger</span></button>
-      <button type="button" className="button small danger" disabled={!chosen.length} onClick={() => actions.remove(chosen)}><Trash2 size={15} aria-hidden /><span>Supprimer</span></button>
+      <button type="button" className="button small" aria-label="Déplacer" title="Déplacer" disabled={!chosen.length} onClick={() => actions.move(chosen)}><FolderInput size={15} aria-hidden /><span>Déplacer</span></button>
+      <button type="button" className="button small" aria-label="Télécharger" title="Télécharger" disabled={!chosen.length} onClick={() => actions.download(chosen)}><Download size={15} aria-hidden /><span>Télécharger</span></button>
+      <button type="button" className="button small danger" aria-label="Supprimer" title="Supprimer" disabled={!chosen.length} onClick={() => actions.remove(chosen)}><Trash2 size={15} aria-hidden /><span>Supprimer</span></button>
       <button type="button" className="icon-button" aria-label="Quitter la sélection" onClick={() => setSelection(null)}><X size={16} /></button></div>}
     {open && <Viewer list={list} id={open} setId={setOpen} actions={actions} />}{actions.dialogs}
   </>;

@@ -8,6 +8,7 @@ shift, les étapes commencent à t = 1000, 972, 938, 893... : 3 pour le modèle 
 import hashlib
 import json
 import tempfile
+from collections.abc import Sequence
 from importlib.resources import files
 from pathlib import Path
 
@@ -21,6 +22,46 @@ FPS = 16
 ENDING = " aesthetic score: 5.5. motion score: {motion:.1f}. There is no text in the video."
 LEFTOVER = 1_000_000_000
 BOUNDARY = 900
+
+
+# Mots mis en minuscule après « First, » ou « Then, » ; un nom propre garde sa majuscule.
+OPENERS = {"She", "He", "They", "It", "Her", "His", "Their", "Its", "The", "A", "An", "Both", "One", "Nobody"}
+
+
+def describe(setting: str, characters: Sequence[str], movements: Sequence[str], camera: str, unchanged: str) -> str:
+    """Description d'une vidéo, en anglais, selon le canevas adopté par Lucas. À mettre dans `Job.prompt`.
+
+    Toujours dans cet ordre : décor, personnages, mouvements, caméra, ce qui ne doit pas changer. Chaque partie est
+    faite de phrases complètes, sauf `characters` : une description par personnage présent, insérée mot pour mot, ou
+    une liste vide pour un décor seul. `movements` : une phrase par mouvement, dans l'ordre où ils ont lieu.
+    """
+    movements = [movements] if isinstance(movements, str) else list(movements)
+    characters = [characters] if isinstance(characters, str) else list(characters)
+    if not movements:
+        raise ValueError("description de vidéo : aucun mouvement")
+
+    def sentence(text: str, part: str) -> str:
+        text = " ".join(text.split())
+        if not text:
+            raise ValueError(f"description de vidéo : partie vide, {part}")
+        return text if text[-1] in ".!?" else text + "."
+
+    if any(not text.strip() for text in characters):
+        raise ValueError("description de vidéo : partie vide, personnage")
+    people = "; ".join(characters)
+    order = []
+    for number, text in enumerate(movements):
+        text = sentence(text, "mouvement")
+        if len(movements) > 1:
+            if text.split()[0].rstrip(",") in OPENERS:
+                text = text[0].lower() + text[1:]
+            text = ("First, " if number == 0 else "Finally, " if number == len(movements) - 1 else "Then, ") + text
+        order.append(text)
+    return " ".join([
+        "Anime film scene.", sentence(setting, "décor"),
+        f"{'Characters' if len(characters) > 1 else 'Character'}: {people}{'' if people[-1] in '.!?' else '.'}"
+        if people else "There is nobody in the frame.",
+        *order, sentence(camera, "caméra"), sentence(unchanged, "ce qui ne change pas")])
 
 
 def high_steps(shift: float, steps: int) -> int:
@@ -74,6 +115,10 @@ class AniSoraEngine(Engine):
         return follow
 
     def run(self, job: Job) -> Result:
+        self.comfy.unit(lambda: self._animate(job), job.cancelled, job.paused)
+        return Result()
+
+    def _animate(self, job: Job):
         png = Path(job.source).read_bytes()
         name = self.comfy.upload(f"animeforge-{hashlib.sha256(png).hexdigest()[:16]}.png", png)
         workflow = self.build(job, name)
@@ -93,4 +138,3 @@ class AniSoraEngine(Engine):
                    "-vf", "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p",
                    "-c:v", "libx264", "-preset", "medium", "-crf", "12", "-colorspace", "bt709",
                    "-color_primaries", "bt709", "-color_trc", "bt709", "-movflags", "+faststart", job.out)
-        return Result()

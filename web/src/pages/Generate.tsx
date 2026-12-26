@@ -1,7 +1,7 @@
 import {
   Clapperboard, Ellipsis, Funnel, Images, LayoutGrid, LayoutList, PanelLeft, Pencil, Plus, Search, SlidersVertical, Trash2, Upload, X, Download, Quote,
 } from "lucide-react";
-import { useDeferredValue, useEffect, useRef, useState } from "react";
+import { useDeferredValue, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { call, emit, fileUrl, received, thumbUrl, titleOf, type Media, type Project } from "../api";
 import { CreationBar, focusBar } from "../components/CreationBar";
@@ -106,6 +106,12 @@ function ProjectPanel() {
   const [dialog, setDialog] = useState<{ kind: "new" | "rename" | "delete"; target?: Project }>();
   const narrow = useBelow(1000);
   const close = () => setDialog(undefined);
+  useLayoutEffect(() => { // par-dessus la page : ce qui est sous le voile n'est plus atteignable
+    if (!narrow) return;
+    const behind = document.querySelectorAll<HTMLElement>(".sidebar, .notice, .top-band, .generate-body, .bar-dock");
+    behind.forEach((node) => { node.inert = true; });
+    return () => behind.forEach((node) => { node.inert = false; });
+  }, [narrow]);
   const hide = () => changeAndFocus(() => setDisplay({ panel: false }), ".project-button");
   const pick = (id: string) => { setProject(id); if (narrow) hide(); };
   const row = (p: Project) => <div key={p.id} className={cx("project-line", p.id === project.id && "current")}>

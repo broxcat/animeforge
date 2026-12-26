@@ -15,6 +15,7 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
+from animeforge import thermal
 from animeforge.config import Settings
 from animeforge.db import Database
 from animeforge.engines.base import IMAGE, MOTION, Engines, GpuLost, Job
@@ -119,7 +120,7 @@ class Pipeline:
         params = {"schema": Storyboard.model_json_schema()}
         for attempt in range(1, self.settings.storyboard_attempts + 1):
             self.report(f"storyboard, essai {attempt}")
-            job = Job("storyboard", project["idea"], take=attempt, params=params)
+            job = Job("storyboard", project["idea"], take=attempt, params=params, paused=self._paused())
             text = self._attempt("storyboard", "", lambda: engine.run(job), engine).text
             try:
                 board = Storyboard.model_validate_json(text)
@@ -221,7 +222,8 @@ class Pipeline:
             params["keyframe"] = self._path(ident, image)
         step = f"qc-{take['step']}"
         job = Job(step, build_prompt(board, shot), source=self._path(ident, take),
-                  shot=shot.id, take=take["number"], params=params)
+                  shot=shot.id, take=take["number"], params=params,
+                  paused=self._paused())
 
         def judge():
             result = self.engines.llm.run(job)
@@ -329,7 +331,7 @@ class Pipeline:
         start = self._path(ident, source) if source else None
 
         def produce(out, seed, number):
-            engine.run(Job(step, prompt, seed, out, start, shot, number, params or {}))
+            engine.run(Job(step, prompt, seed, out, start, shot, number, params or {}, paused=self._paused()))
 
         try:
             self._save(ident, step, ext, engine.model, prompt, produce, shot, part, engine, source)
@@ -350,14 +352,25 @@ class Pipeline:
         out.parent.mkdir(parents=True, exist_ok=True)
         temporary = out.with_name(f"tmp-{out.name}")
         self.report(" ".join(filter(None, [step, shot, f"prise {number}"])))
-        started = time.monotonic()
+        started, rested = time.monotonic(), thermal.guard().stopped
         self._attempt(step, shot, lambda: produce(temporary, seed, number), engine)
-        seconds = time.monotonic() - started
+        seconds = time.monotonic() - started - (thermal.guard().stopped - rested)
         temporary.rename(out)
         self.db.add_take(project=ident, step=step, shot=shot, part=part, number=number,
                          path=str(relative), prompt=prompt, seed=seed, model=model,
                          seconds=seconds, source=source["id"] if source and step == "video" else None)
         return out
+
+    def _paused(self):
+        """Dit une fois dans le terminal que la carte refroidit, puis que le calcul reprend."""
+        told = [None]
+
+        def tell(cause, degrees):
+            if cause != told[0]:
+                told[0] = cause
+                self.report(f"{cause} : carte trop chaude ({degrees:.0f} °C), j'attends qu'elle refroidisse"
+                            if cause else f"carte refroidie ({degrees:.0f} °C), reprise du calcul")
+        return tell
 
     def _project(self, ident):
         project = self.db.project(ident)

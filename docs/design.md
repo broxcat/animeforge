@@ -58,12 +58,17 @@ Largeurs de contrôle : 1440, 1024 et 390 px.
 
 **Générer** : bande haute (projet, vue Grille ou Liste, recherche, filtres, import, affichage, Timeline « À venir »), panneau des projets, créations du projet, barre de création en bas.
 - Grille : barre de création sur une ligne, agrandie au clic, refermée au clic dehors ou par Échap. Elle change de taille en 170 ms dans les deux sens : le cadre s'anime, le contenu garde sa taille et apparaît en fondu. Le focus revient sur la ligne ; à la réouverture, le texte et la place du curseur sont rendus.
+- Cadrage : « Rempli » recadre les images en largeur et les carrées ; une image en hauteur est toujours montrée entière, sur le fond neutre de la tuile (décision de Lucas). « Image entière » ne recadre rien. Même règle dans Ressources. Le mur de l'Accueil donne à chaque tuile le format de son image et ne recadre rien. Les couvertures de projet, les portraits et les miniatures restent recadrés : ce sont des repères, pas l'image.
 - Liste : une création par bloc, image et détails côte à côte, rail de miniatures à droite. Barre de création ouverte au-dessus de 1240 px ; à 1240 px et moins, elle est sur une ligne comme en grille, pour ne pas cacher la création relue.
 - Lancer une création efface la recherche et les filtres, pour qu'elle soit visible.
 
 **Vue agrandie** : image (sa vignette en attendant l'original), puis détails, favori, téléchargement, menu. Actions : Varier (dé, nouvelle graine), Refaire avec la même graine (flèches en rond), Modifier (garde la graine), Réutiliser (graine au hasard). Ces mots et ces icônes sont les mêmes partout. Flèches gauche et droite pour changer d'image, y compris au-delà de la page chargée.
 
 **Ressources** : onglets Créations, Imports, Personnages, Favoris ; recherche, filtres, import, sélection de plusieurs images (déplacer, télécharger, supprimer).
+
+**Téléchargement** : le serveur prépare le fichier et dit s'il refuse ; le navigateur l'enregistre ensuite. Après 0,6 s d'attente, un message dit que le téléchargement se prépare. Rien ne reste dans la page.
+
+**Temps annoncé** sur Générer : nombre d'images × temps par image, plus le chargement du modèle seulement s'il n'est pas chargé. Il suit l'état de la carte en direct.
 
 ## Variables
 
@@ -87,7 +92,7 @@ Toutes dans `web/src/styles/variables.css`, seule source. Une valeur absente s'y
 | Petits éléments (signes, boutons, miniatures) | `--z-12`, `16`, `20`, `28`, `32`, `36`, `40`, `48`, `64`, `96` ; `--control` 34 px (40 px sur téléphone) |
 | Largeurs des panneaux | `--pop-sm`, `--pop-md`, `--pop-lg` (choisies par `width` de `Popover`), `--dialog`, `--dialog-wide`, `--toast`, `--login`, `--drawer` ; `--account` 1040 px, largeur de la page Compte, pour que les lignes restent lisibles |
 | Hauteurs qui défilent | `--box-sm`, `--box-md`, `--pop-max` |
-| Mise en page | `--sidebar`, `--nav-mobile`, `--panel`, `--details`, `--rail`, `--bar`, `--bar-compact`, `--band`, `--shelf`, `--shelf-tool`, `--resume-min`, `--resume-max`, `--card-min`, `--character-min` ; `--dock` et `--dock-open`, place laissée sous la page pour la barre de création |
+| Mise en page | `--sidebar`, `--nav-mobile`, `--panel`, `--details`, `--rail`, `--bar`, `--bar-compact`, `--band`, `--top` (hauteur réelle de la bande haute), `--shelf`, `--shelf-tool`, `--resume-min`, `--resume-max`, `--card-min`, `--character-min` ; `--dock` et `--dock-open`, place laissée sous la page pour la barre de création |
 | Mouvement | `--speed` 170 ms, `--ease` ; `--turn` et `--breath`, attentes en boucle |
 | Ombre | `--shadow` |
 
@@ -116,7 +121,7 @@ Icônes : tailles données à Lucide, de 13 à 28 px selon le bouton.
 | `CreationBar` | `CreationBar.tsx` | ouverte, compacte, envoi en cours, connexion perdue, texte en français signalé (rien ne s'affiche sinon) |
 | `PromptInput` | `PromptInput.tsx` | vide, personnage cité, personnage supprimé (barré), liste ouverte après @ |
 | `Tile` | `media.tsx` | terminée, survol, favorite, sélectionnée, en attente, en cours, en échec |
-| `Pending` | `media.tsx` | en attente, en cours (étape, pas, temps écoulé), annulation, en échec avec la cause (coupée dans une petite tuile : la toucher, ou la flèche « Lire toute la cause », agrandit la tuile pour la montrer entière ; « Réessayer » toujours visible) |
+| `Pending` | `media.tsx` | en attente, en cours (étape, pas, temps écoulé), carte trop chaude (étape au nom long : dans une petite tuile elle prend la place du temps écoulé), annulation, en échec avec la cause (coupée dans une petite tuile : la toucher, ou la flèche « Lire toute la cause », agrandit la tuile pour la montrer entière ; « Réessayer » toujours visible) |
 | `Details`, `Viewer` | `media.tsx` | création ou import ; première et dernière image |
 | `CertificateNotice` | `ui.tsx` | absente, affichée, fermée |
 | `PasswordField` | `Access.tsx` | masqué, affiché, en erreur, Verr. Maj |
@@ -129,7 +134,7 @@ Vide, chargement, en cours, terminé, erreur, connexion perdue, recherche sans r
 
 ## Accessibilité et mouvement
 
-- Tout se fait au clavier. Ce qui se ferme (boîte, vue agrandie, menu, barre, panneau des projets) rend le focus à son point de départ ; Échap ferme. Focus visible : contour blanc de 2 px.
+- Tout se fait au clavier. Ce qui se ferme (boîte, vue agrandie, menu, barre, panneau des projets) rend le focus à son point de départ ; Échap ferme. Focus visible : contour blanc de 2 px, qui suit l'arrondi de l'élément. Il passe à l'intérieur quand un bord le couperait (tuiles, menus, barre latérale, rangées qui défilent). Sur la barre de création compacte, il entoure la barre entière. Ce que le clavier atteint n'est jamais caché sous une barre fixe (`scroll-padding`), ni sous le voile du panneau des projets.
 - Contraste de 4,5:1 au moins pour le texte.
 - Animations d'interface de 150 à 200 ms (`--speed`), coupées par `prefers-reduced-motion`, défilement compris (`smooth()`).
 - Ce qui s'ouvre apparaît en mouvement. Ce qui se ferme disparaît aussitôt, sauf la barre de création.
@@ -138,5 +143,4 @@ Vide, chargement, en cours, terminé, erreur, connexion perdue, recherche sans r
 
 ## Écarts connus
 
-- En grille « Rempli », une image en hauteur est très rognée. Choix à faire par Lucas ; « Image entière » la montre en entier.
 - La fermeture d'un panneau ou de la vue agrandie n'est pas animée (accepté le 25/12/2026).

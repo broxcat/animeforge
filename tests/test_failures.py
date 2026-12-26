@@ -6,7 +6,8 @@ import json
 import pytest
 
 from animeforge.cli import show_status
-from animeforge.engines.base import GpuLost
+from animeforge import thermal
+from animeforge.engines.base import GpuLost, Overheated
 from animeforge.engines.fake import demo_storyboard
 from animeforge.pipeline import GeneralFailure, PipelineError
 
@@ -76,7 +77,8 @@ def test_failed_check_marks_the_shot(make, db):
         pipeline.render("idée")
 
 
-@pytest.mark.parametrize("error", [GpuLost("GPU perdu"), OSError(errno.ENOSPC, "disque plein"),
+@pytest.mark.parametrize("error", [GpuLost("GPU perdu"), Overheated("La carte surchauffe"),
+                                   OSError(errno.ENOSPC, "disque plein"),
                                    RuntimeError("FFmpeg a échoué : No space left on device")])
 def test_general_failure_stops_everything_then_resumes(make, db, log, error):
     pipeline = make()
@@ -119,3 +121,24 @@ def test_failed_unload_does_not_hide_the_general_failure(make):
     pipeline.engines.video.unload = broken
     with pytest.raises(GeneralFailure, match="GPU perdu"):
         pipeline.render("idée")
+
+
+def test_hot_card_is_said_once_and_the_wait_not_counted(make, db, monkeypatch):
+    monkeypatch.setattr(thermal, "_guard", thermal.Guard())
+    pipeline, said = make(), []
+    pipeline.report = said.append
+    run = pipeline.engines.video.run
+
+    def warm(job):
+        if job.shot == "p1":
+            for _ in range(5):
+                job.paused("pause", 107)
+            thermal.guard().stopped += 500
+            job.paused(None, 69)
+        return run(job)
+
+    pipeline.engines.video.run = warm
+    ident, _ = pipeline.render("idée")
+    assert [s for s in said if "carte" in s] == ["pause : carte trop chaude (107 °C), j'attends qu'elle refroidisse",
+                                                 "carte refroidie (69 °C), reprise du calcul"]
+    assert db.takes(ident, "video", "p1")[0]["seconds"] < 0

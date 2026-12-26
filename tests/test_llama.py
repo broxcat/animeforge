@@ -11,10 +11,11 @@ import time
 import pytest
 
 from animeforge import vram
-from animeforge.engines.base import GpuLost
+from animeforge.engines.base import Cancelled, GpuLost
 from animeforge.llama import LlamaError, LlamaServer
 from animeforge.pipeline import GeneralFailure
 from animeforge.vram import Vram, VramShortage
+from test_thermal import heat  # noqa: F401 : fausse carte, jamais la vraie
 
 GO = 10**9
 
@@ -34,6 +35,8 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(503 if mode == "slow" or time.monotonic() - started < 0.3 else 200, {{}})
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if body.get("slow") and not os.path.exists(body["slow"]):
+            time.sleep(30)
         if body.get("die"):
             os._exit(3)
         self.reply(400 if body.get("bad") else 200, {{"echo": body, "args": sys.argv[1:]}})
@@ -215,3 +218,60 @@ def test_shortage_stops_the_render_and_resume_works(make, db, card):
     assert not db.failures(ident)
     card(0)
     assert pipeline.resume(ident).exists()
+
+
+def test_cut_request_restarts_the_server_and_asks_again(server, heat, tmp_path):  # noqa: F811
+    done = tmp_path / "vite"  # présent : la réponse ne traîne plus
+
+    def paused(cause, degrees):
+        heat.value = 60.0
+        done.touch()
+
+    with server() as llama:
+        first = llama.process.pid
+        heat.value = 111.0
+        reply = llama.request("/completion", {"slow": str(done), "seed": 4}, paused=paused)
+        assert reply["echo"]["seed"] == 4 and llama.process.pid != first and not alive(first)
+        assert heat.guard.cuts == 1
+        assert llama.request("/completion", {"seed": 5})["echo"] == {"seed": 5}
+    assert llama.process is None
+
+
+def test_generation_can_be_cancelled(server, tmp_path):
+    with server() as llama:
+        began = time.monotonic()
+        with pytest.raises(Cancelled):
+            llama.request("/completion", {"slow": str(tmp_path / "jamais")}, cancelled=lambda: True)
+        assert time.monotonic() - began < 5
+
+
+def test_loading_is_protected_too(server, heat):
+    llama = server("slow")
+
+    def paused(cause, degrees):
+        heat.value = 60.0
+        llama.model.write_text("ok")
+
+    heat.value = 111.0
+    llama.start(paused=paused)
+    assert heat.guard.cuts == 1 and alive(llama.process.pid)
+
+
+def test_server_is_never_launched_after_the_decision(server, heat, monkeypatch):
+    """La coupure tombe entre l'entrée dans l'unité et le lancement : aucun processus ne naît sur une carte trop chaude."""
+    llama, born, popen = server(), [], subprocess.Popen
+    check = llama._check_port
+
+    def slow():
+        if not heat.guard.cuts:
+            heat.value = 111.0
+            time.sleep(0.2)
+        check()
+
+    def paused(cause, degrees):
+        heat.value = 60.0
+
+    monkeypatch.setattr(subprocess, "Popen", lambda *a, **k: born.append(heat.value) or popen(*a, **k))
+    llama._check_port = slow
+    llama.start(paused=paused)
+    assert born == [60.0] and heat.guard.cuts == 1 and alive(llama.process.pid)

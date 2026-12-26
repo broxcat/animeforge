@@ -3,9 +3,11 @@
 
 .venv/bin/python scripts/check-anima.py DOSSIER
 .venv/bin/python scripts/check-anima.py DOSSIER --again    refait seulement la première et compare
+.venv/bin/python scripts/check-anima.py DOSSIER --temps    temps de la première image, chargement compris, et des suivantes
 """
 
 import hashlib
+import statistics
 import sys
 import threading
 import time
@@ -15,7 +17,7 @@ from animeforge.config import Settings
 from animeforge.engines.anima import AnimaEngine
 from animeforge.engines.base import Job
 from animeforge.gpu import GpuArbiter
-from animeforge.vram import read_vram
+from animeforge.vram import drop_file_cache, read_vram
 
 MIKA = "a 17 year old girl with short midnight blue hair, amber eyes, a long red scarf and a dark school coat"
 REN = "a 19 year old young man with silver hair, grey eyes and a long green coat"
@@ -43,9 +45,44 @@ class Peak(threading.Thread):
             self.value = max(self.value, read_vram().used)
 
 
+def times(folder: Path, rounds: int = 3):
+    """Pour l'interface : première image, modèle relu sur le disque ou resté dans le cache de fichiers, puis les autres."""
+    from mesure import lock
+    from thermique import Record
+
+    engine, arbiter, first = AnimaEngine(), lock(Settings().gpu_lock, minutes=240), {}
+    seed, later = 9000, {}
+    try:
+        with Record(folder / "anima-thermique.csv") as record:
+            for turn in range(rounds):
+                for name, (width, height) in (("480p", (832, 480)), ("720p", (1248, 720))):
+                    for source in ("disque", "cache"):
+                        arbiter.release()
+                        if source == "disque":
+                            drop_file_cache()
+                        record.plan, record.phase = name, source
+                        for number in range(5):
+                            seed += 1
+                            started = time.monotonic()
+                            arbiter.use(engine).run(Job("image", SHOTS[3][2], seed, folder / "temps.png",
+                                                        params={"width": width, "height": height}))
+                            spent = time.monotonic() - started
+                            (later.setdefault(name, []) if number else first.setdefault((name, source), [])).append(spent)
+    finally:
+        arbiter.__exit__(None, None, None)
+    (folder / "temps.png").unlink()
+    for (name, source), found in first.items():
+        print(f"{name}, première image, modèle lu dans le {source} : " + ", ".join(f"{t:.1f}" for t in found) + " s")
+    for name, found in later.items():
+        print(f"{name}, suivantes : médiane {statistics.median(found):.2f} s, de {min(found):.2f} à {max(found):.2f} "
+              f"({len(found)} images)")
+
+
 def main():
     folder, settings, engine = Path(sys.argv[1]), Settings(), AnimaEngine()
     folder.mkdir(parents=True, exist_ok=True)
+    if "--temps" in sys.argv:
+        return times(folder)
     size = {"width": settings.image_width, "height": settings.image_height}
 
     def make(arbiter, name, seed, prompt, out):

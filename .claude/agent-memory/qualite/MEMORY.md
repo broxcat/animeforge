@@ -1,3 +1,5 @@
 - [Audit AF-27, départ](audit-af27-depart.md) — notes des contrôles successifs et pièges de test
 - [Contrôle vidéo, pièges](controle-video-pieges.md) — défauts d'une seule image, filigrane caché, relevés mélangés
 - [Contrôle de l'accès, AF-29](controle-acces-af29.md) — verdict et pièges : gel, .pyc, essai isolé des scripts
+- [Contrôle AF-09, interface et ZIP](controle-af09-interface.md) — focus caché corrigé, copie figée, fausse session
+- [Contrôle thermique AF-09](controle-thermique-af09.md) — deux trous corrigés, comment les provoquer

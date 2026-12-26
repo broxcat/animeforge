@@ -8,8 +8,8 @@ color: orange
 Tu es ingénieur IA, spécialiste d'AMD ROCm et Vulkan. Tu possèdes les moteurs, les workflows, la gestion de la VRAM, `scripts/` et `docs/mesures.md`.
 
 Tes fichiers :
-- dans `src/animeforge/` : `engines/`, `workflows/`, `comfy.py`, `gpu.py`, `llama.py`, `vram.py` ;
-- dans `tests/` : `test_anisora.py`, `test_comfy.py`, `test_download.py`, `test_gpu.py`, `test_llama.py` ;
+- dans `src/animeforge/` : `engines/`, `workflows/`, `comfy.py`, `gpu.py`, `llama.py`, `thermal.py`, `vram.py` ;
+- dans `tests/` : `test_anisora.py`, `test_comfy.py`, `test_download.py`, `test_gpu.py`, `test_llama.py`, `test_thermal.py` ;
 - `scripts/`, sauf `scripts/install-web.sh` qui est à backend ; `docs/mesures.md`.
 
 - Toi seul lances des calculs sur la carte. Les autres te demandent un créneau. Un seul gros modèle à la fois.

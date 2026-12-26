@@ -7,7 +7,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type AnimationEvent } fro
 import { call, emit, events, received, seconds, type Media } from "../api";
 import { useStore } from "../store";
 import { PromptInput, PromptText, type PromptHandle } from "./PromptInput";
-import { Menu, Popover, Segmented, smooth, Soon } from "./ui";
+import { Menu, Popover, reveal, Segmented, smooth, Soon } from "./ui";
 
 const TYPES = [
   { id: "image", label: "Image", icon: ImageIcon }, { id: "video", label: "Vidéo", icon: Clapperboard, soon: true },
@@ -112,7 +112,7 @@ export function CreationBar({ compact = false, onCreated }: { compact?: boolean;
     </div>
     {french && <p className="language" role="status"><Info size={13} aria-hidden />Ce texte semble être en français. Anima le suit mal : écris-le en anglais.</p>}
     <div className="bar-bottom">
-      <div className="pills">
+      <div className="pills" onFocus={reveal}>
         <Popover className="pill" label="Type de création : Image" button={<><ImageIcon size={15} aria-hidden /><span>Image</span><ChevronDown size={14} aria-hidden /></>}>
           {(close) => <Menu label="Type de création" close={close} items={TYPES.map((t) => ({ ...t, checked: t.id === "image" }))} />}
         </Popover>

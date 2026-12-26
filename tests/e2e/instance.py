@@ -9,7 +9,11 @@ Le fichier DOSSIER/mode décide de ce que fait le moteur, à chaque pas :
     fast (défaut)  huit pas rapides            slow     huit pas de 0,5 s
     hold           s'arrête au pas 5           comfy    ComfyUI arrêté
     vram           carte prise                 lost     carte perdue        error  erreur inconnue
+    burn           chaque calcul monte à 111 °C, la carte refroidit pendant l'attente
+DOSSIER/chaleur : point chaud lu par la vraie protection thermique (50 °C sans ce fichier). Un petit processus d'essai
+tient la place de ComfyUI et peut être tué ; DOSSIER/coupes.txt le note. La pause vient après 2 s au lieu de 30.
 DOSSIER/horloge contient des secondes ajoutées à l'heure du serveur : durées des sessions et des attentes.
+DOSSIER/requetes.txt note chaque demande reçue sous /api : « méthode adresse code », dans l'ordre d'arrivée des réponses.
 DOSSIER/device imite les compteurs de VRAM : la vraie carte n'est jamais lue.
 """
 
@@ -25,7 +29,7 @@ import ssl
 import subprocess
 import sys
 import time
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, suppress
 from pathlib import Path
 
 ROOT = Path(__file__).parents[2]
@@ -70,7 +74,8 @@ RATIOS = ["16:9"] * 5 + ["9:16", "1:1", "4:3", "3:4", "21:9", "2:3"]
 def settings(folder: Path):
     from animeforge.config import Settings
     return Settings(projects_dir=folder / "projets", gpu_lock=folder / "gpu.lock",
-                    config_dir=folder / "acces", comfy_url="http://127.0.0.1:9")
+                    config_dir=folder / "acces", comfy_url="http://127.0.0.1:9",
+                    idle_seconds=float(os.environ.get("ANIMEFORGE_E2E_IDLE", 300)))
 
 
 def set_vram(folder: Path, used: int):
@@ -144,6 +149,22 @@ def prepare(config):
         certificates.issue()
 
 
+class Journal:
+    """Note ce que le serveur a vraiment reçu : Playwright n'annonce pas la demande d'un lien `download`."""
+
+    def __init__(self, app, path: Path):
+        self.app, self.path = app, path
+
+    async def __call__(self, scope, receive, send):
+        async def noted(message):
+            if message["type"] == "http.response.start" and scope["path"].startswith("/api"):
+                query = scope["query_string"].decode("latin-1")
+                with suppress(OSError), open(self.path, "a") as file:  # essai du disque plein
+                    file.write(f"{scope['method']} {scope['path']}{'?' + query if query else ''} {message['status']}\n")
+            await send(message)
+        await self.app(scope, receive, noted if scope["type"] == "http" else send)
+
+
 def serve(config, engine, device: Path, port: int):
     """Comme `animeforge serve` (cli.serve_web), avec un moteur piloté."""
     import asyncio
@@ -157,6 +178,7 @@ def serve(config, engine, device: Path, port: int):
     certificates = Certificates(config.tls_dir, config.address, config.name)
     certificates.renew_if_due()
     app = create_app(config, engine, Accounts(config.config_dir), device=device, certificates=certificates)
+    app.add_middleware(Journal, path=device.parent / "requetes.txt")
     asyncio.run(server.run(app, certificates, "0.0.0.0", port, port - 363, config.names,
                            interval=float(os.environ.get("ANIMEFORGE_E2E_RENEW", 86400))))
 
@@ -255,14 +277,52 @@ def seed(folder: Path):
                                 (ident, name, description, portrait and f"b{portrait:011x}", START))
 
 
+class Heat:
+    """Capteurs d'essai, lus dans un fichier."""
+
+    def __init__(self, folder: Path):
+        self.file = folder / "chaleur"
+
+    def junction(self) -> float:
+        try:
+            return float(self.file.read_text() or 50)
+        except FileNotFoundError:
+            return 50.0
+
+    def read(self) -> dict:
+        return {"junction": self.junction()}
+
+
 def engine(folder: Path):
+    from animeforge import thermal
     from animeforge.comfy import ComfyDown
     from animeforge.engines.base import Cancelled, GpuLost
     from animeforge.engines.fake import FakeImage
     from animeforge.vram import VramShortage
 
+    guard = thermal._guard = thermal.Guard(Heat(folder), thermal.Limits(hot_seconds=2))
+    heat = guard.sensors.file
+
     class Piloted(FakeImage):
         needed = 8_000_000_000
+        process = None
+
+        def run(self, job):
+            """Le calcul passe par la vraie protection, comme avec Comfy.unit."""
+            def aim():
+                if not self.process or self.process.poll() is not None:
+                    self.process = subprocess.Popen(["setpriv", "--pdeathsig", "KILL", "sleep", "3600"])
+                return lambda: self.process.pid if self.process.poll() is None else None
+
+            def restart(cancelled):
+                with open(folder / "coupes.txt", "a") as file:
+                    file.write(f"{self.process.wait(5)}\n")
+
+            def paused(cause, degrees):
+                if cause and self.mode() == "burn":
+                    heat.write_text("60")
+                job.paused(cause, degrees)
+            return guard.unit(lambda: super(Piloted, self).run(job), aim, restart, job.cancelled, paused)
 
         def mode(self):
             try:
@@ -290,9 +350,14 @@ def engine(folder: Path):
             for value in range(1, 9):
                 while True:
                     self.fail()
+                    if self.mode() == "burn" and value > 2:
+                        heat.write_text("111")
+                    guard.check()
+                    if self.process.poll() is not None:
+                        raise ComfyDown("processus tué")
                     if job.cancelled and job.cancelled():
                         raise Cancelled("demande annulée")
-                    if not (self.mode() == "hold" and value > 5):
+                    if not (self.mode() == "hold" and value > 5 or self.mode() == "burn" and value > 3):
                         break
                     time.sleep(.05)
                 time.sleep(.5 if self.mode() == "slow" else .05)
@@ -372,10 +437,19 @@ class Instance:
     def mode(self, name: str):
         set_mode(self.folder, name)
 
+    def heat(self, degrees: float):
+        (self.folder / "chaleur.part").write_text(str(degrees))
+        (self.folder / "chaleur.part").rename(self.folder / "chaleur")
+
     def later(self, seconds: float):
         """Avance l'horloge du serveur."""
         (self.folder / "horloge").write_text(str(seconds))
         time.sleep(.15)
+
+    def received(self, text: str = "") -> list[str]:
+        """Les demandes reçues par le serveur dont la ligne contient ce texte."""
+        path = self.inside / "requetes.txt"
+        return [line for line in path.read_text().splitlines() if text in line] if path.exists() else []
 
     def rows(self, query: str, *args):
         with closing(sqlite3.connect(self.folder / "projets/animeforge.db")) as db:

@@ -1,6 +1,6 @@
 /** Briques communes : panneau flottant, menu, boîte de dialogue, états, messages. */
 import { ShieldAlert, TriangleAlert, WifiOff, X, type LucideIcon } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState, type ImgHTMLAttributes, type ReactNode, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type FocusEvent, type ImgHTMLAttributes, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { emit, events } from "../api";
 import { go, usePath } from "../router";
@@ -158,6 +158,9 @@ export const Loading = ({ className = "grid", list }: { className?: string; list
   return <div role="status" aria-label="Chargement">
     {list ? <div className="list skeleton"><div className="blocks">{tiles(2)}</div></div> : <div className={cx(className, "skeleton")}>{tiles(12)}</div>}</div>;
 };
+/** Dans une rangée qui défile, amène en entier ce que le clavier atteint : le navigateur laisse un élément à moitié visible. */
+export const reveal = (e: FocusEvent) => { if (e.currentTarget.contains(e.target) && e.target.matches(":focus-visible")) e.target.scrollIntoView({ block: "nearest", inline: "nearest" }); };
+
 /** Image qui apparaît en fondu, une fois chargée. */
 export function Picture(props: ImgHTMLAttributes<HTMLImageElement>) {
   const [ready, setReady] = useState(false);

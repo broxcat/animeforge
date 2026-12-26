@@ -37,8 +37,12 @@ unshare -rn .venv/bin/python tests/e2e/hors_reseau.py                    # adres
 - `DOSSIER_JETABLE/horloge` avance l'heure du serveur, en secondes : durée des sessions et des attentes.
 - `ANIMEFORGE_E2E_RENEW=2` : certificat vérifié toutes les 2 s au lieu de chaque jour.
 - Sans `ANIMEFORGE_E2E`, `.venv/bin/pytest` ignore ces tests.
-- `DOSSIER_JETABLE/mode` provoque les pannes : `fast`, `slow`, `hold`, `comfy`, `vram`, `lost`, `error`.
+- `DOSSIER_JETABLE/mode` provoque les pannes : `fast`, `slow`, `hold`, `comfy`, `vram`, `lost`, `error`, `burn` (111 °C à chaque calcul).
+- `DOSSIER_JETABLE/chaleur` : point chaud lu par la vraie protection thermique ; un faux processus peut être tué, `coupes.txt` le note.
 - `--static DOSSIER` ou `ANIMEFORGE_E2E_STATIC` : contrôler une autre version compilée de l'interface.
+- `ANIMEFORGE_E2E_IDLE=5` : modèle déchargé après 5 s sans demande, au lieu de 5 min.
+- `DOSSIER_JETABLE/requetes.txt` note ce que le serveur a reçu sous `/api`. C'est la seule preuve du nombre de téléchargements : ni Playwright ni CDP n'annoncent la demande d'un lien `download` (vérifié avec un lien témoin sans cet attribut).
+- Chaque partie prend aussi trois ports HTTP, 363 plus bas. « address already in use » : un autre essai les occupe, changer `ANIMEFORGE_E2E_PORT`.
 - Disque plein : petit disque en mémoire de 24 Mo, visible du seul serveur d'essai (`unshare`).
 
 ## 1. Carte
@@ -55,6 +59,8 @@ unshare -rn .venv/bin/python tests/e2e/hors_reseau.py                    # adres
 - [ ] Session finie pendant qu'on écrit : reconnexion au même endroit, aucun texte perdu, pas de fausse « Connexion perdue ».
 - [ ] Créer depuis l'Accueil et depuis Générer ; recharger la page pendant et après le calcul.
 - [ ] Grille, liste, vue agrandie, favori, téléchargement, variante, même graine.
+- [ ] Téléchargement, d'une image et de plusieurs : une seule demande, rien d'ajouté à la page, flux direct intact, aucun `zip-*` restant dans `media/`.
+- [ ] Temps annoncé : chargement compté seulement si le modèle n'est pas chargé, puis recompté après son déchargement.
 - [ ] Projets : créer, renommer, déplacer une image, supprimer.
 - [ ] Ressources : chaque onglet, recherche, filtres, sélection multiple, import.
 - [ ] Personnages : créer, citer avec @, modifier, supprimer.
@@ -67,6 +73,8 @@ unshare -rn .venv/bin/python tests/e2e/hors_reseau.py                    # adres
 - [ ] Disque plein (petit système de fichiers d'essai) : message clair, rien ne reste bloqué.
 - [ ] ComfyUI injoignable (adresse d'essai) : message clair, « Réessayer » aboutit ensuite.
 - [ ] VRAM prise ou verrou de la carte pris : message clair, « Réessayer » aboutit ensuite.
+- [ ] Carte trop chaude, avec de faux capteurs : pause, coupure, trois coupures de suite, annulation et arrêt du service pendant l'attente (`tests/e2e/test_thermique.py`).
+- [ ] Protection thermique : relevé bloqué puis débloqué, capteurs muets, 109 °C atteint avant que le moteur soit lancé, jamais un autre processus tué.
 - [ ] Renouvellement du certificat raté : l'ancien reste servi, alerte dans l'app et dans le journal.
 - [ ] Fichier importé faux, trop lourd ou trop grand : refus expliqué.
 
@@ -82,6 +90,7 @@ unshare -rn .venv/bin/python tests/e2e/hors_reseau.py                    # adres
 - [ ] Autorité limitée à nos deux noms, clés en 0600, dossiers en 0700.
 - [ ] Migration de `docs/https.md` et retour en arrière suivis à la lettre sur des dossiers d'essai : jamais bloqué dehors.
 - [ ] Le navigateur n'envoie que des identifiants ; un chemin à la place est refusé.
+- [ ] ZIP préparé : 401 sans session et 403 depuis un autre site, sans consommer le jeton ; jeton faux, expiré ou rejoué, chemin à la place : 404 ou 422.
 - [ ] Un texte contenant du HTML s'affiche tel quel.
 - [ ] Aucune requête vers Internet. ComfyUI et llama-server n'écoutent que sur 127.0.0.1.
 - [ ] Aucun secret dans le code, l'historique git, les journaux, les bases, les réponses d'erreur, le stockage du navigateur, `.claude/` ni les mémoires des agents.
@@ -92,12 +101,14 @@ unshare -rn .venv/bin/python tests/e2e/hors_reseau.py                    # adres
 À 1440, 1024 et 390 px, pour chaque écran modifié :
 - [ ] Alignements, espaces, coupures : rien ne déborde, rien ne se chevauche.
 - [ ] États de `docs/design.md` : vide, chargement, en cours, terminé, erreur, connexion perdue, sans résultat, très longue liste, texte très long.
+- [ ] Grille « Rempli » : images en hauteur entières, autres formats recadrés, tuile toujours en 16:9.
 - [ ] Aucune nouvelle valeur de style hors de `variables.css`.
 - [ ] Contraste de 4,5:1 au moins, mesuré.
 
 ## 6. Clavier et mouvement
 
 - [ ] Parcours complet sans souris. Focus toujours visible, rendu à la bonne place après un panneau ou une boîte.
+- [ ] Contour à chaque arrêt de Tab : 2 px, arrondi comme l'élément, non rogné, jamais sous une barre fixe (`tests/e2e/test_focus.py`).
 - [ ] Échap ferme ce qui est ouvert au-dessus, et rien d'autre.
 - [ ] Animations d'interface de 150 à 200 ms, coupées si le système le demande.
 

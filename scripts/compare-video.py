@@ -160,7 +160,7 @@ def make_videos(folder: Path, settings: Settings, names: list[str], budget: floa
     out_dir.mkdir(parents=True, exist_ok=True)
     todo = [name for name in names if not (out_dir / f"{name}.mp4").exists()]
     comfy = TimedComfy()
-    engine, pid = AniSoraEngine(comfy), comfy_pid()
+    engine = AniSoraEngine(comfy)
     arbiter = lock(settings.gpu_lock)
     began = time.monotonic()
     try:
@@ -172,7 +172,7 @@ def make_videos(folder: Path, settings: Settings, names: list[str], budget: floa
                 continue
             line = {"essai": name, "reglages": trial.text.replace("\n", ", ")}
             comfy.phases, started = {}, time.monotonic()
-            watch = Watch(pid)
+            watch = Watch(comfy_pid())
             watch.start()
             params = {"width": trial.size[0], "height": trial.size[1], "frames": FRAMES, "motion": trial.motion}
             if trial.shift != 5.0:

@@ -29,6 +29,29 @@ def test_rien_ne_deborde(site, open_page, screen, width):
     assert c.page.evaluate(CLIPPED) == []
 
 
+FITS = """() => [...document.querySelectorAll('.grid .tile-open img')].map(i => { const s = getComputedStyle(i), b = i.getBoundingClientRect(),
+  t = i.closest('.tile').getBoundingClientRect(); return {w: +i.getAttribute('width'), h: +i.getAttribute('height'), fit: s.objectFit, natural: [i.naturalWidth, i.naturalHeight],
+  fills: Math.abs(b.width - t.width) < 1 && Math.abs(b.height - t.height) < 1, ratio: t.width / t.height}; })"""
+
+
+@pytest.mark.parametrize("width", ["1440", "1024", "390"])
+@pytest.mark.parametrize("path, options", [("/generer", {}), ("/ressources", {}), ("/ressources", {"tab": "imports"}), ("/ressources", {"tab": "favorites"})])
+def test_cadrage(site, open_page, path, options, width):
+    """« Rempli » : une image en hauteur reste entière, les autres sont recadrées. « Image entière » : jamais de recadrage."""
+    c = open_page(site, width)
+    for fit in ("cover", "contain"):
+        for size in ("small", "medium", "large"):
+            c.go(path, fit=fit, size=size, **options)
+            c.page.locator(".grid .tile-open img").first.wait_for()
+            seen = c.page.evaluate(FITS)
+            tall = [i for i in seen if i["h"] > i["w"]]
+            assert tall and len(tall) < len(seen)
+            assert all(i["fills"] and abs(i["ratio"] - 16 / 9) < .02 for i in seen), "la tuile garde sa forme"
+            assert all(i["fit"] == "contain" for i in tall)
+            assert all(i["fit"] == fit for i in seen if i not in tall)
+            assert all((i["natural"][1] > i["natural"][0]) == (i["h"] > i["w"]) for i in seen if i["natural"][0])
+
+
 def test_focus_rendu(site, open_page):
     c = open_page(site)
     page, lost = c.page, []

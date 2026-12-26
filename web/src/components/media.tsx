@@ -32,7 +32,11 @@ export function useMediaActions(after?: { redone?: (m: Media) => void; reused?: 
   };
   const actions = {
     favorite: (m: Media) => attempt(async () => emit("media", received([await call<Media>("PATCH", `media/${m.id}`, { favorite: !m.favorite })]))),
-    download: (ids: string[]) => download(ids, (text) => notify(text, true)),
+    download: async (ids: string[]) => {
+      const slow = setTimeout(() => notify("Le téléchargement se prépare."), 600);
+      await attempt(() => download(ids));
+      clearTimeout(slow);
+    },
     vary: (m: Media) => redo(m, false),
     same: (m: Media) => redo(m, true),
     reuse: (m: Media) => load(m, null),
@@ -100,7 +104,7 @@ function Failed({ m, actions }: { m: Media; actions: MediaActions }) {
   const toggle = () => setWhole(!whole);
   return <div className={cx("pending failed", whole && "whole")}>
     <TriangleAlert size={20} aria-hidden /><p ref={text} onClick={cut ? toggle : undefined}>{m.error}</p>
-    <div><button type="button" className="button small" onClick={() => actions.retry(m)}><RotateCcw size={14} aria-hidden />Réessayer</button>
+    <div><button type="button" className="button small" aria-label="Réessayer" title="Réessayer" onClick={() => actions.retry(m)}><RotateCcw size={14} aria-hidden /><span>Réessayer</span></button>
       <button type="button" className="icon-button" aria-label="Supprimer" title="Supprimer" onClick={() => actions.remove([m.id])}><Trash2 size={16} /></button>
       {cut && <button type="button" className="icon-button" aria-expanded={whole} aria-label="Lire toute la cause" title="Lire toute la cause" onClick={toggle}><ChevronDown size={16} /></button>}</div>
   </div>;
@@ -113,7 +117,7 @@ export function Pending({ m, actions }: { m: Media; actions: MediaActions }) {
   const percent = live?.max ? Math.round(100 * live.value / live.max) : 0;
   return <div className={cx("pending", live && "running")}>
     <div className="pending-text">{live ? <LoaderCircle size={16} className="spin" aria-hidden /> : <Clock size={16} aria-hidden />}
-      <b>{live ? live.step : "En attente"}{live && live.max > 0 && live.value < live.max ? ` ${live.value}/${live.max}` : ""}</b>
+      <b title={live?.step}>{live ? live.step : "En attente"}{live && live.max > 0 && live.value < live.max ? ` ${live.value}/${live.max}` : ""}</b>
       <span>{live ? <Elapsed m={m} /> : "Son tour arrive"}</span></div>
     {live && <div className="progress" role="progressbar" aria-label="Progression" aria-valuenow={percent} aria-valuemin={0} aria-valuemax={100}><i style={{ width: `${percent}%` }} /></div>}
     <button type="button" className="button small" disabled={live?.step === "Annulation"} onClick={() => actions.cancel(m)}>Annuler</button>
@@ -125,7 +129,7 @@ export function Tile({ m, actions, onOpen, style, selected, onSelect }: {
   m: Media; actions: MediaActions; onOpen: () => void; style?: React.CSSProperties; selected?: boolean; onSelect?: () => void;
 }) {
   if (m.status !== "done") return <article className="tile" style={style}><Pending m={m} actions={actions} /></article>;
-  return <article className={cx("tile", selected && "selected")} style={style}>
+  return <article className={cx("tile", m.height > m.width && "tall", selected && "selected")} style={style}>
     <button type="button" className="tile-open" aria-label={onSelect ? `Sélectionner : ${titleOf(m)}` : `Agrandir : ${titleOf(m)}`} aria-pressed={onSelect ? !!selected : undefined} onClick={onSelect ?? onOpen}>
       <Picture src={thumbUrl(m.id)} alt={titleOf(m)} loading="lazy" width={m.width} height={m.height} /></button>
     {m.kind === "video" && <Play className="tile-play" size={16} aria-hidden />}

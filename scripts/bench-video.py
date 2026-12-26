@@ -3,13 +3,15 @@
 
 .venv/bin/python scripts/bench-video.py DOSSIER             lance le banc, ou le reprend là où il s'était arrêté
 .venv/bin/python scripts/bench-video.py DOSSIER --images    seulement les images clés
+.venv/bin/python scripts/bench-video.py DOSSIER --plans 19 20   seulement ces plans, puis la vidéo de référence
 .venv/bin/python scripts/bench-video.py DOSSIER --rapport   refait resultats.md sans utiliser la carte
 
 Un plan en échec est noté, puis le suivant est lancé ; relancer la commande refait seulement les plans en échec ou
 absents. Une panne générale (carte prise, ComfyUI arrêté, disque plein) arrête le banc avec le code 2.
 
-Sécurité thermique (thermique.py), images clés comprises : pause après le plan en cours si le point chaud reste à
-106 °C pendant 30 s, arrêt définitif à 109 °C ou si les capteurs ne répondent plus. Relevé : DOSSIER/thermique.csv.
+La protection thermique est celle de tous les calculs (animeforge/thermal.py) : pause entre deux plans après 30 s à
+106 °C, coupure de ComfyUI à 109 °C puis reprise du plan. Le temps d'attente n'est pas compté dans celui du plan.
+Capteurs illisibles : arrêt du banc. Relevé : DOSSIER/thermique.csv.
 """
 
 import argparse
@@ -26,8 +28,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from mesure import TimedComfy, Watch, board, comfy_pid, lock, resident
-from thermique import COOL, Guard, Sensors, analyse, cool_down, elapsed, load
+from thermique import COOL, Record, analyse, elapsed, load
 
+from animeforge import thermal
 from animeforge.comfy import ComfyDown, ComfyError
 from animeforge.config import Settings
 from animeforge.engines.anima import AnimaEngine
@@ -152,7 +155,7 @@ SHOTS = [Shot(*fields) for fields in (
 class BenchComfy(TimedComfy):
     """Dit au relevé de température quelle phase est en cours."""
 
-    guard: Guard | None = None
+    guard: Record | None = None
 
     def run(self, workflow, progress=None, cancelled=None, targets=None):
         if self.guard:
@@ -218,12 +221,8 @@ def clear_orphans(comfy, halted=lambda: None, wait: float = 900) -> float:
     raise Stop("ComfyUI est occupé par un calcul qui n'est pas au banc")
 
 
-def ready(folder: Path, guard, halted):
-    """Avant chaque calcul : rien ne demande l'arrêt, et la carte a eu sa pause si elle était trop chaude."""
-    if not halted() and guard and guard.hot:
-        cool_down(guard, halted, lambda line: note(folder, line))
-        if not halted() and guard.last >= COOL:
-            raise Stop(f"la carte reste à {guard.last:.0f} °C après une heure de pause")
+def ready(halted):
+    """Avant chaque calcul : rien ne demande l'arrêt. La pause d'une carte trop chaude se fait dans le moteur."""
     if reason := halted():
         raise Stop(reason)
 
@@ -234,10 +233,10 @@ def make_images(folder, shots, arbiter, engine, settings, halted, guard=None):
         out = folder / f"{shot.name}.png"
         if out.exists():
             continue
-        ready(folder, guard, halted)
+        ready(halted)
         if guard:
             guard.plan = shot.name
-        partial, started = out.with_suffix(".partiel"), time.monotonic()
+        partial, started, waited = out.with_suffix(".partiel"), time.monotonic(), thermal.guard().stopped
         try:
             arbiter.use(engine).run(Job("image", shot.image, shot.seed, partial, cancelled=halted, params={
                 "width": settings.image_width, "height": settings.image_height}))
@@ -250,7 +249,8 @@ def make_images(folder, shots, arbiter, engine, settings, halted, guard=None):
             print(f"image {shot.name} : ÉCHEC, {error}", flush=True)
             continue
         partial.rename(out)
-        note(folder, {"image": shot.name, "reussi": True, "secondes": round(time.monotonic() - started, 2)})
+        spent = time.monotonic() - started - (thermal.guard().stopped - waited)
+        note(folder, {"image": shot.name, "reussi": True, "secondes": round(spent, 2)})
         print(f"image {shot.name}", flush=True)
 
 
@@ -274,7 +274,7 @@ def run_shot(folder, shot, arbiter, engine, settings, watch, after, halted, guar
     partial, marks = folder / f"{shot.name}.partiel.mp4", []
     engine.comfy.phases = {}
     before = engine.comfy.last()
-    started = time.monotonic()
+    started, waited, cuts = time.monotonic(), thermal.guard().stopped, thermal.guard().cuts
     line = {"plan": shot.name, "type": shot.kind, "graine": shot.seed, "mouvement": shot.motion,
             "debut": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
     watch.start()
@@ -284,7 +284,9 @@ def run_shot(folder, shot, arbiter, engine, settings, watch, after, halted, guar
             params={"width": settings.width, "height": settings.height, "frames": FRAMES, "motion": shot.motion},
             progress=follow(marks, guard), cancelled=halted))
     finally:
-        line |= {"secondes": round(time.monotonic() - started, 1),
+        paused = thermal.guard().stopped - waited
+        line |= {"secondes": round(time.monotonic() - started - paused, 1), "pause_s": round(paused, 1),
+                 "coupures": thermal.guard().cuts - cuts,
                  "phases": {key: round(value, 1) for key, value in engine.comfy.phases.items()},
                  "par_etape": step_seconds(marks)} | watch.stop()
     board(partial, folder / f"{shot.name}-planche.png", FRAMES)
@@ -303,7 +305,7 @@ def run_videos(folder, shots, arbiter, engine, settings, halted, watch, after, f
         if shot.name in done:
             print(f"{shot.name} : déjà fini", flush=True)
             continue
-        ready(folder, guard, halted)
+        ready(halted)
         if guard:
             guard.plan = shot.name
         if not (folder / f"{shot.name}.png").exists():
@@ -336,21 +338,23 @@ def check_reference(folder, arbiter, engine, settings, halted, guard=None):
     out = folder / "reference-4-gare.mp4"
     if out.exists() and any("reference" in line for line in read_results(folder)):
         return
-    ready(folder, guard, halted)
+    ready(halted)
     name, image, video = REFERENCE
     seed, motion, prompt = runpy.run_path(str(Path(__file__).with_name("check-anisora.py")))["SHOTS"][name]
     if guard:
         guard.plan = "reference"
-    partial, started = folder / "reference.partiel.mp4", time.monotonic()
+    partial, started, waited = folder / "reference.partiel.mp4", time.monotonic(), thermal.guard().stopped
+    marks: list = []
     try:
         arbiter.use(engine).run(Job(
-            "video", prompt, seed, partial, source=image, cancelled=halted, progress=follow([], guard),
+            "video", prompt, seed, partial, source=image, cancelled=halted, progress=follow(marks, guard),
             params={"width": settings.width, "height": settings.height, "frames": FRAMES, "motion": motion}))
     except Cancelled as error:
         raise Stop(halted() or "arrêt demandé") from error
+    spent = time.monotonic() - started - (thermal.guard().stopped - waited)
     partial.rename(out)
     new, old = (hashlib.sha256(path.read_bytes()).hexdigest() for path in (out, video))
-    note(folder, {"reference": name, "secondes": round(time.monotonic() - started, 1), "identique": new == old,
+    note(folder, {"reference": name, "secondes": round(spent, 1), "par_etape": step_seconds(marks), "identique": new == old,
                   "sha256": new, "attendu": old})
     print(f"référence {name} : {'identique' if new == old else 'DIFFÉRENTE'}", flush=True)
 
@@ -446,6 +450,10 @@ def report(folder: Path, shots=SHOTS) -> str:
         f"- de {p['debut']} à {p['fin']} : {p['secondes']:.0f} s, de {p['avant']:.0f} à {p['apres']:.0f} °C"
         + ("" if p["reprise"] else ", sans reprise") for p in pauses] or ["Aucune."])
     text += [f"- Attente au lancement, {p['debut']} : {p['secondes']:.0f} s pour repasser sous {COOL} °C" for p in starts]
+    heat = [line["thermique"] for line in lines if "thermique" in line]
+    text += ["", "## Événements thermiques", ""] + ([
+        f"- {e['heure']}, {e['plan']} ({e['phase']}), {e['degres']:.0f} °C : {e['evenement']}" for e in heat]
+        or ["Aucun."])
     events = [line for line in lines if "evenement" in line]
     text += ["", "## Lancements et arrêts", ""] + [
         f"- {line['heure']} : {line['evenement']}" for line in events]
@@ -459,11 +467,13 @@ def main() -> int:
     parser.add_argument("folder", type=Path)
     parser.add_argument("--images", action="store_true")
     parser.add_argument("--rapport", action="store_true")
+    parser.add_argument("--plans", nargs="+", type=int, metavar="NUMÉRO", help="tous par défaut")
     args = parser.parse_args()
     folder, settings = args.folder, Settings()
     folder.mkdir(parents=True, exist_ok=True)
+    shots = [shot for shot in SHOTS if not args.plans or int(shot.name[:2]) in args.plans]
     if args.rapport:
-        print(report(folder))
+        print(report(folder, shots))
         return 0
     def event(text):
         note(folder, {"evenement": text, "heure": time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime())})
@@ -475,33 +485,32 @@ def main() -> int:
         fresh, first[0] = first[0], False
         return {"vram_apres": read_vram().used, "ram_apres": resident(comfy_pid()), "premier": fresh}
 
-    guard, asked = None, []
+    asked = []
     arbiter = lock(settings.gpu_lock, minutes=120)
     # Seulement maintenant : pendant l'attente du verrou, Ctrl-C arrête tout de suite.
     for name in (signal.SIGINT, signal.SIGTERM):
         signal.signal(name, lambda *_: asked.append(True))
     try:
         try:
-            guard = Guard(folder / "thermique.csv", Sensors())
-            guard.start()
-            halted = lambda: guard.reason() or ("arrêt demandé" if asked else None)  # noqa: E731
-            comfy = BenchComfy()
-            comfy.guard = guard
-            pending = clear_orphans(comfy, halted)
-            event(f"lancement, {len(finished(folder))} plans déjà finis"
-                  + (f", calcul orphelin arrêté en {pending:.0f} s" if pending > 0.5 else ""))
-            for rest in folder.glob("*.partiel*"):
-                rest.unlink()
-            guard.hot = guard.last >= COOL  # partir d'une carte refroidie
-            make_images(folder, SHOTS, arbiter, AnimaEngine(comfy), settings, halted, guard)
-            failures = 0
-            if not args.images:
-                engine = AniSoraEngine(comfy)
-                failures = run_videos(folder, SHOTS, arbiter, engine, settings, halted,
-                                      lambda: Watch(comfy_pid()), after, guard=guard)
-                check_reference(folder, arbiter, engine, settings, halted, guard)
+            with Record(folder / "thermique.csv", lambda line: note(folder, line)) as record:
+                halted = lambda: record.failed or ("arrêt demandé" if asked else None)  # noqa: E731
+                comfy = BenchComfy()
+                comfy.guard = record
+                pending = clear_orphans(comfy, halted)
+                event(f"lancement, {len(finished(folder))} plans déjà finis"
+                      + (f", calcul orphelin arrêté en {pending:.0f} s" if pending > 0.5 else ""))
+                for rest in folder.glob("*.partiel*"):
+                    rest.unlink()
+                record.guard.hot = record.guard.last >= COOL  # partir d'une carte refroidie
+                make_images(folder, shots, arbiter, AnimaEngine(comfy), settings, halted, record)
+                failures = 0
+                if not args.images:
+                    engine = AniSoraEngine(comfy)
+                    failures = run_videos(folder, shots, arbiter, engine, settings, halted,
+                                          lambda: Watch(comfy_pid()), after, guard=record)
+                    check_reference(folder, arbiter, engine, settings, halted, record)
         finally:
-            arbiter.__exit__(*sys.exc_info())  # le relevé continue pendant le déchargement
+            arbiter.__exit__(*sys.exc_info())
         event(f"fin, {failures} plan(s) en échec")
         return 1 if failures else 0
     except (Stop, ValueError, ComfyError, *GENERAL) as error:
@@ -510,10 +519,8 @@ def main() -> int:
         print(f"ARRÊT : {text}", file=sys.stderr, flush=True)
         return 2
     finally:
-        if guard and guard.is_alive():
-            guard.close()
         try:
-            report(folder)
+            report(folder, shots)
         except Exception as error:  # les mesures sont gardées : --rapport le refera
             print(f"rapport impossible : {type(error).__name__} : {error}", file=sys.stderr, flush=True)
 

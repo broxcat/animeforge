@@ -3,21 +3,25 @@
 import errno
 import io
 import json
+import os
+import re
 import sqlite3
 import ssl
 import threading
 import time
+import zipfile
 from dataclasses import replace
 
 import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
+from animeforge import thermal
 from animeforge.api import create_app
 from animeforge.certs import Certificates
 from animeforge.comfy import ComfyDown
 from animeforge.db import Database
-from animeforge.engines.base import Cancelled
+from animeforge.engines.base import Cancelled, Overheated
 from animeforge.engines.fake import FakeImage
 from animeforge.gpu import GpuArbiter
 from animeforge.studio import DEFAULT_PROJECT, explain
@@ -393,16 +397,6 @@ def test_import_on_a_full_disk_leaves_nothing(client, settings, monkeypatch, tar
     assert files(settings) == [] == client.get("/api/media").json()["items"]
 
 
-def test_archive_on_a_full_disk_leaves_nothing(client, settings, monkeypatch):
-    [ident] = ask(client)
-    wait(client, ident, "done")
-    before = files(settings)
-    monkeypatch.setattr("zipfile.ZipFile.write", no_space)
-    reply = client.get(f"/api/media/archive?ids={ident}")
-    assert (reply.status_code, reply.json()) == (507, {"detail": FULL})
-    assert files(settings) == before
-
-
 def test_creations_can_be_deleted_on_a_full_disk(client, settings, monkeypatch):
     """La base ne peut plus écrire tant que les fichiers à effacer occupent la place."""
     [ident] = ask(client)
@@ -508,12 +502,7 @@ def test_import_limits(client, settings):
         pictures.clean(picture(size=(100, 100)), 5000)
 
 
-def test_archive_and_paths(client):
-    idents = ask(client, count=2)
-    wait(client, idents[-1], "done")
-    import zipfile
-    data = client.get(f"/api/media/archive?ids={','.join(idents)}").content
-    assert len(zipfile.ZipFile(io.BytesIO(data)).namelist()) == 2
+def test_paths_are_refused(client):
     for path in ("/api/media/..%2f..%2fetc%2fpasswd/file", "/..%2fapi.py", "/%2e%2e/api.py"):
         assert client.get(path).status_code in (404, 422)
 
@@ -563,3 +552,139 @@ def test_events_reach_the_page(settings, engine, app, tmp_path):
     finally:
         server.should_exit = True
         thread.join()
+
+
+def prepare(client, ids):
+    return client.post("/api/media/downloads", json={"ids": ids})
+
+
+def test_prepared_archive_is_sent_once_then_erased(client, settings):
+    idents = ask(client, count=2)
+    wait(client, idents[-1], "done")
+    before = files(settings)
+    reply = prepare(client, idents)
+    assert reply.status_code == 201
+    url = reply.json()["url"]
+    assert re.fullmatch(r"/api/media/archive/[0-9a-f]{32}", url)
+    sent = client.get(url)
+    assert "animeforge.zip" in sent.headers["content-disposition"]
+    assert len(zipfile.ZipFile(io.BytesIO(sent.content)).namelist()) == 2
+    assert files(settings) == before
+    again = client.get(url)
+    assert again.status_code == 404 and "Relance" in again.json()["detail"]
+
+
+def test_one_media_is_downloaded_without_archive(client, settings):
+    [ident] = ask(client)
+    wait(client, ident, "done")
+    before = files(settings)
+    url = prepare(client, [ident, "0" * 12]).json()["url"]
+    assert url == f"/api/media/{ident}/file?download=1"
+    assert "attachment" in client.get(url).headers["content-disposition"]
+    assert files(settings) == before
+    (settings.media_dir / f"{ident}.png").unlink()
+    assert prepare(client, [ident]).status_code == 404
+
+
+def test_nothing_to_prepare(client, app):
+    reply = prepare(client, ["0" * 12])
+    assert (reply.status_code, reply.json()) == (404, {"detail": "Aucune image à télécharger."})
+    assert prepare(client, []).status_code == 422
+    assert prepare(client, ["../x"]).status_code == 422
+    assert client.get("/api/media/archive/..%2fanimeforge").status_code in (404, 422)
+    assert prepare(browser(app), ["0" * 12]).status_code == 401
+
+
+def test_forgotten_archives_are_erased(client, settings):
+    idents = ask(client, count=2)
+    wait(client, idents[-1], "done")
+    first = prepare(client, idents).json()["url"]
+    recent = prepare(client, idents).json()["url"]
+    old = settings.media_dir / f"zip-{first.rsplit('/', 1)[1]}.zip"
+    os.utime(old, (time.time() - 601,) * 2)
+    prepare(client, idents)
+    assert not old.exists()
+    assert client.get(recent).status_code == 200
+
+
+def test_archives_left_by_a_stop_are_erased_at_start(app, settings):
+    settings.media_dir.mkdir(parents=True)
+    left = [settings.media_dir / f"zip-{'a' * 32}.zip", settings.media_dir / "zip-ab_12cd9.zip.part"]
+    other = [settings.media_dir / name for name in ("vacances.zip", "zip-abc.zip", "abc.zip.part")]
+    for path in left + other:
+        path.write_bytes(b"x")
+        os.utime(path, (0, 0))
+    with browser(app):
+        assert not any(path.exists() for path in left)
+        assert all(path.exists() for path in other)
+
+
+def test_preparing_on_a_full_disk_leaves_nothing(client, settings, monkeypatch):
+    idents = ask(client, count=2)
+    wait(client, idents[-1], "done")
+    before = files(settings)
+    monkeypatch.setattr("zipfile.ZipFile.write", no_space)
+    reply = prepare(client, idents)
+    assert (reply.status_code, reply.json()) == (507, {"detail": FULL})
+    assert files(settings) == before
+
+
+class Warm(Engine):
+    """La carte refroidit pendant le calcul : le test décide de la fin de l'attente."""
+
+    def __init__(self, cause="pause"):
+        super().__init__()
+        self.cause, self.cool = cause, threading.Event()
+
+    def produce(self, job):
+        job.progress(3, 10)
+        while not self.cool.wait(0.01):
+            if job.cancelled():
+                raise Cancelled()
+            job.paused(self.cause, 92.4)
+        thermal.guard().stopped += 100  # ce que le gardien aurait compté
+        job.paused(None, 69.0)
+        self.entered.set()
+        self.go.wait(5)
+        Image.new("RGB", (job.params["width"], job.params["height"])).save(job.out)
+
+
+def step_of(client, ident, start):
+    for _ in range(500):
+        live = client.get(f"/api/media/{ident}").json()["live"]
+        if live["step"].startswith(start):
+            return live
+        time.sleep(0.01)
+    raise AssertionError(live)
+
+
+@pytest.mark.parametrize("cause, value", [("pause", 3), ("coupure", 0)])
+def test_hot_card_is_shown_and_the_wait_not_counted(settings, account, monkeypatch, cause, value):
+    monkeypatch.setattr(thermal, "_guard", thermal.Guard())
+    engine = Warm(cause)
+    engine.go.clear()
+    with browser(create_app(settings, engine)) as client:
+        client.post("/api/session", json=LOGIN)
+        [ident] = ask(client)
+        live = step_of(client, ident, "Pause")
+        assert (live["step"], live["value"]) == ("Pause, carte trop chaude (92 °C)", value)
+        engine.cool.set()
+        step_of(client, ident, "Dessin")
+        engine.go.set()
+        assert wait(client, ident, "done")["seconds"] <= 0
+
+
+def test_creation_can_be_cancelled_while_the_card_cools(settings, account):
+    engine = Warm()
+    with browser(create_app(settings, engine)) as client:
+        client.post("/api/session", json=LOGIN)
+        [ident] = ask(client)
+        step_of(client, ident, "Pause")
+        assert client.post(f"/api/media/{ident}/cancel").status_code == 200
+        wait_gone(client, ident)
+
+
+def test_overheating_stops_the_queue_with_its_own_words(client, engine):
+    engine.error = Overheated("La carte graphique surchauffe : vérifie son refroidissement.")
+    for ident in ask(client, count=2):
+        assert wait(client, ident, "failed")["error"] == str(engine.error)

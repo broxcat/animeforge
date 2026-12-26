@@ -8,10 +8,11 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 import pytest
 
 from animeforge import vram
-from animeforge.comfy import Comfy, ComfyError
+from animeforge.comfy import Comfy, ComfyDown, ComfyError
 from animeforge.engines.anima import AnimaEngine
 from animeforge.engines.base import Cancelled, Job
 from animeforge.vram import VramShortage
+from test_thermal import heat  # noqa: F401 : fausse carte, jamais la vraie
 
 NODES = {
     "UNETLoader": {"unet_name": [["anima-turbo-v1.2.safetensors"], {}], "weight_dtype": [["default"], {}]},
@@ -178,3 +179,34 @@ def test_unload_waits_for_the_driver_too(engine, monkeypatch):
 def test_stopped_comfyui_is_explained():
     with pytest.raises(ComfyError, match="systemctl status comfyui"):
         Comfy("http://127.0.0.1:9").json("system_stats")
+
+
+def test_cut_image_is_done_again_with_the_same_seed(engine, server, tmp_path, heat):  # noqa: F811
+    """Coupure en plein calcul : ComfyUI relancé, la même demande est renvoyée en entier."""
+    engine.load()
+    server.polls, run = -10**6, engine.comfy._run  # l'image ne finit pas
+
+    def running(*args):
+        if not heat.guard.cuts:
+            heat.value = 110.0
+        return run(*args)
+
+    def paused(cause, degrees):
+        heat.value, server.polls = 60.0, 1
+
+    engine.comfy._run = running
+    asked = job(tmp_path)
+    asked.paused = paused
+    engine.run(asked)
+    sent = [body["prompt"] for path, body in server.posts if path == "/api/prompt"]
+    assert len(sent) == 2 and sent[0] == sent[1] and heat.guard.cuts == 1
+    assert (tmp_path / "out.png").exists()
+
+
+def test_restart_is_waited_for_and_can_be_cancelled():
+    client = Comfy("http://127.0.0.1:9", restart_timeout=0.1)
+    with pytest.raises(ComfyDown):
+        client._wait_restarted()
+    client.restart_timeout = 60
+    with pytest.raises(Cancelled):
+        client._wait_restarted(lambda: True)

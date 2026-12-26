@@ -75,13 +75,16 @@ Contrôles faits avant toute route :
 | `POST /api/media/{id}/cancel` | | `ok` ; 409 s'il est terminé |
 | `POST /api/media/move` | `ids` (1 à 200), `project` | `items` |
 | `POST /api/media/delete` | `ids` | `ok` ; 409 si l'un est en cours |
-| `GET /api/media/archive?ids=a,b` | 200 au plus | fichier ZIP des médias terminés |
+| `POST /api/media/downloads` | `ids` (1 à 200) | 201, `{url}` à télécharger ; 404 s'il n'y a aucun média terminé |
+| `GET /api/media/archive/{jeton}` | | ZIP préparé, en pièce jointe, effacé après l'envoi ; 404 ensuite |
 | `GET /api/media/{id}/file` | `download=1` pour télécharger | image d'origine |
 | `GET /api/media/{id}/thumb` | | vignette WebP, 640 px de large au plus |
 | `GET /api/characters` | | liste par nom |
 | `POST /api/characters` | `name`, `description` (1 à 1000 caractères), `portrait` | 201, personnage |
 | `PUT /api/characters/{id}` | les mêmes | personnage |
 | `DELETE /api/characters/{id}` | | `ok` |
+
+**Téléchargement** : la page prépare, puis suit `url`. Un seul média : `url` est l'adresse de son fichier avec `download=1`. Plusieurs : le ZIP est fabriqué à la préparation (les erreurs arrivent là, en JSON), puis désigné par un jeton tiré au hasard. Un ZIP jamais demandé est effacé au démarrage du service, et à une préparation suivante passé 10 minutes.
 
 **Liste des médias**, paramètres facultatifs : `project`, `origin`, `favorite`, `status` (`active`, `done`, `failed`), `ratio`, `q` (tous les mots, dans le texte ou le titre), `sort` (`new`, `old`), `limit` (60 par défaut, 200 au plus), `after`. Pour la page suivante, `after` reçoit le `next` de la réponse précédente ; `next` vaut `null` à la fin.
 
@@ -106,7 +109,8 @@ Pages de l'interface servies sans session : `/`, `/connexion`, `/generer`, `/can
 
 - La file est la table `media`. Une création à la fois, dans l'ordre des demandes. La graine est fixée dès la demande.
 - Après un arrêt du service, une création en cours repasse en attente et donnera la même image.
-- Une panne générale (carte prise, ComfyUI arrêté, disque plein) met aussi en échec les demandes en attente. « Réessayer » les relance avec la même graine.
+- Carte trop chaude : la création reste `running` et `live.step` vaut « Pause, carte trop chaude (92 °C) » (le nombre suit la température). `live.value` et `live.max` reviennent à 0 si le calcul a été coupé : il sera refait avec la même graine. L'annulation reste possible. L'attente peut durer jusqu'à une heure et ne compte pas dans `seconds`. Coupée trois fois de suite, ou toujours trop chaude après une heure, la création échoue avec une phrase qui le dit : panne générale.
+- Une panne générale (carte prise, ComfyUI arrêté, disque plein, surchauffe) met aussi en échec les demandes en attente. « Réessayer » les relance avec la même graine.
 - Anima est déchargé après 5 minutes sans demande. Tant qu'il est chargé, un rendu lancé dans le terminal est refusé.
 
 ## Pas encore dans l'API

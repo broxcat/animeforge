@@ -1,13 +1,12 @@
 """Outils communs aux scripts de mesure : relevés de la carte et de la RAM, verrou, planches."""
 
-import subprocess
 import threading
 import time
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 
-from animeforge.comfy import Comfy
+from animeforge.comfy import Comfy, service_pid as comfy_pid  # noqa: F401
 from animeforge.engines.base import GpuLost
 from animeforge.gpu import GpuArbiter, GpuBusy
 from animeforge.montage import ffmpeg
@@ -95,11 +94,6 @@ class TimedComfy(Comfy):
             return super().run(workflow, progress, cancelled, targets)
         finally:
             self.phases[(targets or ["tout"])[0]] = time.monotonic() - started
-
-
-def comfy_pid() -> int:
-    return int(subprocess.run(["systemctl", "show", "-p", "MainPID", "--value", "comfyui"],
-                              capture_output=True, text=True).stdout)
 
 
 def lock(path: Path, minutes: int = 10) -> GpuArbiter:

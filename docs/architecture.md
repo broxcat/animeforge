@@ -85,6 +85,7 @@ Chaque rôle a une interface Python (charger, produire, décharger) et deux vers
 - Échantillonneur `uni_pc_bh2`, le plus proche du `unipc` officiel. Différence connue : ComfyUI repart sans historique au changement de modèle, le code officiel le garde.
 - Quatre phases, chacune suivie d'un déchargement : texte et image, HIGH, LOW, décodage. ComfyUI garde les résultats intermédiaires. La VRAM libre est contrôlée avant chaque phase.
 - La fin de prompt demandée par le README est ajoutée par le code ; `motion` (2 à 4) règle l'ampleur du mouvement.
+- Descriptions longues, avec un canevas fixe assemblé par `describe` : décor, personnages, mouvements dans l'ordre, caméra, ce qui ne doit pas changer (choix de Lucas, 26/12/2026).
 - Les images rendues sont assemblées par FFmpeg (H.264, CRF 12, BT.709).
 - Mesures et défauts : `docs/mesures.md`, à refaire avec `scripts/check-anisora.py`.
 
@@ -106,6 +107,7 @@ Chaque rôle a une interface Python (charger, produire, décharger) et deux vers
 - Les deux modèles de la vidéo sont chargés l'un après l'autre, avec un déchargement vérifié entre les deux (AF-07).
 - La RAM compte aussi : le cache des fichiers entre dans la limite de 52 Go du container. Quand il la remplit (relecture des SHA-256, gros GGUF), un chargement prend des minutes au lieu de secondes, et ComfyUI ne répond plus. `drop_file_cache` retire ce cache avant chaque chargement d'AniSora ; à étendre aux autres moteurs (AF-10).
 - Le service de ComfyUI fixe deux seuils de malloc pour rendre la RAM après un déchargement complet. Sans eux, elle s'accumule et le pilote finit par suspendre les calculs. Anima se charge 3 s moins vite.
+- **Protection thermique** (`thermal.py`, seuils de Lucas) : pendant tout calcul, un fil lit le point chaud 10 fois par seconde. À 109 °C sur 3 relevés de suite, il tue le processus qui calcule, ComfyUI ou llama-server ; après 30 s à 106 °C, il fait attendre le calcul suivant. Reprise sous 70 °C : l'image, la vidéo ou la requête coupée est refaite avec la même graine. Trois coupures de suite, ou des capteurs muets pendant 3 s, sont une panne générale. `Comfy.run` et `LlamaServer` passent toujours par elle : la file web, la chaîne et les scripts n'ont rien à faire. C'est le seul cas où AnimeForge tue ComfyUI, que systemd relance aussitôt. Épreuves : `scripts/check-thermal.py`.
 - À faire avec les vrais moteurs (AF-10) : appeler `require_vram` avant chaque chargement, y compris pour ComfyUI, et surveiller le débordement en RAM de ComfyUI.
 
 ## Storyboard

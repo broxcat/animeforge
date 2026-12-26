@@ -22,14 +22,15 @@ https://trello.com/b/vvrYqm4N/animeforge : Backlog, Ready, In Progress, In Revie
 
 - Python, FastAPI, SQLite. ComfyUI sans interface, par son API. FFmpeg.
 - LLM : Qwen4-35B-A3B IQ4_XS, llama.cpp (Vulkan). Images : Anima. Retouche : Qwen-Image-Edit-2511.
-- Vidéo : AniSora V3.2, 8 étapes, 832x480, 5 s au plus par plan.
+- Vidéo : AniSora V3.2, 8 étapes, 832x480, 5 s au plus par plan. Shift 5, score de mouvement 3, descriptions longues au canevas fixe (`describe`).
 - Voix : Qwen3-TTS. Musique : ACE-Step 1.5. Bruitages : MMAudio. Finition : SeedVR2, RIFE.
 - Changer un choix demande une mesure et une proposition.
 
 ## Invariants
 
 - Un seul gros modèle en VRAM, garanti par `gpu.py` et son verrou ; tous les plans d'une étape avant de changer de modèle.
-- Avant de charger un modèle, comparer la VRAM libre au besoin (`vram.py`) : un autre container peut prendre la carte. Ne jamais arrêter un processus qu'AnimeForge n'a pas lancé.
+- Avant de charger un modèle, comparer la VRAM libre au besoin (`vram.py`) : un autre container peut prendre la carte. Ne jamais arrêter un processus qu'AnimeForge n'a pas lancé, sauf ComfyUI par `thermal.py`.
+- Tout calcul passe par la protection thermique (`thermal.py`) : pause après 30 s à 106 °C, coupure à 109 °C sur 3 relevés, reprise sous 70 °C.
 - Les voix passent avant la vidéo : elles fixent la durée des plans.
 - Storyboard validé par un schéma. Le LLM cite l'identifiant d'un personnage ; le code ajoute sa description, toujours identique.
 - Les images clés sont contrôlées avant toute vidéo. Un refus de vidéo donne sa cause : mouvement ou image clé.
@@ -58,7 +59,7 @@ https://trello.com/b/vvrYqm4N/animeforge : Backlog, Ready, In Progress, In Revie
 |---|---|
 | designer | `web/`, `docs/design.md` |
 | backend | le reste de `src/animeforge/` et de `tests/`, `scripts/install-web.sh`, `pyproject.toml`, `docs/api.md`, `docs/https.md` |
-| moteurs | `engines/`, `workflows/`, `comfy.py`, `gpu.py`, `llama.py`, `vram.py` et leurs tests ; `scripts/` sauf `install-web.sh` ; `docs/mesures.md` |
+| moteurs | `engines/`, `workflows/`, `comfy.py`, `gpu.py`, `llama.py`, `thermal.py`, `vram.py` et leurs tests ; `scripts/` sauf `install-web.sh` ; `docs/mesures.md` |
 | qualite | `tests/e2e/`, `docs/qualite.md` |
 | chef | `CLAUDE.md`, `README.md`, `docs/architecture.md`, `.gitignore`, `.claude/` (chaque agent écrit sa propre mémoire) |
 
@@ -85,6 +86,7 @@ scripts/install-llamacpp.sh                                  # compiler ou répa
 scripts/download-models.py start                             # télécharger les modèles (status, stop, verify)
 .venv/bin/python scripts/check-llama.py MODELE.gguf GO       # mesurer llama-server sur la carte
 .venv/bin/python scripts/check-anisora.py DOSSIER [PLAN]      # animer les images d'AF-06 et mesurer
+.venv/bin/python scripts/check-thermal.py DOSSIER             # éprouver la coupure thermique, seuil abaissé
 systemctl status comfyui ; journalctl -u comfyui             # état et journal de ComfyUI
 systemctl status animeforge-web ; journalctl -u animeforge-web # état et journal de l'interface
 ```

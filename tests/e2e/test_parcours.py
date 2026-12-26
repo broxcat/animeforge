@@ -168,23 +168,34 @@ def test_longue_liste(site, open_page):
     expect(tiles(c.page)).to_have_count(total)
 
 
-@pytest.mark.parametrize("count", [1, 3])
-def test_un_seul_telechargement(site, open_page, count):
-    import zipfile
-    c = open_page(site)
-    page, asked, saved = c.page, [], []
-    c.go("/ressources")
-    page.on("request", lambda r: ("archive" in r.url or "download=1" in r.url) and asked.append(r.url))
-    page.on("download", saved.append)
-    page.get_by_role("button", name="Sélectionner", exact=True).click()
-    for i in range(count):
-        page.locator(".tile-open").nth(i).click()
-    page.locator(".selection").get_by_role("button", name="Télécharger").click()
-    page.wait_for_timeout(2500)
-    assert (len(asked), len(saved)) == (1, 1), asked
-    assert not page.locator(".toast.error").count()
-    path = saved[0].path()
-    if count > 1:
-        assert len(zipfile.ZipFile(path).namelist()) == count and zipfile.ZipFile(path).testzip() is None
-    else:
-        assert path.read_bytes()[:4] == b"\x89PNG"
+@pytest.fixture
+def frees_quickly(monkeypatch):
+    monkeypatch.setenv("ANIMEFORGE_E2E_IDLE", "5")
+
+
+def test_temps_annonce(frees_quickly, alone, open_page):
+    """Le chargement ne s'ajoute que si le modèle n'est pas chargé. Les valeurs viennent du serveur, pas du test."""
+    c = open_page(alone)
+    page = c.page
+    c.go("/generer", project="vide", prompt="a girl on a roof")
+    model = page.evaluate("() => fetch('/api/studio').then(r => r.json()).then(d => d.models[0])")
+    drawing = {r: 4 * model["seconds"][r] for r in ("480p", "720p")}
+
+    def said(value):
+        s = int(value + .5)
+        return f"{s} s" if s < 60 else f"{s // 60} min {s % 60:02}"
+    cold, warm = (f"Générer, environ {said(drawing['720p'] + more)}" for more in (model["load_seconds"], 0))
+    assert cold != warm
+    send = page.locator(".round-send")
+    expect(send).to_have_attribute("title", cold)
+    send.click()
+    expect(page.locator(".tile-open")).to_have_count(4, timeout=30000)
+    expect(send).to_have_attribute("title", warm)
+    page.reload()
+    expect(send).to_have_attribute("title", warm)
+    page.locator(".compact-text").click()
+    expect(page.locator(".estimate")).to_have_text(f"≈ {said(drawing['720p'])}")
+    page.locator(".pill", has_text="16:9").click()
+    page.get_by_role("button", name="480p").click()
+    expect(page.locator(".estimate")).to_have_text(f"≈ {said(drawing['480p'])}")
+    expect(page.locator(".estimate")).to_have_text(f"≈ {said(drawing['480p'] + model['load_seconds'])}", timeout=15000)  # déchargé

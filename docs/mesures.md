@@ -188,3 +188,85 @@ Vus sur les planches et des images extraites. Plans du banc, une seule graine ch
 - **Écharpe** : deux pans deviennent un seul dans `13-course-champ`, comme dans AF-07.
 - **Tenue du personnage** : la peau et la coiffure de l'héroïne changent d'un plan à l'autre. Cela vient des images clés.
 - Les plus réussis : `04-visage-surprise`, `06-corps-assis`, `09-marche-neige`, `11-course-parc`, `15-dialogue-ren`. Visages stables sur les planches, pas de scintillement notable ; toutes les images n'ont pas été regardées une à une.
+
+## Qwen4-35B-A3B avec llama-server (AF-09, 26/12/2026)
+
+`Qwen4-35B-A3B-UD-IQ4_XS` en deux fichiers (20,5 et 11,5 Go), llama.cpp b13708, Vulkan, carte limitée à 272 W, une requête à la fois.
+
+**Le modèle tient sur la carte** : 42 couches sur 42 en VRAM, aucun débordement, avec tous les contextes essayés.
+
+| Contexte | VRAM de la carte au plus haut | Prêt en | Lecture du prompt | Génération | Point chaud au plus haut |
+|---|---|---|---|---|---|
+| 8192, modèle lu sur le disque | 21,1 Go | 22,9 s | 642 tokens/s, puis 2320 | 103 à 108 tokens/s | 92 °C |
+| 8192 | 21,1 Go | 5,6 s | 1344, puis 2330 | 113 à 114 | 95 °C |
+| 16384 | 21,3 Go | 5,0 s | 1410, puis 2350 | 116 à 117 | 95 °C |
+| 32768 | 21,7 Go | 5,0 s | 1424, puis 2370 | 116 à 117 | 94 °C |
+| 65536 | 22,6 Go | 5,0 s | 1420, puis 2320 | 115 à 117 | 94 °C |
+
+- Prompt de 2484 tokens et 2000 tokens générés, 3 fois par ligne. La première lecture est plus lente que les suivantes.
+- VRAM de la carte avant et après : 1,08 Go, dont ComfyUI au repos.
+- Hors de la VRAM : `per_layer_token_embd` (10 986 Mio) et la table d'entrée habituelle (333 Mio). La première n'est pas chargée d'avance : llama.cpp la lit à la demande sur le disque, à travers le cache de fichiers. RAM de llama-server : 1,6 Go au plus en fin d'essai, hors cache.
+- Les longs contextes sont réservés, mais pas remplis : 4500 tokens utilisés au plus. La vitesse avec un contexte plein n'est pas connue.
+- Avec un schéma JSON imposé (`response_format`, schéma `Draft` d'AF-09) : accepté par llama.cpp, réponse valide de 2351 tokens en 24 s. Un seul essai ; plusieurs textes demandés en anglais sont sortis en français, sans les consignes de réalisation.
+- Sans contrainte de schéma, le storyboard demandé en exemple était invalide : le champ `action` manquait dans les 8 plans. La contrainte est nécessaire.
+
+## Protection thermique (AF-09, 26/12/2026)
+
+Commande : `.venv/bin/python scripts/check-thermal.py DOSSIER [anima] [pause] [llama] [anisora]`. Le seuil de coupure est abaissé à 65 °C au milieu du calcul, puis les seuils normaux reviennent à la reprise. Preuves dans `/srv/projects/af09/epreuve-thermique`.
+
+| Calcul coupé | Point chaud à la décision | Mort du processus constatée | Attente, redémarrage compris | Résultat |
+|---|---|---|---|---|
+| Anima, 4e pas sur 10 | 86 °C | 0,2 s après la décision | 16,0 s | même SHA-256 que sans coupure et qu'AF-06 |
+| AniSora, 17 images, modèle LOW | 91 °C | 1,6 s | 12,5 s | même SHA-256 que sans coupure |
+| Qwen4, pendant la génération | 90 °C | 0,1 s | 1,0 s, plus le rechargement | même texte que sans coupure |
+
+Le code de coupure a été corrigé après cette épreuve. Refaite ensuite pour Anima et Qwen4 (`/srv/projects/af09/epreuve-thermique-2`) : décision à 82 et 89 °C, SIGKILL dans la même milliseconde, mort constatée après 0,2 et 0,1 s, attente de 16,0 et 0,5 s, résultats encore identiques. AniSora et la pause n'ont pas été refaits sur la carte.
+
+- Pause : l'image en cours finit, la suivante attend ; une annulation est obéie en 1 s pendant l'attente.
+- **Le point chaud retombe très vite** : de 90 à 68 °C en 1 s pour Qwen4, de 91 à 61 °C en 1,1 s pour AniSora. « Reprise sous 70 °C » donne donc une attente très courte, alors que le radiateur est encore chaud.
+- Non éprouvé sur la vraie carte : trois coupures de suite, capteurs illisibles, relevé bloqué. Ces cas ne sont vérifiés que par des tests simulés.
+
+## Carte limitée à 272 W (AF-09, 26/12/2026)
+
+Limite posée par Lucas depuis l'hôte, contre 303 W pour le banc d'AF-08. Mêmes réglages, mêmes graines, mêmes images clés, même enchaînement : trois plans du banc, puis `4-gare`, graine 204.
+
+Commande : `.venv/bin/python scripts/bench-video.py /srv/projects/af09/272w --plans 18 19 20`
+
+| `4-gare`, modèles déjà en RAM, carte déjà chaude | 303 W | 272 W |
+|---|---|---|
+| Temps total | 289,1 s | 295,1 s (+2 %) |
+| Par étape | environ 31,0 s (médiane du banc) | 31,8 s |
+| Point chaud pendant HIGH et LOW : moyenne | 96,9 °C | 92,8 °C |
+| Point chaud au plus haut | 104 °C | 101 °C |
+| Moyenne de la carte : moyenne, maximum | 61,1 et 63 °C | 61,0 et 63 °C |
+| Écart au même instant : moyenne, maximum | 35,8 et 42 °C | 31,8 et 38 °C |
+| Fréquence moyenne | 2627 MHz | 2526 MHz (-4 %) |
+| Puissance moyenne | 289 W | 269 W |
+| Ventilateur, moyenne | 2660 tr/min | 2370 tr/min |
+| SHA-256 | `e7252af6...` | identique, et identique à AF-07 |
+
+- `20-deux-table` : 288,4 puis 294,3 s. `19-deux-marche` : 289,7 puis 301,0 s ; ses étapes HIGH ont été plus lentes. ROCm a suspendu le calcul 10,9 s pendant ce plan, contre 4,7 s pour le `20`, ce qui explique une partie de l'écart. Les trois plans du banc donnent aussi les mêmes fichiers, à l'octet près.
+- `18-deux-face-a-face`, premier plan du lancement, a relu les modèles sur le disque : 331,6 s. À comparer au premier plan du banc (365 s), pas à ses 288,9 s. Son point chaud a atteint 105 °C, le maximum de la série.
+- L'écart entre point chaud et moyenne baisse de 4 °C, mais reste au-dessus de 30 °C en moyenne.
+- Aucune pause ni coupure. Quatre vidéos seulement : une longue série à 272 W reste à mesurer.
+
+Anima à 272 W, commande `.venv/bin/python scripts/check-anima.py /srv/projects/af09/272w --temps`, 3 séries :
+
+| | 480p | 720p |
+|---|---|---|
+| Première image, modèle lu sur le disque | 18,2 à 20,8 s | 20,1 à 20,8 s |
+| Première image, modèle dans le cache de fichiers | 10,9 à 11,6 s | 12,1 à 13,4 s |
+| Suivantes, médiane de 24 images | 1,62 s | 3,63 s |
+
+Le chargement ajoute donc environ 17 s depuis le disque, 9,5 s depuis le cache.
+
+## Canevas des descriptions de vidéo (AF-09, 26/12/2026)
+
+Lucas adopte les descriptions longues, avec un canevas fixe : décor, personnages, mouvements dans l'ordre, caméra, ce qui ne doit pas changer. La fonction `describe` de `engines/anisora.py` l'assemble. Shift 5 et score de mouvement 3 sont conservés.
+
+Un essai : `.venv/bin/python scripts/check-anisora.py /srv/projects/af09/canevas gare-canevas`, même image et même graine que `4-gare`, 361 s avec lecture des modèles sur le disque, 19,3 Go de VRAM, aucun débordement.
+
+- Pas de gain visible sur ce plan. Décor, banc et visage sont stables, comme avec la description courte.
+- L'écharpe passe encore de deux pans à un dès les premières images, alors que le texte demande de garder les deux.
+- La tête ne tourne presque pas, et aucun clignement net n'apparaît sur les images regardées (une sur quatre).
+- Une seule graine, un seul plan presque immobile : cela ne dit rien des plans d'action, où la description longue avait aidé.

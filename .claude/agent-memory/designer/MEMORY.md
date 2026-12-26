@@ -1,2 +1,3 @@
-- [Images en hauteur, « Rempli »](project_images-hauteur-rempli.md) — décision en attente de Lucas, ne pas toucher au cadrage
+- [Images en hauteur, « Rempli »](project_images-hauteur-rempli.md) — décidé par Lucas : toujours entières en grille
 - [Essais du designer](feedback_essais-designer.md) — sous-dossier temporaire à soi, static servi en direct, pas de focus par setTimeout
+- [Téléchargement sans signal](reference_telechargement-sans-signal.md) — iframe muette, le serveur prépare d'abord

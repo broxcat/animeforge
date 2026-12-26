@@ -40,6 +40,10 @@ class AnimaEngine(Engine):
         return workflow
 
     def run(self, job: Job) -> Result:
-        entry = self.comfy.run(self.build(job), job.progress, job.cancelled)
-        job.out.write_bytes(self.comfy.file(entry, "output"))
+        def work():
+            if self.comfy.held() < LEFTOVER:  # modèle pas encore chargé, ou ComfyUI relancé après une coupure
+                vram.require_vram(self.needed, self.model)
+            entry = self.comfy.run(self.build(job), job.progress, job.cancelled)
+            job.out.write_bytes(self.comfy.file(entry, "output"))
+        self.comfy.unit(work, job.cancelled, job.paused)
         return Result()
