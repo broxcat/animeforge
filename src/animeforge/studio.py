@@ -23,6 +23,7 @@ from animeforge.vram import VramShortage, gb, read_vram
 
 log = logging.getLogger("animeforge")
 DEFAULT_PROJECT = "defaut"
+DISK_FULL = "Le disque des projets est plein. Supprime des créations, puis réessaie."
 MENTION = re.compile(r"@\[([^\]\n]*)\]\(perso:([0-9a-f]{12})\)")
 FIELDS = ("id", "project", "origin", "kind", "status", "batch", "title", "prompt", "model", "ratio", "resolution",
           "width", "height", "seed", "ext", "favorite", "error", "seconds", "created", "finished")
@@ -41,7 +42,9 @@ def new_id() -> str:
 
 
 def disk_full(error: Exception) -> bool:
-    return getattr(error, "errno", None) in (errno.ENOSPC, errno.EDQUOT) or "No space left" in str(error)
+    text = str(error)  # SQLite n'a pas de code errno : sa phrase est « database or disk is full »
+    return (getattr(error, "errno", None) in (errno.ENOSPC, errno.EDQUOT) or "No space left" in text
+            or (isinstance(error, sqlite3.Error) and "disk is full" in text))
 
 
 def explain(error: Exception) -> tuple[str, bool]:
@@ -62,7 +65,7 @@ def explain(error: Exception) -> tuple[str, bool]:
     if isinstance(error, GpuLost):
         return "La carte graphique ne répond plus. Redémarre le container, puis réessaie.", True
     if disk_full(error):
-        return "Le disque des projets est plein. Supprime des créations, puis réessaie.", True
+        return DISK_FULL, True
     if isinstance(error, sqlite3.Error):
         return "La base des projets est illisible. Vérifie l'espace disque, puis réessaie.", True
     if "out of memory" in str(error).lower():
@@ -244,16 +247,29 @@ class Studio:
 
     def _forget(self, rows):
         idents = [row["id"] for row in rows]
+        try:
+            self._erase(idents)
+        except sqlite3.Error as error:
+            if not disk_full(error):
+                raise
+            # SQLite a besoin de place même pour effacer : celle des fichiers demandés, rendue d'abord.
+            self._unlink(rows)
+            self._erase(idents)
+        self._unlink(rows)
+        self.publish("removed", {"ids": idents})
+
+    def _erase(self, idents: list[str]):
         with self.db() as db:
             db.conn.execute("BEGIN IMMEDIATE")
             with db.conn:
                 marks = ", ".join("?" * len(idents))
                 db.conn.execute(f"DELETE FROM media WHERE id IN ({marks})", idents)
                 db.conn.execute(f"UPDATE characters SET portrait = NULL WHERE portrait IN ({marks})", idents)
+
+    def _unlink(self, rows):
         for row in rows:
             for path in (self.path(row), self.path(row, thumb=True)):
                 path.unlink(missing_ok=True)
-        self.publish("removed", {"ids": idents})
 
     def update(self, idents: list[str], **values) -> list[dict]:
         with self.db() as db:

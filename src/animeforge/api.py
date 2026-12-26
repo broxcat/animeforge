@@ -3,7 +3,9 @@
 import asyncio
 import json
 import logging
+import os
 import shutil
+import sqlite3
 import tempfile
 import time
 import zipfile
@@ -24,7 +26,7 @@ from animeforge.config import Settings
 from animeforge.db import Database
 from animeforge.engines.base import Engine, GpuLost
 from animeforge.gpu import lock_taken
-from animeforge.studio import DEFAULT_PROJECT, Refused, Studio, new_id
+from animeforge.studio import DEFAULT_PROJECT, DISK_FULL, Refused, Studio, disk_full, new_id
 from animeforge.vram import DEVICE, read_vram
 
 STATIC = Path(__file__).parent / "static"
@@ -158,6 +160,18 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None, l
     @app.exception_handler(pictures.BadPicture)
     async def bad_picture(request, error):
         return JSONResponse({"detail": str(error)}, 415)
+
+    @app.exception_handler(OSError)
+    @app.exception_handler(sqlite3.Error)
+    async def full_disk(request, error):
+        if not disk_full(error):
+            raise error  # toute autre panne garde le message général ci-dessous
+        logging.getLogger("animeforge").error("disque plein sur %s %s : %s", request.method, request.url.path, error)
+        # Sans session, « supprime des créations » est impossible à suivre.
+        login_route = (request.method, request.url.path) == ("POST", "/api/session")
+        text = ("Le disque des projets est plein. Libère de la place dans /srv/projects depuis le container, "
+                "puis réessaie.") if login_route else DISK_FULL
+        return JSONResponse({"detail": text}, 507)
 
     @app.exception_handler(Exception)
     async def unexpected(request, error):
@@ -379,11 +393,16 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None, l
                                    f"({', '.join('?' * len(wanted))}) ORDER BY seq", wanted).fetchall()
         if not rows:
             raise Refused("Aucune image à télécharger.", 404)
-        with tempfile.NamedTemporaryFile(dir=settings.media_dir, suffix=".zip.part", delete=False) as file:
-            with zipfile.ZipFile(file, "w", zipfile.ZIP_STORED) as bundle:
+        handle, name = tempfile.mkstemp(dir=settings.media_dir, suffix=".zip.part")
+        os.close(handle)
+        path = Path(name)
+        try:
+            with zipfile.ZipFile(path, "w", zipfile.ZIP_STORED) as bundle:
                 for row in rows:
                     bundle.write(studio.path(row), download_name(row))
-        path = Path(file.name)
+        except BaseException:
+            path.unlink(missing_ok=True)
+            raise
         return FileResponse(path, media_type="application/zip", filename="animeforge.zip",
                             background=BackgroundTask(path.unlink, missing_ok=True))
 

@@ -10,6 +10,8 @@ Propriétaire : backend. Ce document décrit ce que le code fait (`src/animeforg
 - Le navigateur n'envoie que des identifiants (`^[0-9a-z-]{1,40}$`), jamais de chemin.
 - Les dates sont en secondes Unix, sauf dans les prises d'un rendu (texte de SQLite).
 
+Disque des projets plein (`ENOSPC`, quota, ou « database or disk is full » de SQLite) : toute route qui écrit rend **507** avec `{"detail": "Le disque des projets est plein. Supprime des créations, puis réessaie."}`. Rien n'est gardé à moitié : ni fichier partiel, ni média sans fichier. `POST /api/media/delete` reste possible : si la base ne peut plus écrire, les fichiers demandés sont effacés d'abord pour lui rendre la place. Seule exception, `POST /api/session` : sans session on ne peut rien supprimer, la phrase est « Le disque des projets est plein. Libère de la place dans /srv/projects depuis le container, puis réessaie. » Les autres pannes internes rendent 500 et leur message général.
+
 Contrôles faits avant toute route :
 
 | Code | Cause |

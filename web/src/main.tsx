@@ -1,8 +1,9 @@
+import { LoaderCircle } from "lucide-react";
 import { StrictMode, useCallback, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { ApiError, call } from "./api";
 import { Sidebar } from "./components/Sidebar";
-import { Failure, Loading, Messages } from "./components/ui";
+import { Failure, Messages } from "./components/ui";
 import { Canvas } from "./lots/Canvas";
 import { Generate } from "./pages/Generate";
 import { Home } from "./pages/Home";
@@ -14,6 +15,8 @@ import "./styles/variables.css";
 import "./styles/app.css";
 
 const TITLES: Record<string, string> = { "/generer": "Générer", "/canvas": "Canvas", "/ressources": "Ressources" };
+
+const Wait = () => <LoaderCircle size={24} className="spin" role="status" aria-label="Chargement" />;
 
 function App() {
   const [access, setAccess] = useState<"unknown" | "in" | "out">("unknown");
@@ -28,10 +31,10 @@ function App() {
   useEffect(() => { document.title = TITLES[path] && access === "in" ? `${TITLES[path]} · AnimeForge` : "AnimeForge"; }, [path, access]);
 
   if (problem) return <main className="alone"><Failure text={problem} retry={check} /></main>;
-  if (access === "unknown") return <main className="alone"><Loading /></main>;
+  if (access === "unknown") return <main className="alone"><Wait /></main>;
   if (access === "out") return <Login onDone={() => setAccess("in")} />;
   const page = path === "/generer" ? <Generate /> : path === "/ressources" ? <Resources /> : path === "/canvas" ? <Canvas /> : <Home />;
-  return <StoreProvider onSignedOut={signedOut} loading={<main className="alone"><Loading /></main>}
+  return <StoreProvider onSignedOut={signedOut} loading={<main className="alone"><Wait /></main>}
     failed={(text, retry) => <main className="alone"><Failure text={text} retry={retry} /></main>}>
     <div className="app"><Sidebar />{page}<Messages /></div>
   </StoreProvider>;

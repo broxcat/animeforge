@@ -37,14 +37,14 @@ Largeurs de contrôle : 1440, 1024 et 390 px.
 
 **Connexion** : un seul champ. L'erreur s'affiche sous le champ et le vide. Le bouton est désactivé tant que le champ est vide ou que la demande part.
 
-**Accueil** : titre, barre de création, étagère (reprise du dernier projet, puis outils), et « Mes créations » en mur d'images avec les onglets Récentes, Favoris et Projets, et une recherche. Créer mène à Générer.
+**Accueil** : titre, barre de création, étagère (reprise du dernier projet, puis outils, ceux qui marchent en premier), et « Mes créations » en mur d'images avec les onglets Récentes, Favoris et Projets, et une recherche. Créer mène à Générer.
 
 **Générer** : bande haute (projet, vue Grille ou Liste, recherche, filtres, import, affichage, Timeline « À venir »), panneau des projets, créations du projet, barre de création en bas.
-- Grille : barre de création sur une ligne, agrandie au clic, refermée au clic dehors ou par Échap.
-- Liste : une création par bloc, image et détails côte à côte, rail de miniatures à droite, barre de création ouverte.
+- Grille : barre de création sur une ligne, agrandie au clic, refermée au clic dehors ou par Échap. Elle change de taille en 170 ms dans les deux sens : le cadre s'anime, le contenu garde sa taille et apparaît en fondu. Le focus revient sur la ligne ; à la réouverture, le texte et la place du curseur sont rendus.
+- Liste : une création par bloc, image et détails côte à côte, rail de miniatures à droite. Barre de création ouverte au-dessus de 1240 px ; à 1240 px et moins, elle est sur une ligne comme en grille, pour ne pas cacher la création relue.
 - Lancer une création efface la recherche et les filtres, pour qu'elle soit visible.
 
-**Vue agrandie** : image, puis détails, favori, téléchargement, menu. Actions : Varier, Refaire avec la même graine, Modifier (garde la graine), Réutiliser (graine au hasard). Flèches gauche et droite pour changer d'image, y compris au-delà de la page chargée.
+**Vue agrandie** : image (sa vignette en attendant l'original), puis détails, favori, téléchargement, menu. Actions : Varier (dé, nouvelle graine), Refaire avec la même graine (flèches en rond), Modifier (garde la graine), Réutiliser (graine au hasard). Ces mots et ces icônes sont les mêmes partout. Flèches gauche et droite pour changer d'image, y compris au-delà de la page chargée.
 
 **Ressources** : onglets Créations, Imports, Personnages, Favoris ; recherche, filtres, import, sélection de plusieurs images (déplacer, télécharger, supprimer).
 
@@ -55,23 +55,32 @@ Toutes dans `web/src/styles/variables.css`, seule source. Une valeur absente s'y
 | Rôle | Variables |
 |---|---|
 | Fonds, du plus sombre au plus clair | `--bg`, `--panel-1`, `--panel-2`, `--panel-3`, `--raised` |
-| Verre et voile | `--glass`, `--glass-dark`, `--shade` |
-| Traits | `--line`, `--line-strong`, `--focus-line` |
+| Verre et voile | `--glass` (92 %, pour que le texte se lise même sur une image blanche), `--glass-dark`, `--shade` |
+| Sur une image | `--fade` (dégradé sous un texte), `--drop` (ombre d'un signe) |
+| Traits | `--line`, `--line-strong`, `--focus-line` ; épaisseurs `--hair` 1, `--stroke` 1,5, `--ring` 2 px |
 | Survol et appui | `--hover`, `--pressed` |
 | Texte | `--text`, `--text-2` (9,4:1 sur le fond), `--text-3` (5,4:1 au moins sur les panneaux) |
-| Accent | `--accent`, `--accent-hover`, `--on-accent`, `--accent-glow` |
+| Accent | `--accent`, `--accent-hover`, `--on-accent`, `--accent-glow`, `--accent-wash` (création en cours) |
 | États | `--warn`, `--bad`, `--bad-solid`, `--good` |
-| Halo de l'Accueil et de la Connexion | `--halo-1` à `--halo-4` |
-| Texte, tailles | `--t-xs` 11, `--t-sm` 12, `--t-md` 13 (défaut), `--t-lg` 14, `--t-xl` 17, `--t-hero` 30 à 42 px |
-| Rayons | `--r-sm` 8, `--r-md` 10, `--r-lg` 12, `--r-xl` 16 px, `--r-full` |
-| Dimensions | `--sidebar`, `--nav-mobile`, `--panel`, `--details`, `--rail`, `--bar`, `--bar-compact`, `--band`, `--control` |
-| Espaces | `--gap` 10, `--wall-gap` 4, `--gutter` 24 px (12 px sur téléphone) |
-| Mouvement | `--speed` 170 ms, `--ease` |
+| Halo de l'Accueil et de la Connexion | `--halo-1` à `--halo-4`, `--halo`, `--blur-halo` |
+| Flou du verre | `--blur-sm`, `--blur` |
+| Texte, tailles | `--t-xs` 11 (minimum), `--t-sm` 12, `--t-md` 13 (défaut), `--t-lg` 14, `--t-xl` 17, `--t-2xl` 22, `--t-hero` 30 à 42 px |
+| Rayons | `--r-xs` 6, `--r-sm` 8, `--r-md` 10, `--r-lg` 12, `--r-xl` 16 px, `--r-full` |
+| Espaces | `--s-2` à `--s-64`, voir plus bas ; `--gap` 10, `--wall-gap` 4, `--gutter` 24 px (12 px sur téléphone) |
+| Petits éléments (signes, boutons, miniatures) | `--z-12`, `16`, `20`, `28`, `32`, `36`, `40`, `48`, `64`, `96` ; `--control` 34 px (40 px sur téléphone) |
+| Largeurs des panneaux | `--pop-sm`, `--pop-md`, `--pop-lg` (choisies par `width` de `Popover`), `--dialog`, `--dialog-wide`, `--toast`, `--login`, `--drawer` |
+| Hauteurs qui défilent | `--box-sm`, `--box-md`, `--pop-max` |
+| Mise en page | `--sidebar`, `--nav-mobile`, `--panel`, `--details`, `--rail`, `--bar`, `--bar-compact`, `--band`, `--shelf`, `--shelf-tool`, `--resume-min`, `--resume-max`, `--card-min`, `--character-min` ; `--dock` et `--dock-open`, place laissée sous la page pour la barre de création |
+| Mouvement | `--speed` 170 ms, `--ease` ; `--turn` et `--breath`, attentes en boucle |
 | Ombre | `--shadow` |
 
 ## Échelle d'espacement
 
-Pour tout nouveau style : **4, 6, 8, 10, 12, 14, 18, 24 px** dans un composant, **32, 48, 64 px** entre les sections. Ce sont les valeurs les plus utilisées aujourd'hui, complétées pour les grands espaces. Seuls 4, 10 et 24 px ont une variable.
+**2, 4, 6, 8, 10, 12, 14, 18, 24 px** dans un composant (`--s-2` à `--s-24`), **32, 48, 64 px** entre les sections. 2 px sert seulement à coller deux éléments d'un même bloc.
+
+`app.css` ne contient plus aucune valeur en px, sauf les largeurs des `@media` et `@container` : CSS n'y accepte pas de variable. Les mêmes limites servent dans `useBelow` (`store.tsx`).
+
+Icônes : tailles données à Lucide, de 13 à 28 px selon le bouton.
 
 ## Composants
 
@@ -82,13 +91,15 @@ Pour tout nouveau style : **4, 6, 8, 10, 12, 14, 18, 24 px** dans un composant, 
 | `Segmented` | `ui.tsx` | choix actif par `aria-pressed` |
 | `Popover`, `Menu` | `ui.tsx` | ouvert, élément coché, « À venir », dangereux ; Échap ferme et rend le focus ; flèches dans le menu |
 | `Dialog`, `Confirm`, `NameDialog` | `ui.tsx` | ouvert, demande en cours ; focus sur Annuler avant une suppression |
-| `Empty`, `Loading`, `Failure` | `ui.tsx` | vide, chargement, erreur avec « Réessayer » |
+| `Empty`, `Failure` | `ui.tsx` | vide, erreur avec « Réessayer » |
+| `Loading` | `ui.tsx` | tuiles vides à la place des images ; visibles seulement après 170 ms d'attente |
+| `Picture` | `ui.tsx` | invisible, puis en fondu une fois chargée |
 | `Messages` | `ui.tsx` | information 3,5 s, erreur 9 s, « Connexion perdue » tant qu'elle dure ; trois au plus |
 | `More` | `ui.tsx` | charge la suite 800 px avant le bas |
-| `CreationBar` | `CreationBar.tsx` | ouverte, compacte, envoi en cours, connexion perdue, texte en français signalé |
+| `CreationBar` | `CreationBar.tsx` | ouverte, compacte, envoi en cours, connexion perdue, texte en français signalé (rien ne s'affiche sinon) |
 | `PromptInput` | `PromptInput.tsx` | vide, personnage cité, personnage supprimé (barré), liste ouverte après @ |
 | `Tile` | `media.tsx` | terminée, survol, favorite, sélectionnée, en attente, en cours, en échec |
-| `Pending` | `media.tsx` | en attente, en cours (étape, pas, temps écoulé), annulation, en échec avec la cause |
+| `Pending` | `media.tsx` | en attente, en cours (étape, pas, temps écoulé), annulation, en échec avec la cause (coupée dans une petite tuile : la toucher, ou la flèche « Lire toute la cause », agrandit la tuile pour la montrer entière ; « Réessayer » toujours visible) |
 | `Details`, `Viewer` | `media.tsx` | création ou import ; première et dernière image |
 | `CharacterDialog` | `CharacterDialog.tsx` | nouveau, modification, avec ou sans portrait |
 
@@ -98,17 +109,14 @@ Vide, chargement, en cours, terminé, erreur, connexion perdue, recherche sans r
 
 ## Accessibilité et mouvement
 
-- Tout se fait au clavier. Focus visible : contour blanc de 2 px.
+- Tout se fait au clavier. Ce qui se ferme (boîte, vue agrandie, menu, barre, panneau des projets) rend le focus à son point de départ ; Échap ferme. Focus visible : contour blanc de 2 px.
 - Contraste de 4,5:1 au moins pour le texte.
-- Animations d'interface de 150 à 200 ms (`--speed`), coupées par `prefers-reduced-motion`.
-- Un texte trop long est coupé par « … » ou défile dans sa zone. Il n'élargit jamais la page.
+- Animations d'interface de 150 à 200 ms (`--speed`), coupées par `prefers-reduced-motion`, défilement compris (`smooth()`).
+- Ce qui s'ouvre apparaît en mouvement. Ce qui se ferme disparaît aussitôt, sauf la barre de création.
+- Un texte trop long est coupé par « … » ou défile dans sa zone. Il n'élargit jamais la page. Un titre fixe de l'interface va à la ligne, il n'est jamais coupé.
 - Sans survol (tactile), les actions des tuiles restent visibles.
 
 ## Écarts connus
 
-Relevés dans `app.css` le 25/12/2026, à corriger par designer quand il touche ces zones :
-- tailles de texte en dur : 10, 20, 22 et 24 px ;
-- rayons en dur : 3, 4, 6 et 7 px ;
-- couleurs en dur : dégradés noirs sur les images, fond orangé d'une création en cours, ombre de l'étoile ;
-- espaces hors échelle : surtout 1, 2, 3, 5, 7, 9, 11, 13, 16 et 20 px ;
-- durées de 300 et 400 ms : zoom des vignettes, barre de progression, jauge de la carte.
+- En grille « Rempli », une image en hauteur est très rognée. Choix à faire par Lucas ; « Image entière » la montre en entier.
+- La fermeture d'un panneau ou de la vue agrandie n'est pas animée (accepté le 25/12/2026).

@@ -17,6 +17,21 @@ export ANIMEFORGE_PROJECTS=$E/projets ANIMEFORGE_GPU_LOCK=$E/gpu.lock ANIMEFORGE
 - Un essai avec les vrais modèles demande un créneau à moteurs.
 - Navigateur : Playwright 1.66.1 (dépendance de test, `.[dev]`) avec le Chromium 1260 de `~/.cache/ms-playwright/`. Les deux vont ensemble : ne pas changer l'un sans l'autre. Sur une autre machine : `.venv/bin/playwright install chromium`.
 
+### Outils prêts à l'emploi (`tests/e2e/`)
+
+Moteur piloté, données toujours identiques, vraie carte jamais lue ni calculée :
+
+```
+ANIMEFORGE_E2E=1 .venv/bin/pytest tests/e2e -p no:cacheprovider          # environ 4 min
+.venv/bin/python tests/e2e/captures.py DOSSIER                           # 46 captures, environ 1 min 30
+.venv/bin/python tests/e2e/instance.py DOSSIER_JETABLE --port 8099       # instance à la main ; mot de passe essai-jetable
+```
+
+- Sans `ANIMEFORGE_E2E`, `.venv/bin/pytest` ignore ces tests.
+- `DOSSIER_JETABLE/mode` provoque les pannes : `fast`, `slow`, `hold`, `comfy`, `vram`, `lost`, `error`.
+- `--static DOSSIER` ou `ANIMEFORGE_E2E_STATIC` : contrôler une autre version compilée de l'interface.
+- Disque plein : petit disque en mémoire de 24 Mo, visible du seul serveur d'essai (`unshare`).
+
 ## 1. Carte
 
 - [ ] Chaque critère d'acceptation est vérifié un par un, avec sa preuve.

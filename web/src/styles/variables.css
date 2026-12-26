@@ -5,13 +5,15 @@
   --panel-2: #1a1a1d;
   --panel-3: #1f1f22;
   --raised: #2a2a2e;
-  --glass: rgb(26 26 29 / 72%);
+  --glass: rgb(26 26 29 / 92%);   /* texte lisible même sur une image blanche */
   --glass-dark: rgb(10 10 10 / 62%);
   --line: rgb(255 255 255 / 9%);
   --line-strong: rgb(255 255 255 / 12%);
   --hover: rgb(255 255 255 / 7%);
   --pressed: rgb(255 255 255 / 13%);
   --shade: rgb(0 0 0 / 66%);
+  --fade: rgb(0 0 0 / 82%);       /* bas des images, sous un texte */
+  --drop: rgb(0 0 0 / 70%);       /* ombre d'un signe posé sur une image */
 
   --text: #fff;
   --text-2: #b4b4bb;   /* 9,4:1 sur le fond */
@@ -21,6 +23,7 @@
   --accent-hover: #ff9175;
   --on-accent: #000;
   --accent-glow: rgb(255 122 89 / 55%);
+  --accent-wash: rgb(255 122 89 / 16%);   /* fond d'une création en cours */
   --focus-line: rgb(255 255 255 / 60%);   /* bord de la barre de création quand on y écrit */
   --warn: #f2c46d;
   --bad: #ff9a9a;
@@ -39,13 +42,32 @@
   --t-md: 13px;
   --t-lg: 14px;
   --t-xl: 17px;
+  --t-2xl: 22px;
   --t-hero: clamp(30px, 4.4vw, 42px);
 
+  --r-xs: 6px;
   --r-sm: 8px;
   --r-md: 10px;
   --r-lg: 12px;
   --r-xl: 16px;
   --r-full: 999px;
+
+  /* Espaces, nommés par leur valeur */
+  --s-2: 2px; --s-4: 4px; --s-6: 6px; --s-8: 8px; --s-10: 10px; --s-12: 12px; --s-14: 14px; --s-18: 18px; --s-24: 24px;
+  --s-32: 32px; --s-48: 48px; --s-64: 64px;
+  /* Tailles des petits éléments : signes, boutons, miniatures */
+  --z-12: 12px; --z-16: 16px; --z-20: 20px; --z-28: 28px; --z-32: 32px; --z-36: 36px; --z-40: 40px; --z-48: 48px;
+  --z-64: 64px; --z-96: 96px;
+  --hair: 1px; --stroke: 1.5px; --ring: 2px;
+  --blur-sm: 12px; --blur: 28px; --blur-halo: 56px;
+
+  --box-sm: 220px; --box-md: 260px;          /* hauteurs qui défilent, champs */
+  --pop-sm: 210px; --pop-md: 270px; --pop-lg: 320px; --pop-max: 560px;
+  --dialog: 420px; --dialog-wide: 560px; --toast: 520px; --login: 350px;
+  --shelf: 202px; --shelf-tool: 292px; --resume-min: 280px; --resume-max: 470px;
+  --card-min: 210px; --character-min: 290px; --drawer: 290px;
+  --halo: 680px;
+  --dock: 130px; --dock-open: 260px;         /* place laissée sous la page pour la barre de création */
 
   --sidebar: 68px;
   --nav-mobile: 60px;
@@ -61,7 +83,9 @@
   --gutter: 24px;
 
   --speed: 170ms;
+  --turn: 1s;        /* un tour du signe d'attente */
+  --breath: 1.6s;    /* attente d'une page */
   --ease: cubic-bezier(.2, .7, .3, 1);
   --shadow: 0 16px 48px rgb(0 0 0 / 55%);
 }
-@media (max-width: 760px) { :root { --gutter: 12px; --details: 100%; } }
+@media (max-width: 760px) { :root { --gutter: 12px; --details: 100%; --control: 40px; --dock: 100px; --dock-open: 240px; } }

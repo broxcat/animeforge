@@ -1,5 +1,6 @@
 """Interface web : accès, file, projets et pannes, sans GPU."""
 
+import errno
 import io
 import json
 import sqlite3
@@ -15,10 +16,11 @@ from animeforge import auth
 from animeforge.api import create_app
 from animeforge.auth import Limiter, Password
 from animeforge.comfy import ComfyDown
+from animeforge.db import Database
 from animeforge.engines.base import Cancelled
 from animeforge.engines.fake import FakeImage
 from animeforge.gpu import GpuArbiter
-from animeforge.studio import DEFAULT_PROJECT
+from animeforge.studio import DEFAULT_PROJECT, explain
 from animeforge.vram import VramShortage
 
 SECRET = "un mot de passe d'essai"
@@ -314,6 +316,159 @@ def test_real_connector_reports_a_stopped_comfyui(settings):
 def test_bad_requests_are_refused(client, bad):
     assert client.post("/api/creations", json={"prompt": "a", **bad}).status_code == 422
     assert client.get("/api/media").json()["items"] == []
+
+
+# --- disque plein
+
+FULL = "Le disque des projets est plein. Supprime des créations, puis réessaie."
+
+
+class FullDisk:
+    """Connexion dont chaque écriture échoue comme SQLite sur un disque plein ; les lectures passent."""
+
+    def __init__(self, conn, full, message):
+        self.conn, self.full, self.message = conn, full, message
+
+    def execute(self, sql, *args):
+        if sql.split()[0] in ("INSERT", "UPDATE", "DELETE") and self.full():
+            raise sqlite3.OperationalError(self.message)
+        return self.conn.execute(sql, *args)
+
+    def __enter__(self):
+        return self.conn.__enter__()
+
+    def __exit__(self, *error):
+        return self.conn.__exit__(*error)
+
+    def __getattr__(self, name):
+        return getattr(self.conn, name)
+
+
+def fill_database(monkeypatch, full=lambda: True, message="database or disk is full"):
+    opened = Database.__init__
+
+    def opening(self, path):
+        opened(self, path)
+        self.conn = FullDisk(self.conn, full, message)
+
+    monkeypatch.setattr(Database, "__init__", opening)
+
+
+def no_space(*args, **kwargs):
+    raise OSError(errno.ENOSPC, "No space left on device")
+
+
+def files(settings):
+    return sorted(path.name for path in settings.media_dir.iterdir())
+
+
+def test_every_writing_route_says_the_disk_is_full(client, engine, settings, monkeypatch):
+    [done] = ask(client)
+    wait(client, done, "done")
+    project = client.post("/api/projects", json={"name": "Film"}).json()["id"]
+    person = {"name": "Mika", "description": "a girl"}
+    character = client.post("/api/characters", json=person).json()["id"]
+    engine.go.clear()
+    engine.entered.clear()
+    _, queued = ask(client, count=2)
+    assert engine.entered.wait(5)
+    before = client.get("/api/media").json()["items"], client.get("/api/projects").json(), files(settings)
+    failed_before = client.get("/api/characters").json()
+    with monkeypatch.context() as patch:
+        fill_database(patch)
+        for method, url, body in (
+                ("POST", "/api/creations", {"prompt": "a"}),
+                ("POST", f"/api/media/{done}/redo", {"same_seed": True}),
+                ("POST", "/api/projects", {"name": "x"}),
+                ("PATCH", f"/api/projects/{project}", {"name": "x"}),
+                ("DELETE", f"/api/projects/{project}", None),
+                ("PATCH", f"/api/media/{done}", {"favorite": True}),
+                ("POST", "/api/media/move", {"ids": [done], "project": project}),
+                ("POST", "/api/media/delete", {"ids": [queued]}),
+                ("POST", f"/api/media/{queued}/cancel", None),
+                ("POST", "/api/characters", person),
+                ("PUT", f"/api/characters/{character}", person),
+                ("DELETE", f"/api/characters/{character}", None),
+                ("DELETE", "/api/session", None)):
+            reply = client.request(method, url, json=body)
+            assert (reply.status_code, reply.json()) == (507, {"detail": FULL}), (method, url)
+        reply = client.post("/api/imports?name=a.png", content=picture())
+        assert (reply.status_code, reply.json()) == (507, {"detail": FULL})
+        after = client.get("/api/media").json()["items"], client.get("/api/projects").json(), files(settings)
+        assert [i["id"] for i in after[0]] == [i["id"] for i in before[0]] and after[1:] == before[1:]
+        assert client.get("/api/characters").json() == failed_before
+
+
+def test_login_on_a_full_disk_says_to_free_space_from_the_container(app, monkeypatch):
+    with browser(app) as client:
+        fill_database(monkeypatch)
+        reply = client.post("/api/session", json={"password": SECRET})
+    assert (reply.status_code, reply.json()) == (507, {"detail": "Le disque des projets est plein. Libère de la "
+                                                       "place dans /srv/projects depuis le container, puis réessaie."})
+    assert "set-cookie" not in reply.headers
+
+
+def test_retry_says_the_disk_is_full(client, engine, monkeypatch):
+    engine.error = ComfyDown("x")
+    [ident] = ask(client)
+    wait(client, ident, "failed")
+    fill_database(monkeypatch)
+    reply = client.post(f"/api/media/{ident}/retry")
+    assert (reply.status_code, reply.json()) == (507, {"detail": FULL})
+
+
+@pytest.mark.parametrize("target", ["pathlib.Path.write_bytes", "animeforge.pictures.write_thumb",
+                                    "pathlib.Path.replace"])
+def test_import_on_a_full_disk_leaves_nothing(client, settings, monkeypatch, target):
+    def half(path, *args):
+        """Laisse un fichier entamé, comme un disque qui se remplit en cours d'écriture."""
+        with open(args[-1] if target.endswith("write_thumb") else path, "ab") as file:
+            file.write(b"debut")
+        no_space()
+
+    monkeypatch.setattr(target, half)
+    reply = client.post("/api/imports?name=a.png", content=picture())
+    assert (reply.status_code, reply.json()) == (507, {"detail": FULL})
+    assert files(settings) == [] == client.get("/api/media").json()["items"]
+
+
+def test_archive_on_a_full_disk_leaves_nothing(client, settings, monkeypatch):
+    [ident] = ask(client)
+    wait(client, ident, "done")
+    before = files(settings)
+    monkeypatch.setattr("zipfile.ZipFile.write", no_space)
+    reply = client.get(f"/api/media/archive?ids={ident}")
+    assert (reply.status_code, reply.json()) == (507, {"detail": FULL})
+    assert files(settings) == before
+
+
+def test_creations_can_be_deleted_on_a_full_disk(client, settings, monkeypatch):
+    """La base ne peut plus écrire tant que les fichiers à effacer occupent la place."""
+    [ident] = ask(client)
+    wait(client, ident, "done")
+    fill_database(monkeypatch, full=(settings.media_dir / f"{ident}.png").exists)
+    assert client.post("/api/media/delete", json={"ids": [ident]}).status_code == 200
+    assert files(settings) == [] == client.get("/api/media").json()["items"]
+
+
+@pytest.mark.parametrize("error", [sqlite3.OperationalError("database is locked"),
+                                   OSError(errno.EACCES, "Permission denied")])
+def test_other_errors_do_not_claim_a_full_disk(app, monkeypatch, error):
+    def broken(**values):
+        raise error
+
+    monkeypatch.setattr(app.state.studio, "request", broken)
+    with TestClient(app, base_url="http://192.168.0.128:8080", headers=ORIGIN, client=("192.168.0.20", 5000),
+                    raise_server_exceptions=False) as client:
+        client.post("/api/session", json={"password": SECRET})
+        reply = client.post("/api/creations", json={"prompt": "a"})
+    assert reply.status_code == 500 and reply.json()["detail"].startswith("Erreur du serveur.")
+
+
+@pytest.mark.parametrize("error", [sqlite3.OperationalError("database or disk is full"),
+                                   OSError(errno.ENOSPC, "x"), OSError(errno.EDQUOT, "x")])
+def test_the_queue_reads_a_full_disk_the_same_way(error):
+    assert explain(error) == (FULL, True)
 
 
 # --- personnages, projets, recherche

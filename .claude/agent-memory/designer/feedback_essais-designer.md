@@ -1,0 +1,9 @@
+---
+name: essais-designer
+description: Pièges rencontrés en testant l'interface pendant que l'équipe travaille (dossier temporaire partagé, focus retardé, static absent)
+metadata:
+  type: feedback
+---
+Travailler dans un sous-dossier à soi du dossier temporaire, et préparer les changements dans une copie de web/ avec une instance qui sert ce static-là.
+**Why:** le dossier temporaire est commun à tous les agents (un script du même nom y a été écrasé le 25/12/2026), et src/animeforge/static est servi en direct par le service de Lucas : une compilation y est visible aussitôt.
+**How to apply:** le dossier static doit exister avant de démarrer le serveur, sinon page vide. Ne pas poser le focus avec setTimeout : un test au clavier rapide l'attrape parfois ; utiliser flushSync. Relancer tests/e2e plusieurs fois avant de conclure.

@@ -1,16 +1,16 @@
 /** Créations et imports : actions, tuile, état en cours, vue agrandie. */
 import {
-  ChevronLeft, ChevronRight, Dices, Download, Ellipsis, FolderInput, LoaderCircle, Pencil, Play, Quote, RefreshCw, RotateCcw, Star, Trash2,
+  ChevronDown, ChevronLeft, ChevronRight, Clock, Dices, Download, Ellipsis, FolderInput, LoaderCircle, Pencil, Play, Quote, RefreshCw, RotateCcw, Star, Trash2,
   TriangleAlert, UserPlus, X,
 } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { call, download, emit, fileUrl, received, seconds, thumbUrl, titleOf, type Media } from "../api";
 import { useStore, type MediaList } from "../store";
 import { CharacterDialog } from "./CharacterDialog";
 import { focusBar } from "./CreationBar";
 import { PromptText } from "./PromptInput";
-import { Confirm, cx, Dialog, Menu, Popover, useModal } from "./ui";
+import { Confirm, cx, Dialog, Menu, Picture, Popover, useModal } from "./ui";
 
 /** Actions sur un média, et boîtes de dialogue à afficher avec. */
 export function useMediaActions(after?: { redone?: (m: Media) => void; reused?: () => void }) {
@@ -32,7 +32,7 @@ export function useMediaActions(after?: { redone?: (m: Media) => void; reused?: 
   };
   const actions = {
     favorite: (m: Media) => attempt(async () => emit("media", received([await call<Media>("PATCH", `media/${m.id}`, { favorite: !m.favorite })]))),
-    download: (m: Media) => download([m.id]),
+    download: (ids: string[]) => download(ids, (text) => notify(text, true)),
     vary: (m: Media) => redo(m, false),
     same: (m: Media) => redo(m, true),
     reuse: (m: Media) => load(m, null),
@@ -64,11 +64,11 @@ export const Cover = ({ project }: { project: { cover: string | null; name: stri
 
 export function MoreMenu({ m, actions, className = "icon-button" }: { m: Media; actions: MediaActions; className?: string }) {
   const made = m.origin === "creation";
-  return <Popover className={className} label="Autres actions" width={270} button={<Ellipsis size={17} aria-hidden />}>
+  return <Popover className={className} label="Autres actions" button={<Ellipsis size={17} aria-hidden />}>
     {(close) => <Menu label="Actions" close={close} items={[
       made && { id: "vary", label: "Varier", note: "Nouvelle graine", icon: Dices, run: () => actions.vary(m) },
       made && { id: "same", label: "Refaire avec la même graine", icon: RefreshCw, run: () => actions.same(m) },
-      { id: "download", label: "Télécharger", icon: Download, run: () => actions.download(m) },
+      { id: "download", label: "Télécharger", icon: Download, run: () => actions.download([m.id]) },
       { id: "move", label: "Déplacer vers un projet", icon: FolderInput, run: () => actions.move([m.id]) },
       { id: "portrait", label: "Créer un personnage", note: "Avec cette image comme portrait", icon: UserPlus, run: () => actions.portrait(m) },
       { id: "remove", label: "Supprimer", icon: Trash2, danger: true, run: () => actions.remove([m.id]) },
@@ -86,20 +86,36 @@ function Elapsed({ m }: { m: Media }) {
   return <>{seconds((m.live?.elapsed ?? 0) + (performance.now() - (m.receivedAt ?? performance.now())) / 1000)}</>;
 }
 
+/** Échec : la cause, coupée si la tuile est petite. La toucher ouvre la tuile. */
+function Failed({ m, actions }: { m: Media; actions: MediaActions }) {
+  const text = useRef<HTMLParagraphElement>(null);
+  const [whole, setWhole] = useState(false);
+  const [cut, setCut] = useState(false);
+  useEffect(() => {
+    if (whole) return;
+    const watcher = new ResizeObserver(([e]) => setCut(e.target.scrollHeight > e.target.clientHeight + 1));
+    watcher.observe(text.current!);
+    return () => watcher.disconnect();
+  }, [whole, m.error]);
+  const toggle = () => setWhole(!whole);
+  return <div className={cx("pending failed", whole && "whole")}>
+    <TriangleAlert size={20} aria-hidden /><p ref={text} onClick={cut ? toggle : undefined}>{m.error}</p>
+    <div><button type="button" className="button small" onClick={() => actions.retry(m)}><RotateCcw size={14} aria-hidden />Réessayer</button>
+      <button type="button" className="icon-button" aria-label="Supprimer" title="Supprimer" onClick={() => actions.remove([m.id])}><Trash2 size={16} /></button>
+      {cut && <button type="button" className="icon-button" aria-expanded={whole} aria-label="Lire toute la cause" title="Lire toute la cause" onClick={toggle}><ChevronDown size={16} /></button>}</div>
+  </div>;
+}
+
 /** Ce qui occupe la place d'une création tant qu'elle n'est pas finie. */
 export function Pending({ m, actions }: { m: Media; actions: MediaActions }) {
-  if (m.status === "failed") return <div className="pending failed">
-    <TriangleAlert size={20} aria-hidden /><p>{m.error}</p>
-    <div><button type="button" className="button small" onClick={() => actions.retry(m)}><RotateCcw size={14} aria-hidden />Réessayer</button>
-      <button type="button" className="icon-button" aria-label="Supprimer" title="Supprimer" onClick={() => actions.remove([m.id])}><Trash2 size={16} /></button></div>
-  </div>;
+  if (m.status === "failed") return <Failed m={m} actions={actions} />;
   const live = m.status === "running" ? m.live : undefined;
   const percent = live?.max ? Math.round(100 * live.value / live.max) : 0;
   return <div className={cx("pending", live && "running")}>
-    <div className="pending-text">{live && <LoaderCircle size={18} className="spin" aria-hidden />}
+    <div className="pending-text">{live ? <LoaderCircle size={16} className="spin" aria-hidden /> : <Clock size={16} aria-hidden />}
       <b>{live ? live.step : "En attente"}{live && live.max > 0 && live.value < live.max ? ` ${live.value}/${live.max}` : ""}</b>
       <span>{live ? <Elapsed m={m} /> : "Son tour arrive"}</span></div>
-    <div className="progress" role="progressbar" aria-label="Progression" aria-valuenow={percent} aria-valuemin={0} aria-valuemax={100}><i style={{ width: `${percent}%` }} /></div>
+    {live && <div className="progress" role="progressbar" aria-label="Progression" aria-valuenow={percent} aria-valuemin={0} aria-valuemax={100}><i style={{ width: `${percent}%` }} /></div>}
     <button type="button" className="button small" disabled={live?.step === "Annulation"} onClick={() => actions.cancel(m)}>Annuler</button>
   </div>;
 }
@@ -111,7 +127,7 @@ export function Tile({ m, actions, onOpen, style, selected, onSelect }: {
   if (m.status !== "done") return <article className="tile" style={style}><Pending m={m} actions={actions} /></article>;
   return <article className={cx("tile", selected && "selected")} style={style}>
     <button type="button" className="tile-open" aria-label={onSelect ? `Sélectionner : ${titleOf(m)}` : `Agrandir : ${titleOf(m)}`} aria-pressed={onSelect ? !!selected : undefined} onClick={onSelect ?? onOpen}>
-      <img src={thumbUrl(m.id)} alt={titleOf(m)} loading="lazy" width={m.width} height={m.height} /></button>
+      <Picture src={thumbUrl(m.id)} alt={titleOf(m)} loading="lazy" width={m.width} height={m.height} /></button>
     {m.kind === "video" && <Play className="tile-play" size={16} aria-hidden />}
     {onSelect ? <i className="check" aria-hidden /> : <div className="tile-over">
       <span className="tile-title">{titleOf(m)}</span>
@@ -143,7 +159,7 @@ export function EditButtons({ m, actions }: { m: Media; actions: MediaActions })
   if (m.origin !== "creation") return null;
   return <div className="edit-buttons">
     <button type="button" className="button" title="Remet le texte, les réglages et la graine dans la barre" onClick={() => actions.edit(m)}><Pencil size={15} aria-hidden />Modifier</button>
-    <button type="button" className="button" title="Nouvelle image, avec une autre graine" onClick={() => actions.vary(m)}><RefreshCw size={15} aria-hidden />Refaire</button>
+    {m.status === "done" && <button type="button" className="button" title="Nouvelle image, avec une autre graine" onClick={() => actions.vary(m)}><Dices size={15} aria-hidden />Varier</button>}
   </div>;
 }
 
@@ -172,16 +188,17 @@ export function Viewer({ list: { items, next, more }, id, setId, actions }: { li
     }}>
     {m && <>
       <div className="viewer-stage">
-        <img key={m.id} src={fileUrl(m)} alt={titleOf(m)} width={m.width} height={m.height} />
+        <img key={m.id} src={fileUrl(m)} alt={titleOf(m)} width={m.width} height={m.height} style={{ // la vignette, en attendant l'image
+          "--ratio": m.width / m.height, "--natural": `${m.width}px`, backgroundImage: `url("${thumbUrl(m.id)}")` } as CSSProperties} />
         <button type="button" className="icon-button glass previous" aria-label="Image précédente" disabled={at === 0} onClick={() => step(-1)}><ChevronLeft size={20} /></button>
         <button type="button" className="icon-button glass next" aria-label="Image suivante" disabled={at === done.length - 1} onClick={() => step(1)}><ChevronRight size={20} /></button>
       </div>
       <aside>
         <header>
           <FavoriteButton m={m} actions={actions} />
-          <button type="button" className="icon-button" aria-label="Télécharger" title="Télécharger" onClick={() => actions.download(m)}><Download size={17} /></button>
+          <button type="button" className="icon-button" aria-label="Télécharger" title="Télécharger" onClick={() => actions.download([m.id])}><Download size={17} /></button>
           <MoreMenu m={m} actions={actions} />
-          <button type="button" className="icon-button close" aria-label="Fermer" title="Fermer" autoFocus onClick={() => setId(null)}><X size={18} /></button>
+          <button type="button" className="icon-button close" aria-label="Fermer" title="Fermer" data-autofocus onClick={() => setId(null)}><X size={18} /></button>
         </header>
         <Details m={m} full />
         {m.origin === "creation" && <div className="viewer-actions">

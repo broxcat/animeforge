@@ -1,5 +1,5 @@
 /** État partagé : session, connexion en direct, projets, personnages, carte graphique et réglages gardés. */
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { ApiError, call, emit, events, received, type Character, type Gpu, type Media, type Project, type Studio } from "./api";
 
 export function useSaved<T>(key: string, initial: T) {
@@ -17,6 +17,13 @@ export function useSaved<T>(key: string, initial: T) {
   return [value, setValue] as const;
 }
 const isRecord = (v: unknown): v is object => typeof v === "object" && v !== null && !Array.isArray(v);
+
+/** Vrai sous une largeur. Les limites sont celles d'app.css : 1240 et 1000 px. */
+export function useBelow(width: 1240 | 1000) {
+  const query = useMemo(() => matchMedia(`(max-width: ${width}px)`), [width]);
+  const listen = useCallback((update: () => void) => { query.addEventListener("change", update); return () => query.removeEventListener("change", update); }, [query]);
+  return useSyncExternalStore(listen, () => query.matches);
+}
 
 export interface Draft { prompt: string; model: string; resolution: string; ratio: string; count: number; seed: number | null }
 export interface Display { view: "grid" | "list"; size: "small" | "medium" | "large"; fit: "cover" | "contain"; sort: "new" | "old"; panel: boolean }

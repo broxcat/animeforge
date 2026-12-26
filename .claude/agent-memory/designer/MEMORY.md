@@ -1,0 +1,2 @@
+- [Images en hauteur, « Rempli »](project_images-hauteur-rempli.md) — décision en attente de Lucas, ne pas toucher au cadrage
+- [Essais du designer](feedback_essais-designer.md) — sous-dossier temporaire à soi, static servi en direct, pas de focus par setTimeout

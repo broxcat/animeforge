@@ -1,6 +1,6 @@
 import { Download, Ellipsis, FolderInput, Images, Pencil, Search, SquareCheckBig, Star, Trash2, Upload, UserPlus, Users, WandSparkles, X } from "lucide-react";
 import { useDeferredValue, useEffect, useState } from "react";
-import { call, download, type Character } from "../api";
+import { call, type Character } from "../api";
 import { CharacterDialog } from "../components/CharacterDialog";
 import { Tile, useMediaActions, Viewer } from "../components/media";
 import { Portrait } from "../components/PromptInput";
@@ -51,7 +51,7 @@ function MediaGrid({ tab, q, filters, selection, setSelection }: {
   const chosen = selection?.filter((id) => list.items.some((m) => m.id === id)) ?? [];
   const usable = list.items.filter((m) => m.status === "done");
   if (list.error && !list.items.length) return <Failure text={list.error} retry={list.reload} />;
-  if (list.loading) return <Loading />;
+  if (list.loading) return <Loading className={cx("grid", display.size)} />;
   return <>
     {!list.items.length ? filtered ? <Empty icon={Search} title="Aucun résultat" text="Change la recherche ou les filtres." />
       : tab === "imports" ? <Empty icon={Upload} title="Aucun import" text="Importe des images PNG, JPEG ou WebP avec le bouton en haut à droite." />
@@ -63,7 +63,7 @@ function MediaGrid({ tab, q, filters, selection, setSelection }: {
     {selection && <div className="selection" role="toolbar" aria-label="Sélection"><b>{chosen.length} sélectionnée{chosen.length > 1 ? "s" : ""}</b>
       <button type="button" className="button small" onClick={() => setSelection(chosen.length === usable.length ? [] : usable.map((m) => m.id).slice(0, 200))}>{chosen.length && chosen.length === usable.length ? "Aucune" : "Toutes"}</button>
       <button type="button" className="button small" disabled={!chosen.length} onClick={() => actions.move(chosen)}><FolderInput size={15} aria-hidden /><span>Déplacer</span></button>
-      <button type="button" className="button small" disabled={!chosen.length} onClick={() => download(chosen)}><Download size={15} aria-hidden /><span>Télécharger</span></button>
+      <button type="button" className="button small" disabled={!chosen.length} onClick={() => actions.download(chosen)}><Download size={15} aria-hidden /><span>Télécharger</span></button>
       <button type="button" className="button small danger" disabled={!chosen.length} onClick={() => actions.remove(chosen)}><Trash2 size={15} aria-hidden /><span>Supprimer</span></button>
       <button type="button" className="icon-button" aria-label="Quitter la sélection" onClick={() => setSelection(null)}><X size={16} /></button></div>}
     {open && <Viewer list={list} id={open} setId={setOpen} actions={actions} />}{actions.dialogs}
@@ -80,7 +80,7 @@ function Characters({ q, add }: { q: string; add: () => void }) {
     {!found.length && <Empty icon={Images} title="Aucun personnage à ce nom" />}
     <div className="characters">{found.map((c) => <article key={c.id}>
       <button type="button" className="character" onClick={() => setEditing(c)}><Portrait character={c} /><span><b>{c.name}</b><small>{c.description}</small></span></button>
-      <Popover className="icon-button small" label={`Actions pour ${c.name}`} width={180} button={<Ellipsis size={16} aria-hidden />}>{(close) => <Menu label="Personnage" close={close} items={[
+      <Popover className="icon-button small" label={`Actions pour ${c.name}`} width="sm" button={<Ellipsis size={16} aria-hidden />}>{(close) => <Menu label="Personnage" close={close} items={[
         { id: "edit", label: "Modifier", icon: Pencil, run: () => setEditing(c) }, { id: "delete", label: "Supprimer", icon: Trash2, danger: true, run: () => setDeleting(c) }]} />}</Popover>
     </article>)}</div>
     {editing && <CharacterDialog initial={editing} onClose={() => setEditing(undefined)} />}

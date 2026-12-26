@@ -18,7 +18,7 @@ export function CharacterDialog({ initial, onClose }: { initial: Partial<Charact
   };
   return <Dialog wide title={initial.id ? "Modifier le personnage" : "Nouveau personnage"} onClose={onClose}>
     <form onSubmit={save}>
-      <label className="field">Nom<input value={name} autoFocus required maxLength={80} pattern="[^\[\]]+" title="Sans crochets" onChange={(e) => setName(e.target.value)} /></label>
+      <label className="field">Nom<input value={name} data-autofocus required maxLength={80} pattern="[^\[\]]+" title="Sans crochets" onChange={(e) => setName(e.target.value)} /></label>
       <label className="field">Description, en anglais
         <textarea value={description} required maxLength={1000} rows={4} onChange={(e) => setDescription(e.target.value)}
           placeholder="a 17 year old girl with short midnight blue hair, amber eyes, a long red scarf" />

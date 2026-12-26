@@ -1,16 +1,18 @@
 /** Briques communes : panneau flottant, menu, boîte de dialogue, états, messages. */
-import { LoaderCircle, TriangleAlert, WifiOff, X, type LucideIcon } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { TriangleAlert, WifiOff, X, type LucideIcon } from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState, type ImgHTMLAttributes, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { emit, events } from "../api";
 import { useStore } from "../store";
 
 export const cx = (...names: (string | false | null | undefined)[]) => names.filter(Boolean).join(" ");
+/** Défilement doux, sauf si le système demande moins de mouvement. */
+export const smooth = (): ScrollBehavior => matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
 export const Soon = () => <span className="soon">À venir</span>;
 
 /** Bouton qui ouvre un panneau flottant, au-dessus ou au-dessous selon la place. */
-export function Popover({ button, label, className, children, width, side, disabled, title }: {
-  button: ReactNode; label: string; className?: string; width?: number; side?: "right"; disabled?: boolean; title?: string;
+export function Popover({ button, label, className, children, width = "md", side, disabled, title }: {
+  button: ReactNode; label: string; className?: string; width?: "sm" | "md" | "lg"; side?: "right"; disabled?: boolean; title?: string;
   children: (close: () => void) => ReactNode;
 }) {
   const [open, setOpen] = useState(false);
@@ -67,7 +69,7 @@ export function Popover({ button, label, className, children, width, side, disab
     <button ref={anchor} type="button" className={className} aria-label={label} title={title ?? label} aria-haspopup="true"
       aria-expanded={open} disabled={disabled} onClick={(e) => { e.stopPropagation(); setOpen(!open); }}>{button}</button>
     {open && createPortal(
-      <div ref={panel} className="popover" style={{ width }} tabIndex={-1} onKeyDown={keys} onClick={(e) => e.stopPropagation()}>
+      <div ref={panel} className="popover" style={{ width: `var(--pop-${width})` }} tabIndex={-1} onKeyDown={keys} onClick={(e) => e.stopPropagation()}>
         {children(close)}
       </div>, host)}
   </>;
@@ -88,12 +90,13 @@ export function Menu({ items, close, label }: { items: (Choice | false | undefin
   </div>;
 }
 
-/** Ouvre une boîte modale. Les messages y passent : dehors, ils seraient cachés et inertes. */
+/** Ouvre une boîte modale, puis rend le focus à l'élément d'où elle vient. Les messages y passent : dehors, ils seraient cachés et inertes. */
 export function useModal(ref: RefObject<HTMLDialogElement | null>) {
   useEffect(() => {
-    const d = ref.current!;
+    const d = ref.current!, origin = document.activeElement as HTMLElement | null;
     d.showModal(); emit("modal");
-    return () => { d.close(); emit("modal"); };
+    d.querySelector<HTMLElement>("[data-autofocus]")?.focus();
+    return () => { d.close(); emit("modal"); if (origin?.isConnected) origin.focus({ preventScroll: true }); };
   }, [ref]);
 }
 
@@ -117,7 +120,7 @@ export function Confirm({ title, text, action, onConfirm, onClose }: {
   return <Dialog title={title} onClose={onClose}>
     <p className="muted">{text}</p>
     <footer>
-      <button type="button" className="button" autoFocus onClick={onClose}>Annuler</button>
+      <button type="button" className="button" data-autofocus onClick={onClose}>Annuler</button>
       <button type="button" className="button danger-solid" disabled={busy}
         onClick={async () => { setBusy(true); await onConfirm(); onClose(); }}>{action}</button>
     </footer>
@@ -132,7 +135,7 @@ export function NameDialog({ title, action, initial = "", onSave, onClose }: {
   return <Dialog title={title} onClose={onClose}>
     <form onSubmit={async (e) => { e.preventDefault(); if (await attempt(() => onSave(name.trim()))) onClose(); }}>
       <label className="field">Nom
-        <input value={name} autoFocus maxLength={80} pattern="[^\[\]]+" title="Sans crochets" required onChange={(e) => setName(e.target.value)} />
+        <input value={name} data-autofocus maxLength={80} pattern="[^\[\]]+" title="Sans crochets" required onChange={(e) => setName(e.target.value)} />
       </label>
       <footer>
         <button type="button" className="button" onClick={onClose}>Annuler</button>
@@ -148,8 +151,18 @@ export function Empty({ icon: Icon, title, text, children }: { icon: LucideIcon;
 export const Failure = ({ text, retry }: { text: string; retry: () => void }) =>
   <div className="state" role="alert"><TriangleAlert size={28} aria-hidden /><h2>Chargement impossible</h2><p>{text}</p>
     <button type="button" className="button" onClick={retry}>Réessayer</button></div>;
-export const Loading = ({ text = "Chargement…" }: { text?: string }) =>
-  <div className="state" role="status"><LoaderCircle size={26} className="spin" aria-hidden /><p>{text}</p></div>;
+/** Page en chargement : des tuiles vides, à la place des images attendues. */
+export const Loading = ({ className = "grid", list }: { className?: string; list?: boolean }) => {
+  const tiles = (n: number) => Array.from({ length: n }, (_, i) => <i key={i} aria-hidden />);
+  return <div role="status" aria-label="Chargement">
+    {list ? <div className="list skeleton"><div className="blocks">{tiles(2)}</div></div> : <div className={cx(className, "skeleton")}>{tiles(12)}</div>}</div>;
+};
+/** Image qui apparaît en fondu, une fois chargée. */
+export function Picture(props: ImgHTMLAttributes<HTMLImageElement>) {
+  const [ready, setReady] = useState(false);
+  const done = () => setReady(true);
+  return <img {...props} ref={(node) => { if (node?.complete) done(); }} className={cx("picture", ready && "ready")} onLoad={done} onError={done} />;
+}
 
 export function Messages() {
   const { online, toasts, dismiss } = useStore();

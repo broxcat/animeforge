@@ -41,18 +41,31 @@ export async function call<T>(method: string, path: string, body?: unknown): Pro
   const data = await reply.json().catch(() => null);
   if (reply.ok) return data as T;
   if (reply.status === 401 && path !== "session") emit("signed-out");
-  const detail = data?.detail;
-  throw new ApiError(typeof detail === "string" ? detail : "Demande refusée. Vérifie les champs, puis réessaie.", reply.status);
+  throw refusal(data, reply.status);
 }
+
+const refusal = (data: any, status: number) => {
+  const detail = data?.detail;
+  return new ApiError(typeof detail === "string" ? detail : "Demande refusée. Vérifie les champs, puis réessaie.", status);
+};
 
 export const fileUrl = (m: { id: string }) => `/api/media/${m.id}/file`;
 export const thumbUrl = (id: string) => `/api/media/${id}/thumb`;
 
-export function download(ids: string[]) {
-  const link = document.createElement("a");
-  link.href = ids.length === 1 ? `/api/media/${ids[0]}/file?download=1` : `/api/media/archive?ids=${ids.join(",")}`;
-  link.download = "";
-  link.click();
+/** Le navigateur écrit le fichier lui-même, sans passer par la mémoire de la page. Rien ne se charge alors dans le cadre :
+    s'il se charge, le serveur a refusé, et on relit la cause. */
+export function download(ids: string[], refused: (text: string) => void) {
+  const url = ids.length === 1 ? `/api/media/${ids[0]}/file?download=1` : `/api/media/archive?ids=${ids.join(",")}`;
+  const frame = document.createElement("iframe");
+  frame.hidden = true;
+  frame.src = url;
+  frame.onload = async () => {
+    frame.remove();
+    const reply = await fetch(url).catch(() => null);
+    if (reply?.ok) { reply.body?.cancel(); return refused("Le téléchargement n'a pas pu démarrer. Réessaie."); }
+    refused(reply ? refusal(await reply.json().catch(() => null), reply.status).message : "Le serveur ne répond pas. Réessaie dans un instant.");
+  };
+  document.body.append(frame);
 }
 
 export const received = (items: Media[]) => {

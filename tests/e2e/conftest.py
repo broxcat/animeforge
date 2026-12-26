@@ -1,0 +1,63 @@
+"""Tests dans un vrai navigateur. Hors de la suite rapide : ANIMEFORGE_E2E=1 .venv/bin/pytest tests/e2e
+
+ANIMEFORGE_E2E_STATIC désigne une autre version compilée de l'interface.
+"""
+
+import os
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).parent))
+if not os.environ.get("ANIMEFORGE_E2E"):
+    collect_ignore_glob = ["test_*.py"]
+STATIC = os.environ.get("ANIMEFORGE_E2E_STATIC")
+
+
+@pytest.fixture(scope="session")
+def browser():
+    from playwright.sync_api import sync_playwright
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        yield browser
+        browser.close()
+
+
+def start(folder, port, empty=False):
+    from instance import Instance
+    return Instance(folder, port, Path(STATIC) if STATIC else None, empty)
+
+
+@pytest.fixture(scope="session")
+def site(tmp_path_factory):
+    with start(tmp_path_factory.mktemp("site"), 8101) as site:
+        yield site
+
+
+@pytest.fixture
+def alone(tmp_path):
+    """Instance pour un seul test : pannes, arrêts, données effacées."""
+    with start(tmp_path / "site", 8102) as site:
+        yield site
+
+
+@pytest.fixture
+def open_page(browser):
+    """Page connectée ; toute requête hors de l'instance ou erreur de script fait échouer le test."""
+    from captures import Camera
+    cameras, bad = [], []
+
+    def make(site, width="1440", login=True):
+        camera = Camera(browser, site, Path(), width)
+        cameras.append(camera)
+        camera.page.on("request", lambda r: r.url.startswith((site.url, "blob:", "data:", "about:")) or bad.append(r.url))
+        camera.page.on("pageerror", lambda e: bad.append(str(e)))
+        camera.page.set_default_timeout(8000)
+        if login:
+            camera.login()
+        return camera
+    yield make
+    for camera in cameras:
+        camera.context.close()
+    assert not bad

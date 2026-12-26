@@ -22,7 +22,7 @@ export function Sidebar() {
     <div className="nav-bottom">
       <Notifications />
       <GpuState />
-      <Popover side="right" className="nav-icon" label="Réglages et déconnexion" width={210} button={<Ellipsis size={20} aria-hidden />}>
+      <Popover side="right" className="nav-icon" label="Réglages et déconnexion" width="sm" button={<Ellipsis size={20} aria-hidden />}>
         {(close) => <Menu label="Réglages et déconnexion" close={close} items={[
           { id: "settings", label: "Réglages", icon: Settings, run: () => setSettings(true) },
           { id: "out", label: "Se déconnecter", icon: LogOut, run: signOut }]} />}
@@ -45,7 +45,7 @@ function Notifications() {
       .sort((a, b) => b.at - a.at).slice(0, 12);
   }, [items]);
   const fresh = groups.filter((g) => g.at > seen).length;
-  return <Popover side="right" className="nav-icon" label={fresh ? `Notifications, ${fresh} nouvelles` : "Notifications"} width={320}
+  return <Popover side="right" className="nav-icon" label={fresh ? `Notifications, ${fresh} nouvelles` : "Notifications"} width="lg"
     button={<><Bell size={20} aria-hidden />{fresh > 0 && <b className="badge">{fresh}</b>}</>}>
     {(close) => <Seen mark={() => setSeen(groups[0]?.at ?? seen)}>
       <h3>Notifications</h3>
@@ -74,7 +74,7 @@ function GpuState() {
   const label = gpu.used === null ? "Absente" : gpuLabel(gpu);
   const part = gpu.used !== null && gpu.total ? Math.min(1, gpu.used / gpu.total) : 0;
   const model = studio.models.find((m) => m.available)!;
-  return <Popover side="right" className={cx("gpu", gpu.working && "busy")} width={270}
+  return <Popover side="right" className={cx("gpu", gpu.working && "busy")}
     label={`Carte graphique : ${label}${gpu.used === null ? "" : `, ${size(gpu.used)} utilisés`}`}
     button={<><svg viewBox="0 0 36 36" aria-hidden><circle cx="18" cy="18" r="15.5" /><circle cx="18" cy="18" r="15.5" pathLength={100} strokeDasharray={`${part * 100} 100`} /></svg>
       <Cpu size={15} aria-hidden /><span>{gpu.used === null ? "–" : size(gpu.used)}</span><small>{label}</small></>}>

@@ -3,11 +3,11 @@ import {
   ArrowUp, Bot, Box, ChevronDown, ChevronRight, Clapperboard, Eraser, Images, ImageIcon, Info, MessagesSquare, PersonStanding, Plus,
   SlidersHorizontal,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type AnimationEvent } from "react";
 import { call, emit, events, received, seconds, type Media } from "../api";
 import { useStore } from "../store";
 import { PromptInput, PromptText, type PromptHandle } from "./PromptInput";
-import { cx, Menu, Popover, Segmented, Soon } from "./ui";
+import { Menu, Popover, Segmented, smooth, Soon } from "./ui";
 
 const TYPES = [
   { id: "image", label: "Image", icon: ImageIcon }, { id: "video", label: "Vidéo", icon: Clapperboard, soon: true },
@@ -26,6 +26,10 @@ export function CreationBar({ compact = false, onCreated }: { compact?: boolean;
   const root = useRef<HTMLDivElement>(null);
   const input = useRef<PromptHandle>(null);
   const wantsFocus = useRef(false);
+  const before = useRef<DOMRect>(null); // taille d'avant, pour passer de l'une à l'autre en mouvement
+  const caret = useRef<{ text: string; at: number }>(null); // place du curseur, rendue à la réouverture
+  const line = useRef<HTMLButtonElement>(null);
+  const goesBack = useRef(false); // refermée au clavier ou par un envoi : le focus revient sur la ligne
 
   const model = studio.models.find((m) => m.id === draft.model && m.available) ?? studio.models.find((m) => m.available)!;
   const resolution = draft.resolution in studio.sizes ? draft.resolution : "720p";
@@ -36,12 +40,34 @@ export function CreationBar({ compact = false, onCreated }: { compact?: boolean;
   const englishOnly = model.languages?.join() === "en";
   const french = englishOnly && FRENCH.test(draft.prompt);
 
-  useEffect(() => setOpen(!compact), [compact]);
-  useEffect(() => { if (open && wantsFocus.current) { wantsFocus.current = false; input.current?.focus(); } }, [open]);
+  const change = (next: boolean) => {
+    before.current = root.current!.getBoundingClientRect();
+    const at = open ? input.current?.caret() : null;
+    if (at != null) caret.current = { text: draft.prompt, at };
+    setOpen(next);
+  };
+  useEffect(() => { if (open === compact) change(!compact); }, [compact]); // eslint-disable-line
+  useLayoutEffect(() => {
+    const node = root.current!, from = before.current;
+    before.current = null;
+    if (!from) return;
+    delete node.dataset.resizing;
+    const to = node.getBoundingClientRect();
+    const sizes = { "from-width": from.width, "from-height": from.height, "to-width": to.width, "to-height": to.height, inside: (node.firstElementChild as HTMLElement).offsetWidth };
+    for (const [name, size] of Object.entries(sizes)) node.style.setProperty(`--${name}`, `${size}px`);
+    node.dataset.resizing = "";
+  }, [open]);
+  const resized = (e: AnimationEvent) => { if (e.target === e.currentTarget) delete root.current!.dataset.resizing; };
+  useEffect(() => {
+    if (open && wantsFocus.current) { wantsFocus.current = false; input.current?.focus(caret.current?.text === draft.prompt ? caret.current.at : undefined); }
+    if (!open && goesBack.current) { goesBack.current = false; line.current?.focus({ preventScroll: true }); }
+  }, [open]); // eslint-disable-line
+  const unfold = () => { wantsFocus.current = true; change(true); };
+  const fold = () => { goesBack.current = true; change(false); };
   useEffect(() => {
     const onFocus = () => {
-      if (open) { root.current?.scrollIntoView({ block: "nearest", behavior: "smooth" }); input.current?.focus(); }
-      else { wantsFocus.current = true; setOpen(true); }
+      if (open) { root.current?.scrollIntoView({ block: "nearest", behavior: smooth() }); input.current?.focus(); }
+      else unfold();
     };
     const { signal, abort } = bind();
     events.addEventListener("focus-bar", onFocus, { signal });
@@ -51,10 +77,10 @@ export function CreationBar({ compact = false, onCreated }: { compact?: boolean;
     if (!compact || !open) return;
     const { signal, abort } = bind();
     document.addEventListener("pointerdown", (e) => {
-      if (!(e.target as Element).closest(".creation-bar, .popover, dialog, .toast")) setOpen(false);
+      if (!(e.target as Element).closest(".creation-bar, .popover, dialog, .toast")) change(false);
     }, { signal });
     return abort;
-  }, [compact, open]);
+  }); // à chaque affichage : change() retient le texte du moment
 
   const submit = async () => {
     if (busy || !online) return;
@@ -64,44 +90,43 @@ export function CreationBar({ compact = false, onCreated }: { compact?: boolean;
       project: project.id, prompt: draft.prompt, model: model.id, resolution, ratio, count: draft.count, seed: draft.seed,
     }));
     setBusy(false);
-    if (made) { emit("added", received(made.items)); if (compact) setOpen(false); onCreated?.(); }
+    if (made) { emit("added", received(made.items)); if (compact && open) fold(); onCreated?.(); }
   };
   const plus = <button type="button" className="reference" aria-disabled={!model.references || undefined}
     aria-label="Ajouter une référence (à venir)" title="Anima ne sait pas partir d'une image. À venir avec la vidéo et la retouche.">
     <Plus size={20} aria-hidden /><small>À venir</small></button>;
 
-  if (!open) return <div ref={root} className="creation-bar compact">
+  if (!open) return <div ref={root} className="creation-bar compact" onAnimationEnd={resized}>
     {plus}
-    <button type="button" className="compact-text" onClick={() => { wantsFocus.current = true; setOpen(true); }}>
+    <button ref={line} type="button" className="compact-text" onClick={unfold}>
       {draft.prompt.trim() ? <PromptText text={draft.prompt} /> : <span className="muted">Décris l'image à créer, en anglais</span>}
     </button>
     <button type="button" className="round-send" disabled={busy || !online} aria-label="Générer" title={`Générer, environ ${seconds(estimate)}`} onClick={submit}><ArrowUp size={19} /></button>
   </div>;
 
-  return <div ref={root} className="creation-bar" onKeyDown={(e) => { if (compact && e.key === "Escape") setOpen(false); }}>
+  return <div ref={root} className="creation-bar" onAnimationEnd={resized} onKeyDown={(e) => { if (compact && e.key === "Escape") fold(); }}>
     <div className="bar-top">
       {plus}
       <PromptInput handle={input} value={draft.prompt} onChange={(prompt) => setDraft({ prompt })} onSubmit={submit} references={!!model.references}
         placeholder="Décris l'image en anglais : le cadrage, le personnage, l'action, le décor, la lumière. Tape @ pour citer un personnage." />
     </div>
-    {englishOnly && <p className={cx("language", french && "warn")} role={french ? "status" : undefined}><Info size={13} aria-hidden />
-      {french ? "Ce texte semble être en français. Anima le suit mal : écris-le en anglais." : "Anima comprend l'anglais, mais suit mal le français."}</p>}
+    {french && <p className="language" role="status"><Info size={13} aria-hidden />Ce texte semble être en français. Anima le suit mal : écris-le en anglais.</p>}
     <div className="bar-bottom">
       <div className="pills">
-        <Popover className="pill" label="Type de création : Image" width={260} button={<><ImageIcon size={15} aria-hidden /><span>Image</span><ChevronDown size={14} aria-hidden /></>}>
+        <Popover className="pill" label="Type de création : Image" button={<><ImageIcon size={15} aria-hidden /><span>Image</span><ChevronDown size={14} aria-hidden /></>}>
           {(close) => <Menu label="Type de création" close={close} items={TYPES.map((t) => ({ ...t, checked: t.id === "image" }))} />}
         </Popover>
-        <Popover className="pill" label={`Modèle : ${model.name}`} width={260} button={<><Box size={15} aria-hidden /><span>{model.name}</span><ChevronDown size={14} aria-hidden /></>}>
+        <Popover className="pill" label={`Modèle : ${model.name}`} button={<><Box size={15} aria-hidden /><span>{model.name}</span><ChevronDown size={14} aria-hidden /></>}>
           {(close) => <Menu label="Modèle" close={close} items={studio.models.map((m) => ({
             id: m.id, label: m.name, note: m.kind === "video" ? "Vidéo" : "Images d'anime, rapide", soon: !m.available,
             checked: m.id === model.id, run: () => setDraft({ model: m.id }) }))} />}
         </Popover>
-        <Popover className="pill dim" label="Mode de référence, à venir" width={250} button={<><Images size={15} aria-hidden /><span>Références multiples</span><ChevronDown size={14} aria-hidden /></>}>
+        <Popover className="pill" label="Réglages" width="lg" button={<><SlidersHorizontal size={15} aria-hidden /><span><span className="pill-size">{width}×{height} · </span>{ratio} · {draft.count}</span><ChevronDown size={14} aria-hidden /></>}>
+          {() => <Settings resolution={resolution} ratio={ratio} />}
+        </Popover>
+        <Popover className="pill dim" label="Mode de référence, à venir" button={<><Images size={15} aria-hidden /><span>Références multiples</span><ChevronDown size={14} aria-hidden /></>}>
           {(close) => <Menu label="Mode de référence" close={close} items={[
             { id: "multi", label: "Références multiples", icon: Images, soon: true }, { id: "keys", label: "Images clés", icon: Clapperboard, soon: true }]} />}
-        </Popover>
-        <Popover className="pill" label="Réglages" width={344} button={<><SlidersHorizontal size={15} aria-hidden /><span>{width}×{height} · {ratio} · {draft.count}</span><ChevronDown size={14} aria-hidden /></>}>
-          {() => <Settings resolution={resolution} ratio={ratio} />}
         </Popover>
       </div>
       <div className="bar-actions">

@@ -60,7 +60,25 @@ export function PromptText({ text }: { text: string }) {
   return <span ref={ref} className="prompt-text" />;
 }
 
-export interface PromptHandle { focus: () => void }
+/** Place du curseur, comptée dans le texte. */
+function caretIn(root: HTMLElement) {
+  const selection = getSelection();
+  if (!selection?.focusNode || !root.contains(selection.focusNode)) return null;
+  const range = document.createRange();
+  range.setStart(root, 0);
+  range.setEnd(selection.focusNode, selection.focusOffset);
+  return read(range.cloneContents()).length;
+}
+function placeCaret(root: HTMLElement, at: number) {
+  for (const node of root.childNodes) {
+    const size = node instanceof HTMLElement ? `@[${node.dataset.name}](perso:${node.dataset.id})`.length : node.nodeValue!.length;
+    if (node instanceof Text && at <= size) return getSelection()?.collapse(node, at);
+    if (at <= 0) return getSelection()?.collapse(root, [...root.childNodes].indexOf(node));
+    at -= size;
+  }
+}
+
+export interface PromptHandle { focus: (at?: number) => void; caret: () => number | null }
 export function PromptInput({ value, onChange, onSubmit, placeholder, handle, references }: {
   value: string; onChange: (text: string) => void; onSubmit: () => void; placeholder: string; handle?: Ref<PromptHandle>; references: boolean;
 }) {
@@ -78,13 +96,14 @@ export function PromptInput({ value, onChange, onSubmit, placeholder, handle, re
       drawnWith.current = characters;
     }
   }, [value, characters]);
-  const focus = useCallback(() => {
+  const focus = useCallback((at?: number) => {
     const node = root.current!;
     node.focus({ preventScroll: true });
     getSelection()?.selectAllChildren(node);
     getSelection()?.collapseToEnd();
+    if (at !== undefined) placeCaret(node, at);
   }, []);
-  useImperativeHandle(handle, () => ({ focus }), [focus]);
+  useImperativeHandle(handle, () => ({ focus, caret: () => caretIn(root.current!) }), [focus]);
 
   const found = mention ? characters.filter((c) => c.name.toLowerCase().includes(mention.query.toLowerCase())).slice(0, 6) : [];
 
