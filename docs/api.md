@@ -1,13 +1,14 @@
 # API de l'interface web
 
-Propriétaire : backend. Ce document décrit ce que le code fait (`src/animeforge/api.py`, `studio.py`, `auth.py`). Il change avant le code, et designer, qualite et moteurs sont prévenus.
+Propriétaire : backend. Ce document décrit ce que le code fait (`src/animeforge/api.py`, `studio.py`, `auth.py`). Il change avant le code, et designer, qualite et moteurs sont prévenus. Le compte, le HTTPS et les essais répétés sont décrits dans [securite.md](securite.md) ; les messages et leurs solutions dans [depannage.md](depannage.md).
 
 ## Règles communes
 
 - Tout est sous `/api`, en JSON, sauf les fichiers et `POST /api/imports` (contenu brut du fichier).
 - HTTPS seulement, port 8443. Le port 8080 ne fait que rediriger (308) les GET et HEAD ; aucune route de l'API n'y répond.
-- Session : cookie `__Host-animeforge`, Secure, HttpOnly, SameSite=Strict, Path=/. Toute route la demande, sauf `POST /api/session`. L'ancien cookie `animeforge` n'est plus accepté. Voir « Connexion et compte ».
-- Une erreur rend `{"detail": "phrase à afficher"}`. Exception : un corps mal formé rend 422 avec une liste dans `detail` ; l'interface affiche alors une phrase générale.
+- Session : cookie `__Host-animeforge`, Secure, HttpOnly, SameSite=Strict, Path=/. Toute route la demande, sauf `POST /api/session`. Voir « Connexion et compte ».
+- Une erreur rend `{"detail": "phrase à afficher"}`. Exception : un champ ou un paramètre hors des limites rend 422 avec une liste dans `detail` ; l'interface affiche alors une phrase générale. Sur la connexion et le mot de passe, un corps mal formé est traité comme des champs vides.
+- Le corps JSON s'envoie avec `Content-Type: application/json`.
 - Le navigateur n'envoie que des identifiants (`^[0-9a-z-]{1,40}$`), jamais de chemin.
 - Les dates sont en secondes Unix, sauf dans les prises d'un rendu (texte de SQLite).
 
@@ -17,10 +18,12 @@ Contrôles faits avant toute route :
 
 | Code | Cause |
 |---|---|
-| 403 | adresse hors du réseau local, `Origin` absent (hors GET et HEAD) ou différent de `https://<Host>` |
+| 403 | adresse hors du réseau local, requête sans HTTPS, `Origin` absent (hors GET et HEAD) ou différent de `https://<Host>` |
 | 421 | `Host` autre que `192.168.0.128` ou `animeforge.local` avec le port HTTPS |
-| 411, 413 | taille inconnue, ou trop grande : 64 Ko, 20 Mo pour un import |
-| 401 | pas de session valable |
+| 411, 413 | hors GET et HEAD : taille inconnue (`Transfer-Encoding`), ou trop grande : 64 Ko, 20 Mo pour un import |
+| 401 | pas de session valable, sur toute adresse sous `/api` sauf `POST /api/session` |
+
+Dans cet ordre, les contrôles passent avant le 404 : une adresse inconnue sous `/api` rend 401 sans session. Les réponses de l'API portent `Cache-Control: no-store` (les fichiers : `private, no-cache`), et toutes les réponses une politique de sécurité (`Content-Security-Policy`).
 
 ## Connexion et compte
 
@@ -35,16 +38,19 @@ Contrôles faits avant toute route :
 | `POST /api/account/sessions/close-others` | | `{closed}` (nombre) |
 
 - **401** : « Identifiant ou mot de passe incorrect. » dans tous les cas, y compris un corps mal formé. La saisie n'est jamais renvoyée. Un 401 ailleurs que sur `POST /api/session` veut toujours dire « session perdue » : un mauvais mot de passe actuel rend **403**.
-- **429** : en-tête `Retry-After` et champ `retry_after`, en secondes. Essais comptés par adresse et par compte : après 5 échecs d'une adresse (10 pour un compte), attente de 30 s, puis 60, 120, 240, 480, 900 au plus. Une adresse d'où une connexion a réussi (90 jours au plus) n'attend pas pour le compte, seulement pour elle-même. Une réussite remet à zéro, comme 24 h sans essai. Le compte à rebours vit au redémarrage.
+- **429** : en-tête `Retry-After` et champ `retry_after`, en secondes. Les seuils sont dans [securite.md](securite.md). Un serveur trop occupé à vérifier des mots de passe répond aussi 429.
 - `remember` vrai : 30 jours, cookie avec `Max-Age`. Sinon 12 h côté serveur et cookie de session (sans `Max-Age`). Seul `true` compte comme vrai.
-- Identifiant : sans tenir compte de la casse ni des espaces autour.
-- Mot de passe neuf : 12 caractères au moins, 1024 au plus, pas parmi les plus courants, sans l'identifiant.
+- Identifiant : sans tenir compte de la casse ni des espaces autour. Les règles du mot de passe sont dans [securite.md](securite.md).
 - `password_changed`, `expires`, `created`, `last_seen` : secondes Unix.
 - Une session de `sessions` : `{id, device, address, created, last_seen, expires, current}`. `id` est tiré au hasard, ni jeton ni empreinte. `device` est une phrase comme « Chrome sur Windows » ou « Appareil inconnu ». `last_seen` change une fois par minute au plus. La liste est triée : la session courante, puis les plus récentes.
 - `certificate` : `{expires, error}`. `expires` vaut `null` s'il n'y a pas de certificat à lire ; `error` est une phrase à afficher ou `null`.
 - Une session fermée (ou expirée) coupe son flux SSE en 3 s au plus.
 
 ## Objets
+
+**Modèle** (dans `GET /api/studio`) : `id`, `name`, `kind`, `available` ; pour un modèle disponible, aussi `references`, `languages`, `seconds` (par résolution) et `load_seconds`. `sizes` donne `[largeur, hauteur]` par résolution (`480p`, `720p`) et par format.
+
+**Échec** (`failures`) : `project`, `shot`, `step`, `error`. **Prise** (`takes`) : `id`, `project`, `step`, `shot`, `part`, `number`, `path`, `prompt`, `seed`, `model`, `seconds`, `score`, `cause`, `source`, `active`, `created`. `path` est relatif au dossier du projet et n'est jamais renvoyé au serveur.
 
 **Média** : `id`, `project`, `origin` (`creation`, `import`), `kind` (`image`), `status` (`queued`, `running`, `done`, `failed`), `batch` (images demandées ensemble), `title`, `prompt`, `model`, `ratio`, `resolution`, `width`, `height`, `seed`, `ext`, `favorite`, `error`, `seconds`, `created`, `finished`. En cours de calcul, il a aussi `live` : `step`, `value`, `max`, `elapsed`.
 
@@ -64,31 +70,31 @@ Contrôles faits avant toute route :
 | `POST /api/projects` | `name` (1 à 80 caractères, sans crochets) | 201, projet |
 | `GET /api/projects/{id}` | | projet, `failures`, `takes` (rendus du terminal) |
 | `PATCH /api/projects/{id}` | `name` | projet |
-| `DELETE /api/projects/{id}` | | efface le projet et ses fichiers ; 409 pour le projet par défaut, ou si un rendu ou une création y est en cours |
+| `DELETE /api/projects/{id}` | | `{ok}` ; efface le projet et ses fichiers. 409 pour le projet par défaut, si une de ses créations est en cours, ou s'il a des prises et qu'un rendu tourne dans le terminal |
 | `GET /api/media` | voir plus bas | `items`, `next` |
-| `POST /api/creations` | `project`, `prompt` (4000 caractères au plus), `model`, `resolution`, `ratio`, `count` (1 à 4), `seed` ou `null` | 201, `items` en attente ; graines `seed`, `seed + 1`, etc. |
-| `POST /api/imports?project=&name=` | contenu du fichier : PNG, JPEG ou WebP, 20 Mo et 50 mégapixels au plus | 201, média ; 415 si ce n'est pas une image lisible |
+| `POST /api/creations` | `prompt` (4000 caractères au plus) ; facultatifs : `project` (`defaut`), `model` (`anima-turbo-v1.2`), `resolution` (`720p`), `ratio` (`16:9`), `count` (1 à 4, 1), `seed` (0 à 4294967295, ou `null`) | 201, `items` en attente ; graines `seed`, `seed + 1`, etc. 422 si le texte est vide, un personnage cité absent, ou le modèle ou le format indisponible ; 404 si le projet n'existe plus |
+| `POST /api/imports?project=&name=` | contenu du fichier : PNG, JPEG ou WebP, 20 Mo et 50 mégapixels au plus. `project` (`defaut`) ; `name`, le titre (300 caractères au plus, 120 gardés) | 201, média ; 415 si ce n'est pas une image lisible ou si elle a trop de pixels ; 413 si trop lourd ; 404 si le projet n'existe plus |
 | `GET /api/media/{id}` | | média et `full_prompt` (texte envoyé au modèle) |
 | `PATCH /api/media/{id}` | `favorite` | média |
 | `POST /api/media/{id}/redo` | `same_seed` | 201, `items` ; 422 pour un import |
 | `POST /api/media/{id}/retry` | | média remis en attente ; 409 s'il n'est pas en échec |
 | `POST /api/media/{id}/cancel` | | `ok` ; 409 s'il est terminé |
-| `POST /api/media/move` | `ids` (1 à 200), `project` | `items` |
-| `POST /api/media/delete` | `ids` | `ok` ; 409 si l'un est en cours |
-| `POST /api/media/downloads` | `ids` (1 à 200) | 201, `{url}` à télécharger ; 404 s'il n'y a aucun média terminé |
+| `POST /api/media/move` | `ids` (1 à 200), `project` | `items` ; 404 si le projet n'existe plus. Un identifiant inconnu est ignoré |
+| `POST /api/media/delete` | `ids` | `ok` ; 409 si l'un est en cours, et rien n'est supprimé. Un identifiant inconnu est ignoré |
+| `POST /api/media/downloads` | `ids` (1 à 200) | 201, `{url}` à télécharger ; 404 s'il n'y a aucun média terminé. Les autres sont laissés de côté |
 | `GET /api/media/archive/{jeton}` | | ZIP préparé, en pièce jointe, effacé après l'envoi ; 404 ensuite |
 | `GET /api/media/{id}/file` | `download=1` pour télécharger | image d'origine |
 | `GET /api/media/{id}/thumb` | | vignette WebP, 640 px de large au plus |
 | `GET /api/characters` | | liste par nom |
-| `POST /api/characters` | `name`, `description` (1 à 1000 caractères), `portrait` | 201, personnage |
-| `PUT /api/characters/{id}` | les mêmes | personnage |
-| `DELETE /api/characters/{id}` | | `ok` |
+| `POST /api/characters` | `name` (comme un projet), `description` (1 à 1000 caractères), `portrait` (identifiant d'un média, ou `null`) | 201, personnage ; 404 si le portrait n'existe pas |
+| `PUT /api/characters/{id}` | les mêmes | personnage ; 404 s'il n'existe plus |
+| `DELETE /api/characters/{id}` | | `ok`, même s'il n'existait plus |
 
 **Téléchargement** : la page prépare, puis suit `url`. Un seul média : `url` est l'adresse de son fichier avec `download=1`. Plusieurs : le ZIP est fabriqué à la préparation (les erreurs arrivent là, en JSON), puis désigné par un jeton tiré au hasard. Un ZIP jamais demandé est effacé au démarrage du service, et à une préparation suivante passé 10 minutes.
 
 **Liste des médias**, paramètres facultatifs : `project`, `origin`, `favorite`, `status` (`active`, `done`, `failed`), `ratio`, `q` (tous les mots, dans le texte ou le titre), `sort` (`new`, `old`), `limit` (60 par défaut, 200 au plus), `after`. Pour la page suivante, `after` reçoit le `next` de la réponse précédente ; `next` vaut `null` à la fin.
 
-Un élément absent rend 404. Toute autre adresse sous `/api` rend 404.
+Un élément absent rend 404. Toute autre adresse sous `/api` rend 404 « Adresse inconnue. ».
 
 ## Événements (`GET /api/events`, SSE)
 
@@ -103,7 +109,7 @@ Un élément absent rend 404. Toute autre adresse sous `/api` rend 404.
 
 Un commentaire part après 10 s de silence. Le flux se ferme en 3 s au plus si la session ne vaut plus rien, ou si la page ne lit plus. Après une reconnexion, la page relit tout : les événements manqués ne sont pas renvoyés.
 
-Pages de l'interface servies sans session : `/`, `/connexion`, `/generer`, `/canvas`, `/ressources`, `/compte`.
+Pages de l'interface servies sans session : `/`, `/connexion`, `/generer`, `/canvas`, `/ressources`, `/compte`, ainsi que leurs fichiers (scripts, styles, polices). Interface non compilée : 503.
 
 ## File d'attente
 

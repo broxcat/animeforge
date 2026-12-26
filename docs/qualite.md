@@ -88,13 +88,13 @@ unshare -rn .venv/bin/python tests/e2e/hors_reseau.py                    # adres
 - [ ] Cookie `__Host-`, Secure, HttpOnly, SameSite=Strict ; faux, vide, très long ou en double sans effet. 12 h ou 30 jours.
 - [ ] Port HTTP : redirige seulement, aucune route, aucun cookie, aucune adresse étrangère. TLS 1.2 au moins.
 - [ ] Autorité limitée à nos deux noms, clés en 0600, dossiers en 0700.
-- [ ] Migration de `docs/https.md` et retour en arrière suivis à la lettre sur des dossiers d'essai : jamais bloqué dehors.
+- [ ] Sauvegarde, restauration (`docs/sauvegarde.md`) et changement d'autorité (`docs/securite.md`) suivis à la lettre sur des dossiers d'essai : jamais bloqué dehors.
 - [ ] Le navigateur n'envoie que des identifiants ; un chemin à la place est refusé.
 - [ ] ZIP préparé : 401 sans session et 403 depuis un autre site, sans consommer le jeton ; jeton faux, expiré ou rejoué, chemin à la place : 404 ou 422.
 - [ ] Un texte contenant du HTML s'affiche tel quel.
 - [ ] Aucune requête vers Internet. ComfyUI et llama-server n'écoutent que sur 127.0.0.1.
 - [ ] Aucun secret dans le code, l'historique git, les journaux, les bases, les réponses d'erreur, le stockage du navigateur, `.claude/` ni les mémoires des agents.
-- [ ] Aucun modèle, rendu ou image dans git, hors `web/public/vignettes/`.
+- [ ] Aucun modèle, rendu ou image dans git, hors `web/public/vignettes/` et `docs/captures/`.
 
 ## 5. Visuel
 
@@ -149,3 +149,31 @@ Pour chacun : gravité, étapes pour le reproduire, preuve (capture, journal ou 
 ## Verdict
 
 **ACCEPTÉ** ou **REFUSÉ**, les notes, les défauts, puis ce qui n'a pas pu être vérifié. Un défaut bloquant ou majeur ouvert entraîne un refus, comme tout défaut de sécurité, même mineur.
+
+## Commandes de la documentation (AF-30, 26/12/2026)
+
+« Essayée » : lancée par qualite, sur des dossiers jetables ou en lecture seule. « Non essayée » : raison donnée ; ce que dit un autre document n'est pas une preuve d'ici.
+
+| Commandes | Où | État |
+|---|---|---|
+| `python3 -m venv`, `pip install -e '.[dev]'`, `pytest`, `demo` (dossier jetable) | README, installation, CLAUDE | essayées dans une copie neuve : 571 tests réussis sans interface compilée, film factice en 3 s |
+| `write --simulate`, `read`, `shorten`, `split`, `resume`, `redo --from voice, image, video`, `status` | CLAUDE, utilisation, dépannage | essayées, moteurs simulés |
+| `write` avec Qwen4 | README, installation, CLAUDE | non essayée ici : carte réservée à moteurs. Mesurée par moteurs (AF-09) |
+| `account create, password, reset, rename, show`, `cert create, show, renew` | sécurité, installation, CLAUDE | essayées dans un pseudo-terminal, compte jetable |
+| `mv …/tls …/tls.ancien` puis `cert create` | sécurité | essayée sur un dossier jetable, sans le redémarrage du service |
+| `serve --simulate` | CLAUDE, qualité | essayée. Aussi : sans compte (code 78), port 8080 pris, port 8443 pris |
+| `serve` sans `--simulate` | CLAUDE | non essayée : c'est le site de Lucas |
+| Blocs « Sauvegarder », « Vérifier », « Restaurer » | sauvegarde | essayés tels quels, serveur en marche pendant la copie ; seuls `PROJETS`, `CONF` et `SAUVE` changent. Fichier abîmé ou absent : détecté |
+| `sudo systemctl start, stop, restart` | sauvegarde, sécurité, dépannage | non essayées : service de Lucas |
+| `install-web.sh --verifier`, `--unite` | dépannage, CLAUDE | essayées dans la copie. L'unité affichée est celle posée |
+| `install-web.sh` | installation, dépannage, CLAUDE | non essayée : redémarre le site. `npm ci` et la compilation, essayées dans la copie, donnent les mêmes fichiers que le site |
+| `git status --short`, `git log`, `git switch --detach 458b1a9`, `git switch main` | dépannage | essayées dans un clone, avec compilation et `--verifier` de l'ancien commit. Son `install-web.sh --sans-retour` : non essayé, lu seulement |
+| `id`, `ls -l /dev/…`, `cat …vram_total`, `systemctl status, is-active, is-enabled`, `journalctl`, `curl …/system_stats`, `llama-server --list-devices`, `vulkaninfo --summary`, `df -h`, `ss -ltnp` | installation, dépannage, README | essayées en lecture seule |
+| `download-models.py status` | installation, dépannage, CLAUDE | essayée |
+| `download-models.py start, stop, verify` | installation, dépannage, CLAUDE | non essayées : téléchargement interdit ; `verify` relit 102 Go |
+| `install-comfyui.sh`, `install-llamacpp.sh` | installation, dépannage, CLAUDE | non essayées : vraie installation |
+| `check-*.py`, `bench-video.py`, `compare-video.py`, `make-keyframes.py` | mesures, CLAUDE | non essayées : elles calculent sur la carte. Lancées par moteurs, d'après `docs/mesures.md` |
+| `adduser`, `usermod`, `chown`, `apt`, `git clone` depuis GitHub, réglage de Proxmox | README, installation, dépannage | non essayées : elles changent le système, ou demandent une machine neuve |
+| `scp`, `certutil`, menus Android, iPhone et Firefox | sécurité | non essayées : aucun appareil réel |
+| Outils de `tests/e2e/` : tests, `captures.py`, `durees.py`, `hors_reseau.py` | qualité | essayés : 275 tests réussis en trois parties |
+| `durees.py 150 --adresses`, `instance.py` à la main, `playwright install chromium` | qualité | non essayés ce jour. Les tests lancent eux-mêmes `instance.py` ; Chromium est déjà là |

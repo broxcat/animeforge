@@ -1,0 +1,271 @@
+# Utiliser AnimeForge
+
+Ce guide décrit l'interface web, écran par écran. Aujourd'hui, elle crée des **images** d'anime à partir d'un texte. Elle ne crée ni vidéo ni film : voir [Ce qui n'est pas encore là](#ce-qui-nest-pas-encore-là).
+
+Rien n'est encore installé ? Commence par [installation.md](installation.md). Un problème ? Va voir [depannage.md](depannage.md).
+
+**À propos des captures.** Elles viennent d'une copie d'essai, avec un compte fictif « demo ». Les images d'anime qu'on y voit sont les vignettes de l'interface, dessinées par Anima puis importées pour l'occasion. Les créations en cours et le dégradé de la vue agrandie viennent d'un moteur simulé : ce ne sont pas de vrais rendus.
+
+## Première image en cinq étapes
+
+1. Ouvre `https://192.168.0.128:8443` et connecte-toi.
+2. Dans la barre de l'Accueil, décris une image **en anglais** : `wide shot, an empty train station at night, light rain, vending machines glowing`.
+3. Clique sur **Générer**. La page Générer s'ouvre.
+4. Suis l'avancement dans les premières tuiles. Par défaut, quatre images sont demandées.
+5. Clique sur une image terminée pour l'agrandir, la télécharger ou en faire une variante.
+
+## Se connecter
+
+<img src="captures/connexion-390.webp" width="300" alt="Écran de connexion sur téléphone : identifiant, mot de passe, case Rester connecté">
+
+*L'écran de connexion, sur téléphone.*
+
+- L'adresse ne répond que depuis le réseau local. Chaque appareil doit d'abord faire confiance au certificat d'AnimeForge : [securite.md](securite.md).
+- Il n'y a pas d'inscription. Le compte se crée une fois, dans le terminal : [securite.md](securite.md).
+- Écris ton **Identifiant** et ton **Mot de passe**, puis clique sur **Se connecter**. **Afficher** montre le mot de passe.
+- **Rester connecté** garde la session 30 jours sur cet appareil. Sinon, elle dure 12 heures au plus, ou jusqu'à la fermeture du navigateur.
+- Après plusieurs erreurs, le bouton se bloque et affiche un compte à rebours.
+- Mot de passe perdu : il se réinitialise dans le terminal. L'écran affiche la commande après un refus.
+
+Si la session se termine pendant que tu travailles, la connexion s'affiche par-dessus la page. Reconnecte-toi : ton texte est toujours là. Si une action a été refusée entre-temps, un message te demande de la refaire.
+
+## Se repérer
+
+La barre de gauche est présente partout. Sur téléphone, elle est en bas.
+
+| Élément | Rôle |
+|---|---|
+| **Accueil** | créer, reprendre un projet, revoir ses images |
+| **Générer** | travailler dans un projet |
+| **Canvas** | page d'attente, « À venir » |
+| **Ressources** | toutes les images et les personnages |
+| Cloche | créations terminées ou en échec ; un clic ouvre leur projet |
+| Carte graphique | mémoire utilisée et état : Libre, Calcul, Occupée ou Absente ; un clic donne le détail |
+| **…** | Compte, Réglages, Se déconnecter |
+
+## Accueil
+
+![Accueil : barre de création, projet à reprendre, outils et mur d'images](captures/accueil-1440.webp)
+
+*L'Accueil. Les images sont les vignettes de l'interface, importées.*
+
+- **Barre de création** : la même que dans Générer. L'image va dans le projet ouvert en dernier.
+- **Reprendre** : ouvre le projet qui contient ton image la plus récente.
+- **Outils** : **Image** et **Personnages** fonctionnent. Les autres sont grisés, « À venir ».
+- **Récentes**, **Favoris**, **Projets** : trois façons de revoir ce que tu as fait. **Rechercher** filtre la liste affichée.
+
+## Générer
+
+![Générer : grille du projet, barre de création ouverte et panneau des réglages](captures/generer-1440.webp)
+
+*La page Générer, avec les réglages ouverts. Les images sont les vignettes de l'interface, importées.*
+
+En vue Grille, la barre du bas tient sur une ligne. Clique dessus pour l'ouvrir. Échap ou un clic à côté la referme, sans perdre le texte.
+
+### Écrire la description
+
+- Écris en anglais : le modèle d'images, Anima, suit mal le français. Un message te prévient si le texte semble être en français.
+- Dis le cadrage, le personnage, l'action, le décor et la lumière.
+- 4000 caractères au plus.
+- La gomme (**Vider la barre**) efface le texte et la graine.
+
+### Citer un personnage avec @
+
+1. Tape `@` puis le début du nom.
+2. Choisis le personnage au clic, ou avec les flèches puis Entrée.
+3. Une étiquette avec son portrait apparaît dans le texte.
+
+AnimeForge remplace l'étiquette par la description du personnage, toujours mot pour mot. Les personnages se créent dans [Ressources](#personnages). Le modèle reçoit ce texte, pas le portrait : la ressemblance d'une image à l'autre n'est pas garantie.
+
+### Choisir les réglages
+
+Le bouton qui affiche la taille, comme `1248×720 · 16:9 · 4`, ouvre les réglages. Sur téléphone, il affiche seulement `16:9 · 4`.
+
+| Réglage | Choix |
+|---|---|
+| **Résolution** | 480p, plus rapide, ou 720p |
+| **Format** | 16:9, 9:16, 1:1, 4:3, 3:4, 3:2, 2:3, 21:9 |
+| **Nombre de résultats** | 1 à 4 images par demande |
+| **Graine et réglages avancés** | la graine, ou « Au hasard » si le champ est vide |
+
+La **graine** est le nombre de départ du dessin. Même texte, mêmes réglages et même graine redonnent la même image. Si tu demandes plusieurs images, les suivantes prennent les graines d'après.
+
+### Lancer
+
+Clique sur **Générer**, ou fais Ctrl+Entrée dans le texte. Le temps affiché sur le bouton est une estimation pour cette demande. Il compte le chargement du modèle si nécessaire, mais pas les demandes déjà en attente. Les mesures sont dans [mesures.md](mesures.md).
+
+## File d'attente
+
+![Une création au pas 5 sur 8 et deux en attente, en tête de la grille](captures/file-1440.webp)
+
+*Une création en cours et deux en attente. Moteur simulé ; les autres images sont les vignettes de l'interface, importées.*
+
+Les images se font une par une, dans l'ordre des demandes. Tu peux en demander d'autres, changer de page ou fermer le navigateur : la file continue sur la machine. Après un redémarrage du service, elle reprend.
+
+| La tuile affiche | Cela veut dire |
+|---|---|
+| **En attente** | son tour arrive |
+| **Chargement du modèle**, **Préparation** | le calcul va commencer |
+| **Dessin 5/8**, puis **Finition** | le calcul avance |
+| **Pause, carte trop chaude** ou **la carte refroidit** | la carte se repose ; le calcul reprend seul |
+| une phrase et **Réessayer** | la création a échoué |
+
+- **Pause** : elle est automatique et protège la carte graphique. Aucun bouton ne met la file en pause. L'attente peut être longue ; tu peux annuler pendant ce temps. Le fonctionnement est dans [architecture.md](architecture.md#gestion-de-la-vram).
+- **Annuler** : retire la création de la file, en attente comme en cours. Elle disparaît de la grille.
+- **Réessayer** : relance une création en échec, avec la même graine. La phrase affichée dit quoi faire avant. Si elle est coupée, la flèche **Lire toute la cause** la montre en entier.
+- **Panne générale** : si la carte est occupée ou si le moteur est arrêté, toutes les créations en attente échouent aussi. Règle la cause avec [depannage.md](depannage.md), puis réessaie chacune.
+
+Anima reste chargé 5 minutes après la dernière demande. Pendant ce temps, un rendu lancé dans le terminal est refusé. L'inverse est vrai aussi.
+
+## Parcourir un projet
+
+En haut de Générer, de gauche à droite :
+
+- **Nom du projet** : ouvre la liste des [projets](#projets).
+- **Grille** : beaucoup d'images d'un coup.
+- **Liste** : une image par bloc, avec son texte et les boutons **Modifier** et **Varier**. Sur grand écran, les miniatures de droite permettent de sauter à une image.
+- **Rechercher** : tous les mots écrits doivent se trouver dans la description ou dans le nom du fichier importé.
+- **Filtres** : par état, par format, ou favoris seulement. Le filtre de format ne trouve pas les images importées.
+- **Importer des images** : voir [Importer](#importer-des-images).
+- **Réglages d'affichage** : taille des images, cadrage et ordre. « Rempli » recadre les images en largeur et carrées ; une image en hauteur reste entière. « Image entière » ne coupe rien.
+
+Lancer une création efface la recherche et les filtres, pour que tu la voies arriver.
+
+## Vue agrandie
+
+![Vue agrandie : image, texte, graine, projet, et boutons Varier, Refaire, Modifier, Réutiliser](captures/vue-agrandie-1440.webp)
+
+*La vue agrandie d'une création. Le dégradé est une image factice du moteur simulé, pas un rendu d'Anima.*
+
+Clique sur une image pour l'ouvrir. Les flèches, à l'écran ou au clavier, passent d'une image à l'autre. Échap ferme.
+
+| Bouton | Effet | Graine |
+|---|---|---|
+| **Varier** | lance tout de suite une nouvelle image | nouvelle |
+| **Refaire avec la même graine** | relance tout de suite la même image | la même |
+| **Modifier** | remet le texte et les réglages dans la barre | la même |
+| **Réutiliser** | remet le texte et les réglages dans la barre | au hasard |
+
+Une image importée n'a pas ces quatre boutons : elle n'a ni texte ni graine.
+
+Le menu **…** (« Autres actions ») permet aussi de **Déplacer vers un projet**, de **Créer un personnage** avec cette image comme portrait, et de **Supprimer**. Sur les tuiles, l'étoile et ce menu apparaissent au survol.
+
+**Supprimer efface le fichier du disque, sans corbeille.** Une confirmation est demandée. Pour garder une copie : [sauvegarde.md](sauvegarde.md).
+
+## Favoris
+
+Clique sur l'étoile d'une image. Tu la retrouves dans **Favoris**, à l'Accueil et dans Ressources. Un second clic la retire.
+
+## Télécharger
+
+- **Une image** : bouton **Télécharger** de la vue agrandie, de la vue Liste ou du menu **…**. Une création est un fichier PNG. Une image importée garde son format.
+- **Plusieurs images** : dans Ressources, clique sur **Sélectionner**, choisis les images, puis **Télécharger**. Tu reçois un seul fichier, `animeforge.zip`.
+
+Un gros ZIP demande un peu de préparation. Un message le dit. Laisse la page ouverte jusqu'au début du téléchargement.
+
+## Ressources
+
+![Ressources, onglet Imports : trois images sélectionnées et barre d'actions en bas](captures/ressources-1440.webp)
+
+*L'onglet Imports, avec trois images sélectionnées. Ce sont les vignettes de l'interface.*
+
+Ressources réunit les images de tous les projets, dans quatre onglets : **Créations**, **Imports**, **Personnages** et **Favoris**.
+
+**Sélectionner** ouvre une barre en bas : **Toutes**, **Déplacer**, **Télécharger**, **Supprimer**. « Toutes » prend les images déjà chargées à l'écran, 200 au plus. La croix quitte la sélection.
+
+### Importer des images
+
+1. Ouvre d'abord le projet voulu dans Générer : l'import y sera rangé.
+2. Clique sur **Importer des images**, dans Générer ou dans Ressources.
+3. Choisis un ou plusieurs fichiers PNG, JPEG ou WebP, de 20 Mo et 50 mégapixels au plus chacun.
+
+Un message confirme le nombre d'images et le projet. Les informations cachées du fichier, comme le lieu d'une photo, sont retirées de la copie. Une image importée peut être rangée, mise en favori ou servir de portrait. Elle ne peut pas encore servir de modèle à une création.
+
+### Personnages
+
+![Fiche d'un personnage : nom, description en anglais et choix du portrait](captures/personnage-1440.webp)
+
+*La fiche d'un personnage inventé. Le portrait est une vignette de l'interface.*
+
+1. Dans l'onglet **Personnages**, clique sur **Nouveau personnage**.
+2. Écris son **Nom** et sa **Description, en anglais** : âge, cheveux, yeux, vêtements. 1000 caractères au plus.
+3. Choisis un portrait si tu veux. Il sert seulement à le reconnaître dans les listes.
+4. Clique sur **Enregistrer**, puis cite-le avec `@` dans une description.
+
+Clique sur une fiche pour la modifier. Les images déjà faites ne changent pas, et **Varier** ou **Refaire** gardent l'ancienne description. Supprimer un personnage laisse aussi ses images, mais on ne peut plus le citer.
+
+## Projets
+
+Un projet est un dossier d'images. « Mes créations » existe toujours et ne peut être ni renommé ni supprimé.
+
+1. Dans Générer, clique sur le nom du projet, en haut à gauche.
+2. Clique sur **Nouveau projet**, donne un nom, puis **Créer**.
+3. Le menu **…** d'un projet permet de le **Renommer** ou de le **Supprimer**.
+
+Les nouvelles créations et les imports vont dans le projet ouvert. Pour ranger une image ailleurs : menu **…** de l'image, **Déplacer vers un projet**.
+
+**Supprimer un projet efface toutes ses images**, et son film s'il en a un rendu dans le terminal. C'est définitif.
+
+## Compte et déconnexion
+
+Ouvre le menu **…** de la barre, puis **Compte**.
+
+- **Mot de passe** : écris l'actuel, puis deux fois le nouveau (12 caractères au moins). Le changer ferme les autres sessions.
+- **Sessions ouvertes** : les appareils connectés. **Fermer** en déconnecte un, **Fermer les autres** ne garde que celui-ci.
+- **Certificat HTTPS** : sa date de fin. Il se renouvelle seul ; si cela échoue, une alerte s'affiche en haut de la page.
+
+**Se déconnecter** est dans le même menu. Le texte en cours dans la barre de création est alors effacé. Les images et la file restent.
+
+## Sur téléphone
+
+<img src="captures/accueil-390.webp" width="300" alt="Accueil sur téléphone"> <img src="captures/generer-390.webp" width="300" alt="Générer sur téléphone, barre de création ouverte">
+
+*Accueil et Générer sur téléphone. Moteur simulé et vignettes importées.*
+
+Tout ce qui marche sur ordinateur est présent. Ce qui change :
+
+- Le téléphone doit être sur le réseau local et faire confiance au certificat : [securite.md](securite.md).
+- La navigation est en bas de l'écran.
+- L'étoile et le menu **…** sont toujours visibles sur les images.
+- Certaines rangées de boutons défilent avec le doigt, comme celle des réglages ou celle des outils.
+- La liste des projets s'ouvre par-dessus la page.
+- Dans la vue agrandie, les détails et les boutons sont sous l'image : fais défiler.
+
+## Au clavier
+
+| Touche | Effet |
+|---|---|
+| Ctrl+Entrée | générer, depuis le texte |
+| `@` | citer un personnage |
+| Flèches gauche et droite | image précédente ou suivante, en vue agrandie |
+| Échap | fermer un menu, une boîte, la vue agrandie ou la barre de création |
+| Tab | passer d'un bouton à l'autre |
+
+## Ce qui n'est pas encore là
+
+**Visible dans l'interface, marqué « À venir »** : aucun de ces éléments ne fonctionne.
+
+- Vidéo (AniSora V3.2), Transfert de mouvement, Dialogue, Bruitages, Agrandissement, Changement de style, Storyboard et Agent.
+- **Timeline**, en haut de Générer.
+- **Canvas** : la page s'ouvre, mais ne contient qu'une annonce.
+- Le bouton **+** de la barre et « Références multiples » : partir d'une image existante.
+- Prompt négatif.
+
+**En ligne de commande seulement** : une idée en français peut devenir un storyboard, dans le terminal de la machine. Le site ne sait ni l'écrire, ni le lire, ni le modifier. Un projet créé ainsi apparaît dans la liste, et le bouton grisé Timeline donne son nombre de plans.
+
+| Commande | Effet |
+|---|---|
+| `animeforge write "IDÉE"` | écrit un storyboard |
+| `animeforge read PROJET` | l'affiche : résumés et répliques en français, fiches en anglais |
+| `animeforge shorten PROJET PLAN N "TEXTE"` | remplace la réplique N d'un plan |
+| `animeforge split PROJET PLAN` | met la deuxième réplique d'un plan dans un nouveau plan |
+
+Dans le container, le nom complet de la commande est `/home/forge/animeforge/.venv/bin/animeforge`. Le détail est dans [architecture.md](architecture.md#storyboard-af-09), et les modèles dans [moteurs.md](moteurs.md).
+
+## Autres documents
+
+- [README.md](../README.md) : présentation et état du projet.
+- [CHANGELOG.md](../CHANGELOG.md) : ce qui a changé.
+- [architecture.md](architecture.md) : comment AnimeForge est construit.
+- [design.md](design.md) : règles de l'interface.
+- [api.md](api.md) : échanges entre la page et le serveur.

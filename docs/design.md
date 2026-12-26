@@ -1,6 +1,6 @@
 # Design de l'interface
 
-Propriétaire : designer. Ce document décrit l'interface qui existe (AF-27, lot A). Les lots B et C le complètent avant de coder.
+Propriétaire : designer. Ce document décrit l'interface qui existe (AF-27, lot A). Les lots B et C le complètent avant de coder. Le mode d'emploi et les captures sont dans [utilisation.md](utilisation.md).
 
 ## Principes
 
@@ -52,7 +52,7 @@ Largeurs de contrôle : 1440, 1024 et 390 px.
 - Sessions : appareil, adresse, dernière activité ; la session en cours en premier, marquée « Cette session » et sans bouton. En fermer une est immédiat ; fermer toutes les autres demande une confirmation.
 - Certificat : date de fin, ou cause de l'échec du renouvellement.
 
-**Alerte de certificat** : bande en tête de page, avec « Voir » vers Compte. Elle est dans le flux, pas flottante : elle peut durer des semaines et ne doit recouvrir aucun bouton. Fermé, il ne revient qu'au prochain chargement ou si la cause change ; le point du menu « … » reste.
+**Alerte de certificat** : bande en tête de page, avec « Voir » vers Compte. Elle est dans le flux, pas flottante : elle peut durer des semaines et ne doit recouvrir aucun bouton. Fermée, elle ne revient qu'au prochain chargement ou si la cause change ; le point du menu « … » reste.
 
 **Accueil** : titre, barre de création, étagère (reprise du dernier projet, puis outils, ceux qui marchent en premier), et « Mes créations » en mur d'images avec les onglets Récentes, Favoris et Projets, et une recherche. Créer mène à Générer.
 
@@ -86,6 +86,7 @@ Toutes dans `web/src/styles/variables.css`, seule source. Une valeur absente s'y
 | États | `--warn`, `--bad`, `--bad-solid`, `--good` |
 | Halo de l'Accueil et de la Connexion | `--halo-1` à `--halo-4`, `--halo`, `--blur-halo` |
 | Flou du verre | `--blur-sm`, `--blur` |
+| Polices | `--font` (Inter), `--mono` (commandes) |
 | Texte, tailles | `--t-xs` 11 (minimum), `--t-sm` 12, `--t-md` 13 (défaut), `--t-lg` 14, `--t-xl` 17, `--t-2xl` 22, `--t-hero` 30 à 42 px |
 | Rayons | `--r-xs` 6, `--r-sm` 8, `--r-md` 10, `--r-lg` 12, `--r-xl` 16 px, `--r-full` |
 | Espaces | `--s-2` à `--s-64`, voir plus bas ; `--gap` 10, `--wall-gap` 4, `--gutter` 24 px (12 px sur téléphone) |

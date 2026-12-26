@@ -1,0 +1,211 @@
+# Dépannage
+
+Les messages sont recopiés du code. `…` remplace une valeur qui change. Les solutions n'ont pas toutes été essayées.
+
+Commandes utiles, dans le container :
+
+```
+systemctl status animeforge-web
+journalctl -u animeforge-web -n 50
+systemctl status comfyui
+journalctl -u comfyui -n 50
+```
+
+`animeforge` n'est pas dans le PATH : écris `/home/forge/animeforge/.venv/bin/animeforge`.
+
+## Dans l'interface : connexion et accès
+
+| Message | Cause | Solution |
+|---|---|---|
+| « Le serveur ne répond pas. Vérifie que le container est allumé, puis réessaie. » | container éteint, réseau coupé ou service arrêté | allumer le container, puis `systemctl status animeforge-web` |
+| « Connexion perdue. » | la page ne reçoit plus les nouvelles du serveur | même chose ; sinon recharger la page |
+| « Identifiant ou mot de passe incorrect. » | saisie fausse | réessayer ; oublié : `account reset` ([sécurité](securite.md)) |
+| « Trop d'essais. Attends …, puis réessaie. » | essais répétés, les tiens ou ceux d'un autre | attendre ; voir [sécurité](securite.md), « Essais répétés et attaque » |
+| « Le navigateur a refusé le cookie de connexion. Autorise les cookies pour cette adresse. » | cookies bloqués | les autoriser pour cette adresse |
+| « Connexion nécessaire. » | session finie, fermée, ou mot de passe changé | se reconnecter |
+| « Ta dernière action n'a pas été faite : la session était finie. Recommence. » | session finie | recommencer |
+| « Tu es encore connecté. … » | la déconnexion n'a pas abouti ; la suite dit pourquoi | réessayer |
+| « Accès réservé au réseau local. » | adresse hors des réseaux privés | se connecter depuis le réseau local |
+| « Adresse inconnue. Ouvre l'interface par l'adresse IP du container. » | autre nom que `192.168.0.128` ou `animeforge.local` | ouvrir `https://192.168.0.128:8443` |
+| « Requête sans origine. » ou « Requête venue d'un autre site. » | requête qui ne vient pas de l'interface | ouvrir l'interface directement, sans proxy |
+| « Connexion en HTTPS obligatoire. » | accès sans HTTPS | utiliser `https://`, port 8443 |
+| avertissement de certificat du navigateur (le texte dépend du navigateur) | autorité pas installée sur l'appareil | [sécurité](securite.md), « Installer l'autorité » |
+| « Le certificat n'a pas pu être renouvelé. L'ancien reste servi jusqu'au … » | le renouvellement échoue | `journalctl -u animeforge-web`, puis `cert renew` et redémarrer le service |
+| « Le certificat a expiré le … et n'a pas pu être renouvelé. » | idem, date passée | idem |
+| « Le certificat n'a pas pu être fait. » ou « … n'a pas pu être vérifié. » | fichiers de `tls/` illisibles ou abîmés | `journalctl`, puis `cert show` et `cert create` |
+
+## Dans l'interface : créations
+
+| Message | Cause | Solution |
+|---|---|---|
+| « La carte graphique est occupée par un autre programme… Éteins le container Ollama, puis réessaie. » | pas assez de mémoire libre sur la carte | arrêter l'autre programme, puis « Réessayer » |
+| « Un rendu AnimeForge lancé dans le terminal utilise la carte graphique. Attends sa fin, puis réessaie. » | un rendu tient la carte | attendre sa fin |
+| « Le moteur d'images est arrêté. Lance « sudo systemctl restart comfyui » dans le container, puis réessaie. » | ComfyUI ne répond pas | la commande du message |
+| « La carte graphique ne répond plus. Redémarre le container, puis réessaie. » ou « La carte ne répond pas. Redémarre le container. » | le pilote ne répond pas | redémarrer le container ; si cela revient, redémarrer l'hôte (non essayé) |
+| « La carte graphique a manqué de mémoire. Choisis 480p, ou réessaie. » | image trop grande pour la place libre | 480p, ou libérer la carte |
+| « L'image n'a pas pu être créée. Réessaie ; si l'erreur revient, lance « journalctl -u animeforge-web » dans le container. » | autre échec du moteur | lire le journal |
+| « L'état de cette création n'a pas pu être enregistré. Vérifie l'espace disque, puis réessaie. » | écriture de la base impossible | `df -h /srv/projects`, puis « Réessayer » |
+| « La base des projets est illisible. Vérifie l'espace disque, puis réessaie. » | base occupée ou abîmée | vérifier le disque ; base abîmée : [restaurer](sauvegarde.md) |
+| « Le disque des projets est plein. Supprime des créations, puis réessaie. » | `/srv/projects` plein | supprimer des créations |
+| « Le disque du container est plein. Libère de la place, puis réessaie. » | disque système plein (compte, sessions) | `df -h /`, libérer de la place |
+| « Erreur du serveur. Réessaie ; si elle revient, lance « journalctl -u animeforge-web » dans le container. » | panne imprévue | lire le journal |
+| « Demande refusée. Vérifie les champs, puis réessaie. » | champ hors des limites | corriger ([API](api.md)) |
+
+## Dans l'interface : fichiers et projets
+
+| Message | Cause | Solution |
+|---|---|---|
+| « Ce fichier n'est pas une image PNG, JPEG ou WebP lisible. Choisis un autre fichier. » | format non admis ou fichier abîmé | convertir en PNG, JPEG ou WebP |
+| « Image trop grande : 50 mégapixels au plus. » | trop de pixels | réduire l'image |
+| « Fichier trop lourd : 20 Mo au plus. » ou « … est trop lourd » | fichier trop lourd | réduire le fichier |
+| « Décris l'image avant de lancer la création. » | texte vide | écrire un texte |
+| « Le personnage … n'existe plus. Retire-le du texte. » | fiche supprimée | retirer la mention |
+| « Ce modèle ou ce format n'est pas disponible. » | modèle « À venir » ou format inconnu | choisir un autre |
+| « Cette création n'existe plus. », « Ce projet n'existe plus. », « Ce personnage n'existe plus. » | supprimé entre-temps, souvent sur un autre appareil | recharger la page |
+| « Une création est en cours. Annule-la avant de la supprimer. » | suppression pendant le calcul | annuler, puis supprimer |
+| « Cette création est déjà terminée. » ou « Cette création n'est pas en échec. » | l'état a changé entre-temps | recharger la page |
+| « Le projet par défaut ne peut pas être supprimé. » | c'est voulu | |
+| « Un rendu est en cours dans le terminal. Attends sa fin, puis réessaie. » | suppression d'un projet rendu | attendre |
+| « Une création vient d'être ajoutée à ce projet. Réessaie. » | ajout pendant la suppression | réessayer |
+| « Aucune image à télécharger. » ou « Cette image n'est pas disponible. » | création pas terminée, ou fichier absent | attendre, ou refaire |
+| « Ce téléchargement n'est plus disponible. Relance-le. » | ZIP déjà envoyé ou périmé | relancer le téléchargement |
+| « Interface non compilée : lance scripts/install-web.sh » | pages absentes | la commande du message |
+
+## Compte, certificat et service (terminal)
+
+| Message | Cause | Solution |
+|---|---|---|
+| « Aucun compte. … » ou « Aucun compte : le service ne démarre pas. … » | pas encore de compte | `account create` |
+| « Un compte existe déjà… » | un seul compte permis | `account reset` ou `account rename` |
+| « Les deux saisies sont différentes. » | faute de frappe | recommencer |
+| « Mot de passe trop court… », « … trop long… », « … contient ton identifiant… », « … parmi les plus courants… » | mot de passe refusé | en choisir un autre |
+| « Identifiant refusé : … » | caractères non admis | 3 à 32 lettres sans accent, chiffres, `.`, `-`, `_` |
+| « Mot de passe actuel incorrect. … » | ancien mot de passe faux | `account reset` si oublié |
+| « Lance cette commande dans un terminal : la saisie ne peut pas être masquée ici. » | pas de vrai terminal | ouvrir un terminal (avec SSH : `ssh -t`) |
+| « Annulé. Rien n'a changé. » | Ctrl+C ou fin de saisie | relancer |
+| « La base des comptes est abîmée (…). Mets-la de côté… » | `access.db` cassée | restaurer la [sauvegarde](sauvegarde.md), ou suivre le message puis redémarrer le service |
+| « La base des comptes est illisible (…) … » | droits du fichier | `sudo chown forge:forge` sur le fichier nommé |
+| « La base des comptes ne répond pas (…) … » | occupée ou disque plein | libérer de la place, réessayer |
+| « Aucun certificat… » | pas encore de certificat | `cert create` |
+| « Aucun certificat utilisable : le service ne démarre pas. … » | certificat abîmé | `cert create` |
+| « La clé de l'autorité manque (…). … » | `ca.key` disparue | la [restaurer](sauvegarde.md), sinon nouvelle autorité |
+| « Autorité absente. Lance : … cert create » | `cert renew` sans autorité | `cert create` |
+| « L'autorité a expiré : … » | après 10 ans | suivre le message |
+| « openssl n'a pas pu être lancé : … » ou « openssl … a échoué : … » | openssl absent, ou fichier abîmé | lire la fin du message |
+| « Impossible d'écouter sur … Le port est-il déjà pris ? » | un autre programme tient le port | `ss -ltnp`, fermer l'autre serveur |
+| « [Errno 98] error while attempting to bind on address … address already in use » (code de sortie 3) | un autre programme tient le port HTTPS (8443) | `ss -ltnp`, fermer l'autre serveur |
+| « Cette commande n'existe plus. … » | ancienne commande `password` | `account password` |
+
+Code de sortie 78 : compte ou certificat manquant ou illisible. systemd ne relance pas le service. Après réparation : `sudo systemctl restart animeforge-web`.
+
+## Films (terminal)
+
+| Message | Cause | Solution |
+|---|---|---|
+| « Un rendu est déjà en cours sur cette machine. » | autre rendu, ou interface qui a Anima en mémoire | attendre ; l'interface libère la carte après 5 minutes sans demande |
+| « Erreur : impossible d'enregistrer (…). Vérifie la place libre… » | disque plein ou base illisible | `df -h /srv/projects`, puis relancer |
+| « panne générale… » | carte, disque, base ou moteur | corriger la cause, puis `animeforge resume PROJET` |
+| « film non monté, à relancer avec resume : … » | des plans ont échoué | lire la liste, puis `resume` |
+| « répliques trop longues, plans à découper : … » | un plan dépasse 5 s | `shorten` ou `split`, puis `resume` |
+| « storyboard toujours invalide après … essais : … » | le modèle n'a pas respecté les règles | reformuler l'idée et relancer `write` |
+| « projet inconnu : … », « plan inconnu : … » | identifiant faux | `animeforge status` |
+| « Interrompu. Ce qui était terminé est gardé… » | Ctrl+C | `resume` |
+
+## Installation de l'interface (`scripts/install-web.sh`)
+
+| Message | Cause | Solution |
+|---|---|---|
+| « à lancer en tant que forge, sans sudo » | mauvais utilisateur | relancer en `forge` |
+| « Option inconnue : … » | option inexistante | `--verifier` ou `--unite`, ou rien |
+| « pas de compte : … » / « pas de certificat : … » | préparation incomplète | la commande du message |
+| « le port … est déjà pris par un autre programme… » | un serveur d'essai est resté ouvert, le plus souvent | Ctrl+C dans son terminal, ou `ss -ltnp` |
+| « le démarrage d'essai a échoué (HTTPS …, redirection …). Le service n'a pas été touché. » | la nouvelle version ne démarre pas | lire le journal affiché au-dessus |
+| « … existe avec une autre version : déplace-le, puis relance » | autre Node dans `/home/forge/node` | renommer ce dossier |
+| « l'interface ne se compile pas. Le service n'est pas redémarré… » | erreur de compilation | lire l'erreur ; au besoin, revenir en arrière |
+| « l'interface ne répond pas : journalctl… » | le service redémarré ne répond pas | lire le journal ; au besoin, revenir en arrière |
+
+## Revenir à la version précédente
+
+Le site tourne depuis `/home/forge/animeforge`. Revenir en arrière, c'est reprendre un ancien commit, puis réinstaller. **Garde cette page ouverte** : l'ancien commit peut ne pas la contenir.
+
+Avant : aucune création en cours, et une [sauvegarde](sauvegarde.md). Une ancienne version devant une base plus récente n'a pas été essayée.
+
+```
+cd /home/forge/animeforge
+git status --short          # s'il affiche des fichiers, arrête-toi : ne les perds pas
+git log --oneline -10       # choisis le commit qui marchait
+git switch --detach COMMIT
+scripts/install-web.sh
+```
+
+Pour revenir à la dernière version :
+
+```
+git switch main
+scripts/install-web.sh
+```
+
+Limites :
+
+- Pour le commit `458b1a9` et les plus anciens, le script exige une copie qui n'existe plus : lance `scripts/install-web.sh --sans-retour`.
+- Ne reviens pas avant le commit `0901722` : les versions plus anciennes n'ont ni le compte ni le HTTPS actuels.
+
+Essayé le 26/12/2026 sans toucher au service : le commit `458b1a9`, copié dans un dossier temporaire, a passé `install-web.sh --verifier` avec un compte et des certificats jetables. **Non essayé** : `git switch`, la compilation et le redémarrage du service sur un ancien commit.
+
+## Carte graphique, ComfyUI, llama.cpp et chaleur
+
+Ces messages se lisent dans le terminal, dans `journalctl` ou dans les journaux. « Vu » : arrivé sur cette carte. « Testé » : test simulé ou essai provoqué. Sans mention : lu dans le code seulement. Ces mentions portent sur l'apparition du message, pas toujours sur son texte exact, ni sur la solution. Comme remèdes, seuls ont servi `download-models.py start` après une interruption, et l'attente automatique après une coupure thermique (seuil abaissé). Les autres solutions n'ont pas été essayées.
+
+### ComfyUI
+
+| Message | Cause | Solution |
+|---|---|---|
+| « ComfyUI est arrêté : … » ou « ComfyUI ne répond pas (…) : … » (testé) | service arrêté ou en démarrage | `systemctl status comfyui`, `journalctl -u comfyui -n 50`, `sudo systemctl restart comfyui` |
+| « ComfyUI n'a pas répondu en 60 s : … » | mémoire vive remplie par de grosses lectures de fichiers : un modèle se charge très lentement | attendre la fin du chargement ; éviter `download-models.py verify` en même temps ; puis relancer |
+| « workflow refusé : … », suivi d'une liste (testé) | fichier de modèle absent, ou autre version de ComfyUI | `scripts/download-models.py status`, puis `start` ; sinon `scripts/install-comfyui.sh`, sans calcul en cours (il peut redémarrer ComfyUI) |
+| « échec dans ComfyUI, … » (testé) | erreur pendant le calcul | `journalctl -u comfyui -n 50` ; avec « out of memory », prendre 480p |
+| « ComfyUI garde … Go de VRAM après le déchargement » (testé) | mémoire non rendue | `sudo systemctl restart comfyui`, sans calcul en cours |
+| « ComfyUI n'a pas fini en 1800 s » | un calcul dépasse 30 minutes | lire le journal |
+| « le processus … n'est pas le ComfyUI du port 8188 : calcul refusé… » (testé) | ComfyUI lancé à la main, ou service modifié | fermer ce ComfyUI, puis `sudo systemctl restart comfyui` |
+| dans le journal : « memory allocation failed with OOM », puis « … retrying with tiled VAE encoding » (vu) | manque de VRAM à l'encodage ; ComfyUI réessaie par morceaux | rien, si le calcul se termine |
+
+### llama.cpp (`animeforge write`)
+
+| Message | Cause | Solution |
+|---|---|---|
+| « fichier absent : … » | binaire ou modèle manquant | `scripts/install-llamacpp.sh` pour llama-server ; `scripts/download-models.py start` pour un `.gguf` |
+| « port 8190 indisponible : … » (testé) | un autre programme tient le port ; AnimeForge le laisse en paix | `ss -ltnp \| grep 8190`, puis fermer ce programme toi-même |
+| « llama-server s'est arrêté (code …), … Go de VRAM libres. Journal … » (testé) | arrêt de llama-server ; un code négatif veut dire qu'il a été tué | lire `/srv/projects/journaux/llama-server.log` |
+| « llama-server n'est pas prêt après 300 s, journal : … » (testé) | disque ou mémoire vive très chargés (d'habitude 5 à 23 s) | attendre que la machine soit libre, relancer |
+| « llama-server refuse la demande (…) : … » (testé) ou « llama-server ne répond plus : … » | demande refusée ou serveur perdu | lire le même journal, relancer |
+
+### Carte graphique
+
+| Message | Cause | Solution |
+|---|---|---|
+| « VRAM insuffisante pour … : … libres, … nécessaires. … » (testé) | la carte est occupée, par exemple par un autre container | libérer la carte, puis relancer (`resume` pour un film). Besoins : Anima 13,0 Go, Qwen4 20,8 Go, AniSora 21,0 Go. AnimeForge n'arrête jamais le programme d'un autre |
+| « … ne tient plus en VRAM : … Un autre programme a pris la carte. » (testé) | un programme est arrivé après le chargement. Contrôlé pour llama-server seulement, pas pour ComfyUI | idem |
+| « VRAM illisible : … » (testé) | carte perdue, ou non transmise au container | `ls -l /dev/kfd /dev/dri`, redémarrer le container, puis vérifier l'hôte |
+| « Un rendu est déjà en cours sur cette machine. » | le site garde la carte jusqu'à 5 minutes après la dernière image | attendre. Ne pas supprimer `/var/lock/animeforge-gpu.lock` |
+
+### Chaleur
+
+Coupure à 109 °C, pause après 30 s à 106 °C, reprise après 30 s de suite sous 70 °C. Aucune coupure réelle à 109 °C n'a été vue : les essais utilisaient un seuil abaissé.
+
+| Message | Cause | Solution |
+|---|---|---|
+| « Pause, carte trop chaude (… °C) » ou « Pause, la carte refroidit (… °C) » | protection normale | attendre : la reprise est automatique |
+| « La carte graphique surchauffe : calcul coupé 3 fois de suite (…). … » (testé) | refroidissement insuffisant | vérifier ventilateurs, poussière, aération du boîtier |
+| « La carte graphique reste à … °C après 60 minutes de pause… » (testé) | elle ne refroidit pas | idem |
+| « La température de la carte graphique est illisible : le calcul est arrêté par sécurité. … » (testé) | capteurs muets | réessayer ; sinon redémarrer le container |
+| dans le journal : « carte graphique, … °C : coupure décidée : … », puis « SIGKILL envoyé au processus … » | protection normale, pas une panne | attendre : le calcul est refait avec la même graine, systemd relance ComfyUI |
+
+### Téléchargement des modèles (journal `/srv/models/download.log`)
+
+| Message | Cause | Solution |
+|---|---|---|
+| « ARRÊT, disque : … » (testé) | moins de 30 Go resteraient libres sur `/srv/models` | libérer de la place, puis `start` |
+| « SHA-256 faux … Fichier supprimé. », puis « ÉCHEC … deux fois de suite » (testé) | fichier reçu différent de celui attendu | relancer `start` plus tard ; si cela revient, c'est une anomalie : ne la contourne pas |
+| « coupure à … Go (…), nouvel essai » (testé) | réseau | rien : reprise automatique. Après un redémarrage du container, relancer `start` |
+
+Pour « forge n'a pas accès à /dev/kfd », « Vulkan ne voit pas la RX 7900 XTX » ou « PyTorch ne voit pas le GPU », voir [installation](installation.md). Réglages et mesures des moteurs : [moteurs](moteurs.md).

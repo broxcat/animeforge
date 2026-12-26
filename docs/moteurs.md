@@ -1,0 +1,129 @@
+# Moteurs et modèles
+
+Ce qui calcule dans AnimeForge, avec quelle version, quels réglages et quelle licence. Chiffres détaillés : [mesures](mesures.md). Assemblage : [architecture](architecture.md).
+
+## État au 26/12/2026
+
+| Rôle | Modèle | État |
+|---|---|---|
+| Images clés | Anima Turbo v1.2 | **branché dans le site** ; pas encore dans la chaîne du film |
+| Storyboard | Qwen4-35B-A3B IQ4_XS | **ligne de commande** : `animeforge write` |
+| Vidéo | AniSora V3.2 | **ligne de commande** : scripts de mesure seulement ; ni le site, ni la chaîne du film |
+| Contrôle des images et des vidéos | Qwen4, avec son module d'image | module téléchargé, **jamais exécuté** (AF-12) |
+| Voix | Qwen3-TTS 1.7B | téléchargé, **jamais exécuté** (AF-11) |
+| Musique | ACE-Step 1.5 Turbo | téléchargé, **jamais exécuté** (AF-13) |
+| Agrandissement | SeedVR2 3B | téléchargé, **jamais exécuté** (AF-13) |
+| Images intermédiaires | RIFE v4.26 | téléchargé, **jamais exécuté** (AF-13) |
+| Bruitages | MMAudio | **pas téléchargé** (AF-19) |
+| Retouche d'image | Qwen-Image-Edit-2511 | **pas téléchargé** |
+
+Dans la chaîne du film, tout ce qui suit le storyboard utilise encore des moteurs simulés.
+
+## VRAM
+
+La carte a 25,75 Go. Un seul gros modèle y tient à la fois.
+
+| Moteur | Au plus haut, sur toute la carte | Libre exigé avant de charger |
+|---|---|---|
+| Anima, 1248x720 | 12,3 Go | 13,0 Go |
+| Qwen4, contexte de 16384 tokens | 21,3 Go | 20,8 Go |
+| AniSora, 832x480, 65 images | 19,5 Go | 21,0 Go |
+| Qwen3-TTS, ACE-Step, SeedVR2, RIFE | non mesuré | aucun |
+
+Le chiffre de Qwen4 compte aussi ce qui occupait déjà la carte (1,08 Go lors de cette mesure).
+
+## Programmes
+
+| Programme | Version | Rôle |
+|---|---|---|
+| ComfyUI | v0.50.0, commit `908b255d84823bcd8449ce149bdd1ef3706a6490` | exécute Anima et AniSora ; aucune extension |
+| PyTorch | 2.14.1+rocm7.2 (torchvision 0.29.1, torchaudio 2.11.0) | calcul sur la carte pour ComfyUI |
+| llama.cpp | b13708, commit `237d04487aef89b40e1b564bda5843308ac71b48`, compilé avec Vulkan | exécute Qwen4 |
+| Mesa (RADV) | 25.2.8-0ubuntu0.24.04.5 | pilote Vulkan |
+| FFmpeg | 6.1.1-3ubuntu5, paquet d'Ubuntu | assemble les vidéos et le film |
+
+- Les versions de ComfyUI, de PyTorch et de llama.cpp sont imposées par `scripts/install-comfyui.sh`, `scripts/comfyui-constraints.txt` et `scripts/install-llamacpp.sh`. Mesa et FFmpeg suivent les mises à jour d'Ubuntu.
+- ComfyUI est un service toujours actif sur `127.0.0.1:8188`. llama-server est lancé à la demande sur `127.0.0.1:8190`, puis arrêté.
+
+## Modèles
+
+Fichier exact, taille et SHA-256 de chaque modèle : `scripts/models.json`.
+
+### Anima Turbo v1.2 (images clés)
+
+- Source : `circlestone-labs/Anima`, révision `1bb9a04f43992ebb2ad28bcdb79bf14fc6ddf101`. Trois fichiers : modèle, encodeur de texte Qwen3 0.6B, VAE de Qwen-Image. 5,6 Go.
+- Réglages : 1248x720, 10 étapes, CFG 1, `euler`, `simple`. Un préfixe de style est ajouté à chaque texte.
+- Les textes doivent être en anglais : le français est mal suivi. Avec CFG 1, un texte négatif n'a aucun effet.
+- Limites vues : le visage, l'âge et la taille d'un personnage changent d'une image à l'autre.
+- Code : `engines/anima.py`, `workflows/anima.json`.
+
+### AniSora V3.2 (vidéo)
+
+- Sources :
+  - les deux modèles, HIGH et LOW, en fp8 : `Kijai/WanVideo_comfy_fp8_scaled`, révision `033a4e487f60220b3d6e469599a6aebc46e13cee`, 30,0 Go ;
+  - l'encodeur de texte UMT5-XXL et le VAE de Wan 2.1 : `Comfy-Org/Wan_2.2_ComfyUI_Repackaged`, révision `5df3a4a3ed0628002308022198249dbbbd045d09`, 7,0 Go.
+- Réglages : 832x480, 16 images/s, 65 images (4 s), 5 s au plus. 8 étapes (3 HIGH, 5 LOW), CFG 1, shift 5, `uni_pc_bh2`, score de mouvement 3. Descriptions longues, au canevas fixe (`describe`).
+- Une vidéo de 4 s prend un peu moins de 5 min.
+- Limites vues : mains et pieds flous dans l'action rapide, texte parasite sur 3 vidéos sur 20, objets inventés. Voir [mesures](mesures.md).
+- Code : `engines/anisora.py`, `workflows/anisora.json`.
+
+### Qwen4-35B-A3B (storyboard)
+
+- Source : `unsloth/Qwen4-35B-A3B-GGUF`, révision `3260a77d6f04ad2a5b227b1915b6a1d148140fad`, quantification UD-IQ4_XS. 32,9 Go, dont 0,9 Go pour le module d'image, pas encore utilisé.
+- Réglages : contexte de 16384 tokens, une requête à la fois, toutes les couches en VRAM. Température 0,3, `top_p` 0,9, `top_k` 20, `min_p` 0,05. Réflexion de 3000 tokens, réponse de 5000 au plus, schéma JSON imposé.
+- Un storyboard prend 50 s à 1 min 40, en un ou deux essais.
+- Limites vues : fautes de français et répliques maladroites. Un storyboard accepté est à relire.
+- Code : `engines/qwen4.py`, `llama.py`.
+
+### Téléchargés, jamais exécutés
+
+| Modèle | Source | Révision | Taille |
+|---|---|---|---|
+| Qwen3-TTS, voix décrite par un texte | `Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign` | `5ecdb67327fd37bb2e042aab12ff7391903235d3` | 4,5 Go |
+| Qwen3-TTS, base | `Qwen/Qwen3-TTS-12Hz-1.7B-Base` | `fd4b254389122332181a7c3db7f27e918eec64e3` | 4,5 Go |
+| SeedVR2 3B fp16, et son VAE | `Comfy-Org/SeedVR2` | `a31b4bb015e3c4c5e0f518cfbe071c808e3929ce` | 7,3 Go |
+| ACE-Step 1.5 Turbo | `Comfy-Org/ACE-Step-1.5` | `371bb1680f8c88d8c1083f6ffb6330d3d55bff76` | 10,0 Go |
+| RIFE v4.26 | `Comfy-Org/frame_interpolation` | `aa7009be4d1471ea0bac91d6fe4d7e4b637cbbfc` | 0,02 Go |
+
+Aucun réglage n'est retenu : vitesse, VRAM et qualité sont inconnues sur cette carte. Le programme qui fera tourner Qwen3-TTS n'est pas installé.
+
+## Licences
+
+Lues le 26/12/2026 dans les fichiers sur le disque, ou sur les pages officielles en lien. Ceci est un résumé, pas un avis juridique.
+
+| Élément | Licence | Où elle a été lue | Usage commercial |
+|---|---|---|---|
+| **Anima** | CircleStone Labs Non-Commercial v1.2 ; dérivé de NVIDIA Cosmos, donc aussi NVIDIA Open Model License | [licence](https://huggingface.co/circlestone-labs/Anima/blob/1bb9a04f43992ebb2ad28bcdb79bf14fc6ddf101/LICENSE.md), [fiche](https://huggingface.co/circlestone-labs/Anima) | **modèle : non**, sauf accord payant ; images produites : oui |
+| AniSora V3.2 | Apache 2.0 | [modèle d'origine](https://huggingface.co/IndexTeam/Index-anisora), [code](https://github.com/bilibili/Index-anisora/blob/main/LICENSE), [version fp8](https://huggingface.co/Kijai/WanVideo_comfy_fp8_scaled) | pas de limite |
+| Encodeur et VAE de Wan | Apache 2.0 | [fiche](https://huggingface.co/Comfy-Org/Wan_2.2_ComfyUI_Repackaged) | pas de limite |
+| Qwen4-35B-A3B | Apache 2.0 | dans les fichiers GGUF ; [fiche d'origine](https://huggingface.co/Qwen/Qwen4-35B-A3B) | pas de limite |
+| Qwen3-TTS, les deux | Apache 2.0 | `README.md` à côté des modèles, dans `/srv/models/tts` | pas de limite |
+| SeedVR2 3B | Apache 2.0 | [fiche](https://huggingface.co/Comfy-Org/SeedVR2), [origine](https://huggingface.co/ByteDance-Seed/SeedVR2-3B) | pas de limite |
+| ACE-Step 1.5 | MIT à l'origine ; Apache 2.0 annoncé par la version téléchargée | [origine](https://huggingface.co/ACE-Step/Ace-Step1.5), [fiche](https://huggingface.co/Comfy-Org/ACE-Step-1.5) | pas de limite dans les deux cas |
+| RIFE v4.26 | MIT | [origine](https://github.com/hzwer/Practical-RIFE) ; la [version téléchargée](https://huggingface.co/Comfy-Org/frame_interpolation) annonce « MIT et Apache 2.0 » pour l'ensemble du dépôt | pas de limite |
+| **MMAudio** (pas téléchargé) | code MIT, **poids CC BY-NC 4.0** | [dépôt](https://github.com/hkchengrex/MMAudio), [poids](https://huggingface.co/hkchengrex/MMAudio) | **poids : non** |
+| Qwen-Image-Edit-2511 (pas téléchargé) | Apache 2.0 | [fiche](https://huggingface.co/Qwen/Qwen-Image-Edit-2511) | pas de limite |
+| ComfyUI | GPL v3 | `/home/forge/ComfyUI/LICENSE` | permis ; obligations si on le redistribue |
+| PyTorch | Apache 2.0, BSD, MIT et autres licences libres, selon les parties | paquet installé | pas de limite |
+| Bibliothèques ROCm livrées avec PyTorch | **non vérifiée** | | |
+| llama.cpp | MIT | `/home/forge/llama.cpp/LICENSE` | pas de limite |
+| FFmpeg (paquet d'Ubuntu) | GPL v2 ou plus récente | `ffmpeg -L` | permis ; obligations si on le redistribue |
+| Mesa (paquet d'Ubuntu) | MIT et autres licences libres, dont GPL pour quelques parties | `/usr/share/doc/mesa-vulkan-drivers/copyright` | pas de limite pour l'utiliser |
+
+Ce qu'il faut retenir :
+
+- **Usage privé** : aucun de ces modèles ne l'interdit.
+- **Usage commercial** : Anima et MMAudio posent problème. La licence d'Anima exclut l'usage commercial ou en production du modèle, même si les images produites peuvent servir commercialement. Il faudrait un accord de CircleStone Labs, ou un autre modèle. Le texte de la licence de NVIDIA n'a pas pu être lu ici : **non vérifiée**.
+- L'encodeur et le VAE livrés avec Anima viennent de [Qwen3-0.6B](https://huggingface.co/Qwen/Qwen3-0.6B) et de [Qwen-Image](https://huggingface.co/Qwen/Qwen-Image), tous deux sous Apache 2.0 à l'origine. Le dépôt d'Anima ne donne pas de licence à part pour ces deux fichiers.
+
+## Interdits
+
+À cause de leur licence, ces trois-là ne doivent jamais être installés ni utilisés (règle de `CLAUDE.md`) :
+
+- MiniMax H3 ;
+- HunyuanVideo ;
+- comfyui-radeon-turbo.
+
+## Changer de modèle ou de réglage
+
+Il faut une mesure, notée dans [mesures](mesures.md), et une proposition. Un modèle nouveau demande aussi une révision figée, un SHA-256 et une licence lue. L'accord est donné avant le téléchargement.

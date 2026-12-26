@@ -1,0 +1,63 @@
+# Historique
+
+Une entrée par carte Trello, la plus récente en haut. Le détail est dans les commits (`git log --grep AF-09`), les chiffres dans [docs/mesures.md](docs/mesures.md).
+
+## AF-30 · Une seule copie et une vraie documentation (26/12/2026)
+
+- `~/animeforge` est la seule version du projet. Les trois copies de travail et le script de retour à l'ancienne interface sont supprimés.
+- Nouveaux documents : installation, utilisation, moteurs et licences, sécurité, sauvegarde, dépannage, et cet historique.
+- `docs/https.md` est remplacé par `docs/securite.md`.
+
+## AF-09 · Une idée devient un storyboard (26/12/2026)
+
+- `animeforge write "idée"` fait écrire les plans par Qwen4, puis rend la mémoire de la carte. `read` relit un storyboard, `shorten` et `split` corrigent un plan trop long.
+- Les fiches des personnages, décors et objets sont insérées mot pour mot par le code.
+- Trois séries de 10 idées : 10 storyboards valides à chaque fois, en 49 à 100 s par idée.
+- `scripts/make-keyframes.py` dessine les images clés d'un storyboard et les réunit sur une planche.
+- Protection thermique de tous les calculs : pause à 106 °C, coupure à 109 °C, reprise après 30 s de suite sous 70 °C.
+- Interface : images en hauteur affichées entières, temps annoncé avec le chargement du modèle, ZIP et contour de focus corrigés.
+- Limites : français parfois maladroit, raccords parfois faux, personnages qui changent d'une image à l'autre. Suite dans AF-34.
+
+## AF-29 · Compte et HTTPS (26/12/2026)
+
+- Connexion par identifiant et mot de passe, essais limités, sessions de 30 jours ou 12 heures, page Compte.
+- HTTPS sur le port 8443 avec une autorité locale. Le port 8080 ne fait que rediriger.
+
+## AF-08 · Banc de 20 plans (26/12/2026)
+
+- 20 vidéos sur 20 réussies, 290 s en médiane, 19,5 Go de mémoire vidéo, reprise prouvée après une coupure.
+- Estimation pour une scène de 30 s : 39 min avec une prise par plan, 117 min avec trois.
+
+## AF-07 · Vidéo depuis une image (25 et 26/12/2026)
+
+- AniSora V3.2 par l'API de ComfyUI, en 832x480.
+- Réglages comparés sur 17 essais. Le 1280x720 est écarté : 34 minutes par vidéo.
+
+## AF-27 · Interface web (25 et 26/12/2026, en cours)
+
+- Lot A : connexion, Accueil, Générer en image, projets, Ressources, personnages. Une file garde les demandes après un arrêt.
+- Restent à faire : vidéo et Timeline (lot B), Canvas et Agent (lot C).
+
+## AF-06 · Images clés (25/12/2026)
+
+- Anima par l'API de ComfyUI, en 1248x720. Chaque nœud et chaque fichier de modèle est vérifié avant le chargement.
+
+## AF-05 · Modèles (25/12/2026)
+
+- 38 fichiers, 102 Go, versions figées et empreintes SHA-256 vérifiées. Le téléchargement reprend où il s'était arrêté.
+
+## AF-04 · llama.cpp (25/12/2026)
+
+- `llama-server` compilé avec Vulkan, lancé à la demande puis arrêté. La mémoire libre de la carte est contrôlée avant chaque chargement.
+
+## AF-03 · ComfyUI et PyTorch ROCm (25/12/2026)
+
+- Installation par un script qu'on peut relancer, versions figées, service systemd.
+
+## AF-02 · Cadre du projet (25/12/2026)
+
+- Chaîne complète avec des moteurs simulés : voix, images, vidéos, contrôle, montage. Reprise après une coupure, plan refait seul.
+
+## AF-01 · Container (25/12/2026)
+
+- Container Ubuntu 24.04 non privilégié, avec accès à la carte graphique.

@@ -1,16 +1,47 @@
 # Architecture d'AnimeForge
 
-État au 25/12/2026 : le squelette tourne avec des moteurs simulés. ComfyUI et llama-server sont installés. Anima produit des images clés par son connecteur (AF-06), et AniSora anime une image clé (AF-07). Aucun des deux n'est encore branché sur la chaîne de rendu du film. Les autres modèles du rendu n'ont pas été exécutés.
+État au 26/12/2026. Deux chemins existent :
+
+- **L'interface web** crée de vraies images avec Anima.
+- **La chaîne du film** écrit de vrais storyboards avec Qwen4, mais la suite (voix, images, vidéos, musique) utilise encore des moteurs simulés. Anima et AniSora marchent par leurs connecteurs et des scripts ; les brancher sur la chaîne est la carte AF-10.
+
+Les modèles de voix, de musique et de finition sont téléchargés, mais n'ont jamais été exécutés. Ceux de retouche (Qwen-Image-Edit-2511) et de bruitages (MMAudio) sont choisis, mais pas téléchargés. Versions, réglages et licences : [moteurs.md](moteurs.md).
 
 ## But
 
 Transformer une idée en courte scène d'anime, entièrement en local, pour un usage privé. Internet sert à installer et à télécharger, jamais au rendu.
 
+## Schéma
+
+Trait plein : en service. Pointillé : prévu, pas encore branché.
+
+```mermaid
+flowchart TD
+    N[Navigateur] -->|HTTPS 8443| W[animeforge-web<br/>FastAPI et React]
+    T[Terminal] --> C[animeforge<br/>ligne de commande]
+    W --> F[File d'images<br/>studio.py]
+    C --> P[Chaîne du film<br/>pipeline.py]
+    F --> G{{gpu.py<br/>un seul gros modèle à la fois}}
+    P --> G
+    G -->|images| U[ComfyUI<br/>127.0.0.1:8188]
+    G -->|storyboard| L[llama-server<br/>127.0.0.1:8190]
+    U --> A[Anima]
+    U -.-> V[AniSora]
+    L --> Q[Qwen4]
+    P --> S[Moteurs simulés<br/>voix, images, vidéo, musique]
+    P --> M[FFmpeg<br/>montage]
+    H[thermal.py<br/>protection thermique] -->|pause ou coupe| U
+    H -->|pause ou coupe| L
+    W --> D[(SQLite et fichiers<br/>/srv/projects)]
+    C --> D
+    W --> K[(Compte et certificats<br/>~/.config/animeforge)]
+```
+
 ## Machine (vérifiée le 25/12/2026)
 
 - Container LXC non privilégié, Ubuntu 24.04, 24 threads, 52 Go de RAM, 8 Go de swap.
 - GPU gfx1100, 24 Go de VRAM. `/dev/kfd` et `/dev/dri/renderD128` s'ouvrent en lecture et écriture ; ils appartiennent au groupe `render` (GID 993).
-- `/srv/models` : 105 Go libres avec tous les modèles. `/srv/projects` : 56 Go libres. Racine : 111 Go libres, après son agrandissement.
+- Place libre le 26/12/2026, tous les modèles téléchargés : 99 Go sur `/srv/models`, 56 Go sur `/srv/projects`, 98 Go sur la racine.
 
 ## Chaîne de rendu
 
@@ -48,7 +79,7 @@ Une étape traite tous les plans avant la suivante. Seule exception : les plans 
 | Musique, bruitages | ACE-Step 1.5, MMAudio | à choisir, AF-13 et AF-19 |
 | Finition | SeedVR2, RIFE | à choisir, AF-13 |
 
-Dépôts, révisions, tailles et SHA-256 sont figés dans `scripts/models.json` ; les licences sont sur la carte AF-05. Un choix qui se révèle mauvais est remplacé sur la base d'une mesure notée dans `docs/mesures.md`.
+Dépôts, révisions, tailles et SHA-256 des modèles téléchargés sont figés dans `scripts/models.json` ; les licences sont dans [moteurs.md](moteurs.md). Un choix qui se révèle mauvais est remplacé sur la base d'une mesure notée dans `docs/mesures.md`.
 
 Chaque rôle a une interface Python (charger, produire, décharger) et deux versions : la vraie et une version simulée. La version simulée produit de vrais fichiers (PNG, WAV, MP4) sans GPU. Les tests et le film factice utilisent donc le même orchestrateur que le vrai rendu.
 
@@ -68,13 +99,13 @@ Chaque rôle a une interface Python (charger, produire, décharger) et deux vers
 - Service systemd `comfyui`, sous `forge`, sur 127.0.0.1:8188, démarré avec le container. Journal : `journalctl -u comfyui`.
 - Tout est posé par `scripts/install-comfyui.sh`, que l'on peut relancer : le service ne redémarre que si quelque chose a changé.
 - `--offline`, d'après le code de la v0.50.0 : ajoute un en-tête qui interdit au navigateur de joindre un autre site, ne charge pas les nœuds partenaires (payants, distants) et refuse l'envoi vers le cloud de Comfy. L'option ne coupe pas le réseau du serveur Python lui-même : la preuve hors ligne reste à faire avec Internet coupé (AF-14).
-- Au repos, sans modèle, ComfyUI occupe 101 Mo de VRAM.
+- Juste après son démarrage, ComfyUI occupe 101 Mo de VRAM. Après un calcul, environ 0,7 Go restent occupés.
 
 ## Images clés (AF-06)
 
 - `comfy.py` parle à l'API de ComfyUI : contrôle du workflow, exécution, récupération du fichier, déchargement. `engines/anima.py` est le moteur ; son workflow est `workflows/anima.json`.
 - Avant tout chargement, chaque nœud, entrée et fichier de modèle est comparé à `/object_info`. Une différence est refusée avec sa liste.
-- Images en 1248x720, au même format que la vidéo (832x480), qui les réduira.
+- Pour un film : images en 1248x720, au même format que la vidéo (832x480), qui les réduira. L'interface propose 480p et 720p, dans 8 formats.
 - Un préfixe de style est ajouté à chaque prompt. Avec CFG 1, un prompt négatif n'a aucun effet.
 - Mesures : `docs/mesures.md`, à refaire avec `scripts/check-anima.py`.
 - Anima ne prend que du texte, et suit mal le français : les prompts sont à écrire en anglais.
@@ -84,7 +115,7 @@ Chaque rôle a une interface Python (charger, produire, décharger) et deux vers
 - `engines/anisora.py` et `workflows/anisora.json`, avec les nœuds natifs de ComfyUI. Réglages du code officiel (`bilibili/Index-anisora`, dossier `anisoraV3.2`, commit 119e823a) : 8 étapes, CFG 1, shift 5, 16 images/s, 3 étapes pour le modèle HIGH puis 5 pour le modèle LOW (`boundary = 0.900`).
 - Échantillonneur `uni_pc_bh2`, le plus proche du `unipc` officiel. Différence connue : ComfyUI repart sans historique au changement de modèle, le code officiel le garde.
 - Quatre phases, chacune suivie d'un déchargement : texte et image, HIGH, LOW, décodage. ComfyUI garde les résultats intermédiaires. La VRAM libre est contrôlée avant chaque phase.
-- La fin de prompt demandée par le README est ajoutée par le code ; `motion` (2 à 4) règle l'ampleur du mouvement.
+- La fin de prompt demandée par le README est ajoutée par le code ; `motion` règle l'ampleur du mouvement : le code accepte 2 à 4, la valeur retenue est 3.
 - Descriptions longues, avec un canevas fixe assemblé par `describe` : décor, personnages, mouvements dans l'ordre, caméra, ce qui ne doit pas changer (choix de Lucas, 26/12/2026).
 - Les images rendues sont assemblées par FFmpeg (H.264, CRF 12, BT.709).
 - Mesures et défauts : `docs/mesures.md`, à refaire avec `scripts/check-anisora.py`.
@@ -98,7 +129,7 @@ Chaque rôle a une interface Python (charger, produire, décharger) et deux vers
 
 ## Gestion de la VRAM
 
-- `gpu.py` est seul à charger et décharger. Il décharge le moteur en place avant d'en charger un autre ; si le déchargement échoue, rien d'autre n'est chargé.
+- `gpu.py` décide seul quel moteur est en place ; AniSora change ensuite lui-même de modèle entre ses phases. Il décharge le moteur en place avant d'en charger un autre ; si le déchargement échoue, rien d'autre n'est chargé.
 - Un rendu garde un verrou de fichier (`flock`) du début à la fin. Il vaut pour toute la machine : un second rendu est refusé avant d'avoir rien écrit. Le noyau libère le verrou si le processus est tué.
 - `vram.py` lit les compteurs du pilote, qui couvrent toute la carte, autres containers compris. `require_vram` refuse un modèle avant son chargement et donne la VRAM libre et la VRAM nécessaire.
 - Si un autre programme prend la carte ensuite, amdgpu ne signale rien : il repousse le modèle en RAM, et tout ralentit. `check_spill` le détecte après le chargement et avant chaque requête.
@@ -108,7 +139,7 @@ Chaque rôle a une interface Python (charger, produire, décharger) et deux vers
 - La RAM compte aussi : le cache des fichiers entre dans la limite de 52 Go du container. Quand il la remplit (relecture des SHA-256, gros GGUF), un chargement prend des minutes au lieu de secondes, et ComfyUI ne répond plus. `drop_file_cache` retire ce cache avant chaque chargement d'AniSora ; à étendre aux autres moteurs (AF-10).
 - Le service de ComfyUI fixe deux seuils de malloc pour rendre la RAM après un déchargement complet. Sans eux, elle s'accumule et le pilote finit par suspendre les calculs. Anima se charge 3 s moins vite.
 - **Protection thermique** (`thermal.py`, seuils de Lucas) : pendant tout calcul, un fil lit le point chaud 10 fois par seconde. À 109 °C sur 3 relevés de suite, il tue le processus qui calcule, ComfyUI ou llama-server ; après 30 s à 106 °C, il fait attendre le calcul suivant. Reprise après 30 s de suite sous 70 °C (choix de Lucas, 26/12/2026) : le point chaud retombe en une seconde alors que le radiateur est encore chaud. Un relevé à 70 °C ou plus, ou un capteur muet, remet le compte à zéro. L'image, la vidéo ou la requête coupée est refaite avec la même graine. Trois coupures de suite, ou des capteurs muets pendant 3 s, sont une panne générale. `Comfy.run` et `LlamaServer` passent toujours par elle : la file web, la chaîne et les scripts n'ont rien à faire. C'est le seul cas où AnimeForge tue ComfyUI, que systemd relance aussitôt. Épreuves : `scripts/check-thermal.py`.
-- À faire avec les vrais moteurs (AF-10) : appeler `require_vram` avant chaque chargement, y compris pour ComfyUI, et surveiller le débordement en RAM de ComfyUI.
+- `require_vram` est appelé avant chaque chargement d'Anima, d'AniSora et de Qwen4. À faire (AF-10) : surveiller aussi le débordement en RAM de ComfyUI ; `check_spill` ne couvre que `llama-server`.
 
 ## Storyboard (AF-09)
 
@@ -126,11 +157,11 @@ Chaque rôle a une interface Python (charger, produire, décharger) et deux vers
 
 Avant les voix, la durée d'une réplique est estimée à 14 caractères par seconde plus 0,4 s : une hypothèse, à recaler sur Qwen3-TTS (AF-11).
 
-La durée d'un plan est la plus longue entre la durée souhaitée et celle de ses répliques plus une courte marge. Elle est limitée à 5 s : si des répliques dépassent, le rendu s'arrête après les voix, avant toute image, et liste en une fois tous les plans à découper. Elle est arrondie au-dessus à un nombre d'images de la forme 4n+1 : 65 images à 16 images/s pour 4 s, d'après AF-07, et 81 au plus pour 5 s. Le README d'AniSora V3.2 demande la forme 8x+1 : 65, 73 et 81 conviennent aux deux, 69 et 77 non. À trancher dans AF-07.
+La durée d'un plan est la plus longue entre la durée souhaitée et celle de ses répliques plus une courte marge. Elle est limitée à 5 s : si des répliques dépassent, le rendu s'arrête après les voix, avant toute image, et liste en une fois tous les plans à découper. Elle est arrondie au-dessus à un nombre d'images de la forme 4n+1 : 65 images à 16 images/s pour 4 s, d'après AF-07, et 81 au plus pour 5 s. Le README d'AniSora V3.2 demande la forme 8x+1 : 65, 73 et 81 conviennent aux deux, 69 et 77 non. Ce choix reste ouvert.
 
 ## Données et reprise
 
-SQLite garde l'état, le disque garde les fichiers. Trois tables suffisent :
+SQLite garde l'état, le disque garde les fichiers. Trois tables pour les films (l'interface ajoute `media` pour ses créations et `characters` pour ses personnages) :
 
 - **projet** : idée, storyboard validé.
 - **prise** : étape, plan, réplique, numéro, fichier, prompt, graine, modèle, temps de calcul, note, cause du refus, image clé d'origine, active ou remplacée.
@@ -140,7 +171,7 @@ Un fichier est écrit sous un nom temporaire puis renommé, et la prise n'est en
 
 Refaire un plan écarte ses prises sans effacer les fichiers, puis relance la suite de ce plan et le montage. Si ses voix changent, la musique est refaite aussi.
 
-Chaque projet a son dossier dans `/srv/projects`. Les poids restent dans `/srv/models`. Aucun des deux n'entre dans git.
+Chaque film a son dossier dans `/srv/projects` ; les images de l'interface sont toutes dans `/srv/projects/media`. Les poids restent dans `/srv/models`. Aucun des deux n'entre dans git.
 
 ## Accès
 
@@ -150,7 +181,7 @@ Une ligne de commande et une interface web (AF-27). ComfyUI et llama-server éco
 
 - `web/` : React, TypeScript et Vite, compilés dans `src/animeforge/static` (hors de git) par `scripts/install-web.sh`. FastAPI sert ces fichiers et l'API sous `/api`. Police Inter et icônes Lucide sont servies par la machine ; une politique de sécurité interdit au navigateur tout autre site.
 - Toutes les couleurs, tailles et durées sont dans `web/src/styles/variables.css`. Les vignettes de l'Accueil ont été dessinées par Anima.
-- Lot A : connexion, Accueil, Générer en mode image, projets, Ressources, personnages. Vidéo, Timeline (lot B), Canvas et Agent (lot C) sont grisés « À venir ». Le Canvas a sa place dans `web/src/lots`.
+- Lot A : connexion, Accueil, Générer en mode image, projets, Ressources, personnages. Vidéo, Timeline (lot B), Canvas et Agent (lot C) sont annoncés « À venir » ; le Canvas ouvre une page qui le dit. Le Canvas a sa place dans `web/src/lots`.
 - **Service** : `animeforge-web`, sous `forge`. HTTPS sur le port 8443 ; le port 8080 ne fait que rediriger. Sans compte ou sans certificat, il s'arrête avec le code 78 et systemd ne le relance pas.
 - **File** (`studio.py`) : la table `media` contient créations, imports et file d'attente. Un seul fil traite une image à la fois. La graine est fixée à la demande : après un arrêt, l'image reprise est la même. AF-10 pourra y ajouter ses étapes.
 - **GPU** : la file passe par `gpu.py` et garde son verrou tant qu'Anima est chargé, 5 minutes au plus après la dernière demande. Pendant ce temps, un rendu lancé dans le terminal est refusé ; l'inverse est vrai aussi. Une panne générale met toute la file en échec, avec une phrase qui dit quoi faire ; « Réessayer » relance.
@@ -158,7 +189,7 @@ Une ligne de commande et une interface web (AF-27). ComfyUI et llama-server éco
 - **Fichiers** : tous dans `media/`, nommés par identifiant. Changer de projet ne déplace aucun fichier. Le navigateur n'envoie que des identifiants.
 - **Personnages** : @ insère un identifiant ; le serveur le remplace par la description, mot pour mot. Le texte complet est gardé avec l'image : la refaire ne dépend pas d'une fiche modifiée depuis. AF-15 enrichira ces fiches.
 - **Accès** (`accounts.py`, `auth.py`) : identifiant et mot de passe, haché avec scrypt et un sel unique. Compte, sessions, essais et journal sont dans `~/.config/animeforge/access.db`, à part des projets. Un seul compte, base prête pour plusieurs ; il se crée et se réinitialise dans le terminal. Essais limités par adresse et par compte, avec une attente de 30 s à 15 min ; une adresse déjà connectée avec succès échappe à l'attente du compte, jamais à la sienne. Sessions de 30 jours ou 12 heures, stockées hachées, cookie `__Host-` Secure, HttpOnly et SameSite=Strict. Chaque requête est contrôlée avant toute route : adresse privée, HTTPS, Host, Origin, taille, session. Changer le mot de passe ferme les autres sessions.
-- **HTTPS** (`certs.py`, `server.py`) : autorité locale limitée à `192.168.0.128` et `animeforge.local`, certificat de 90 jours refait par le service 30 jours avant la fin, sans redémarrage. Un échec s'affiche dans l'interface. Voir `docs/https.md`.
+- **HTTPS** (`certs.py`, `server.py`) : autorité locale limitée à `192.168.0.128` et `animeforge.local`, certificat de 90 jours refait par le service 30 jours avant la fin, sans redémarrage. Un échec s'affiche dans l'interface. Voir `docs/securite.md`.
 - Limites connues : la clé de l'autorité reste sur le container, car le renouvellement en a besoin ; pendant une attaque continue depuis le réseau local, un nouvel appareil peut attendre tant qu'elle dure ; les sessions ouvertes et les adresses déjà connues ne sont pas touchées.
 - Les imports (PNG, JPEG, WebP, 20 Mo et 50 mégapixels au plus) sont décodés puis réencodés, sans métadonnées.
 
@@ -166,6 +197,6 @@ Une ligne de commande et une interface web (AF-27). ComfyUI et llama-server éco
 
 - VRAM prise par un autre container (Ollama, constaté le 25/12/2026) : détectée, mais pas empêchée. Le rendu s'arrête, il faut libérer la carte puis lancer `resume`.
 - Vitesse et mémoire de la vidéo sur ROCm : mesurées par AF-08.
-- VRAM mal rendue entre ComfyUI et llama.cpp : llama-server la rend toute (AF-04) ; ComfyUI reste à tester (AF-10).
-- Constance des personnages : validée par AF-18.
+- VRAM mal rendue entre ComfyUI et llama.cpp : llama-server la rend toute (AF-04) ; le passage de Qwen4 à Anima est mesuré (AF-09), le passage inverse ne l'est pas (AF-10).
+- Constance des personnages : pas acquise. Visage, âge et taille changent d'un plan à l'autre (AF-09) ; à valider par AF-18.
 - Place disque : garder 30 Go libres sur `/srv/models` (AF-05).

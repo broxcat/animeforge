@@ -1,8 +1,40 @@
 # Mesures
 
+Tout ce qui a été mesuré sur la carte, avec les commandes et les preuves. Réglages retenus et licences : [moteurs](moteurs.md).
+
+## Résumé
+
+| Calcul | Temps | VRAM de la carte au plus haut |
+|---|---|---|
+| Une image Anima, 1248x720 | environ 3,5 s ; première image 8 à 21 s, chargement compris | 12,3 Go |
+| Une vidéo AniSora de 4 s, 832x480 | 290 s de médiane ; 365 s pour la première | 19,5 Go |
+| Un storyboard Qwen4, commande entière | 49 à 100 s | 21,3 Go |
+
+- **Scène de 30 s** : 39 min avec une prise par plan, 117 min avec trois. Calcul à partir du banc, pour les images et les vidéos seulement.
+- **Même graine, même fichier** : vérifié à l'octet pour Anima et AniSora.
+- **Chaleur** : point chaud à 107 °C au plus pendant les 20 plans du banc, sans pause ni coupure.
+- **Qualité** : des défauts restent à chaque étape. Ils sont décrits dans chaque section.
+- **Jamais mesurés** : voix, musique, bruitages, agrandissement, interpolation et retouche.
+
+Conditions communes, sauf mention contraire : RX 7900 XTX, ComfyUI v0.50.0, PyTorch 2.14.1 pour ROCm 7.2, llama.cpp b13708. Limite de puissance de la carte : 303 W, sauf dans les sections qui disent 272 W. Les chemins sous `/srv/projects` désignent les preuves gardées sur la machine, hors du dépôt.
+
+## Sommaire
+
+- [llama-server avec Vulkan (AF-04, 25/12/2026)](#llama-server-avec-vulkan-af-04-25122026)
+- [Images clés avec Anima (AF-06, 25/12/2026)](#images-clés-avec-anima-af-06-25122026)
+- [Formats et langue d'Anima (AF-27, 25/12/2026)](#formats-et-langue-danima-af-27-25122026)
+- [Vidéo avec AniSora V3.2 (AF-07, 25/12/2026)](#vidéo-avec-anisora-v32-af-07-25122026)
+- [Banc de 20 plans (AF-08, 26/12/2026)](#banc-de-20-plans-af-08-26122026)
+- [Qwen4-35B-A3B avec llama-server (AF-09, 26/12/2026)](#qwen4-35b-a3b-avec-llama-server-af-09-26122026)
+- [Protection thermique (AF-09, 26/12/2026)](#protection-thermique-af-09-26122026)
+- [Carte limitée à 272 W (AF-09, 26/12/2026)](#carte-limitée-à-272-w-af-09-26122026)
+- [Canevas des descriptions de vidéo (AF-09, 26/12/2026)](#canevas-des-descriptions-de-vidéo-af-09-26122026)
+- [Storyboards avec Qwen4 (AF-09, 26/12/2026)](#storyboards-avec-qwen4-af-09-26122026)
+- [Images clés tirées des storyboards (AF-09, 26/12/2026)](#images-clés-tirées-des-storyboards-af-09-26122026)
+
 ## llama-server avec Vulkan (AF-04, 25/12/2026)
 
-llama.cpp b13708, RADV Mesa 25.2.8, RX 7900 XTX. Contexte de 4096 tokens, une seule requête à la fois.
+RADV Mesa 25.2.8. Contexte de 4096 tokens, une seule requête à la fois.
 
 Modèle de test : `Qwen3-1.7B-Q8_0.gguf` (1,83 Go, Apache 2.0), dans `/srv/models/llm/test`.
 
@@ -19,11 +51,11 @@ Carte prise par un autre programme (essai avec un processus PyTorch de 24 à 25 
 - Sans contrôle, llama-server démarre sans erreur, mais 1,5 Go passent en RAM : 23 tokens/s au lieu de 161 sur le même essai court (64 tokens, 4 requêtes possibles à la fois).
 - Avec contrôle : refus avant le chargement si la carte est déjà prise, arrêt à la requête suivante si elle est prise en cours de route.
 
-Ces chiffres ne disent rien de Qwen4-35B-A3B : à mesurer après AF-05.
+Qwen4-35B-A3B est mesuré à part, plus bas.
 
 ## Images clés avec Anima (AF-06, 25/12/2026)
 
-Anima Turbo v1.2, ComfyUI v0.50.0, RX 7900 XTX. 1248x720, 10 étapes, CFG 1, `euler`, `simple`.
+Anima Turbo v1.2. 1248x720, 10 étapes, CFG 1, `euler`, `simple`.
 
 Commande : `.venv/bin/python scripts/check-anima.py /srv/projects/af06-anima`, pendant le téléchargement des autres modèles.
 
@@ -50,7 +82,7 @@ Même modèle et mêmes réglages, une image à la fois, modèle déjà chargé 
 
 ## Vidéo avec AniSora V3.2 (AF-07, 25/12/2026)
 
-ComfyUI v0.50.0, PyTorch 2.14.1 ROCm 7.2, RX 7900 XTX. 832x480, 65 images à 16 images/s, 8 étapes (3 HIGH, 5 LOW), CFG 1, shift 5, `uni_pc_bh2`. Images de départ : AF-06.
+832x480, 65 images à 16 images/s, 8 étapes (3 HIGH, 5 LOW), CFG 1, shift 5, `uni_pc_bh2`. Images de départ : AF-06.
 
 Commande : `.venv/bin/python scripts/check-anisora.py /srv/projects/af07-anisora`
 
@@ -106,9 +138,9 @@ Commandes : `.venv/bin/python scripts/compare-video.py /srv/projects/revue-nuit/
 | 832x480 | 275 à 287 s, médiane 285 s | 361 s | 19,3 à 19,5 Go | 0 | 100 à 103 °C |
 | 1280x720 (un seul essai) | 2054 s (34 min) | | 22,3 Go | 0 | 102 °C |
 
-Rien n'est repoussé en RAM, mais ROCm a suspendu le calcul de 0,8 à 4,7 s par vidéo. Le maximum du point chaud dépasse celui de la température moyenne de la carte de 36 à 41 °C ; ces maximums ne sont pas forcément du même instant, le banc donnera la mesure simultanée.
+Rien n'est repoussé en RAM, mais ROCm a suspendu le calcul de 0,8 à 4,7 s par vidéo. Le maximum du point chaud dépasse celui de la température moyenne de la carte de 36 à 41 °C ; ces maximums ne sont pas forcément du même instant. Mesure simultanée : banc de 20 plans, plus bas.
 
-Ni la description, ni le score de mouvement, ni le shift ne changent le temps de façon sensible (275 s : la description était celle de l'essai précédent, son encodage n'a pas été refait). Avec 285 s par vidéo, le 720p coûte 7 fois plus : Lucas l'écarte et reste en 832x480, avec agrandissement en 1080p ensuite. Le réglage par défaut du moteur n'a pas changé.
+Ni la description, ni le score de mouvement, ni le shift ne changent le temps de façon sensible (275 s : la description était celle de l'essai précédent, son encodage n'a pas été refait). Avec 285 s par vidéo, le 720p coûte 7 fois plus : Lucas l'écarte et reste en 832x480, avec agrandissement en 1080p ensuite.
 
 Avis d'après les planches et des images extraites, sans mesure automatique de la qualité :
 
@@ -130,15 +162,13 @@ Défauts présents dans tous les essais, quel que soit le réglage :
 
 Défaut propre à un essai, à retenir pour le contrôle qualité (AF-12) : dans `gros-plan-temoin-g2`, la bouche s'ouvre et se referme trois fois (images 7, 11 et 24), comme si le personnage parlait. Rien ne le demandait.
 
-Dans l'ordre, ce que ces essais recommandent pour la vidéo, au choix de Lucas :
+Ce que Lucas en a retenu le 26/12/2026 : descriptions longues au canevas fixe, shift 5 et score de mouvement 3,0 pour tous les plans.
 
-1. Passer aux descriptions longues, avec le même canevas pour chaque plan : décor, personnage, mouvements dans l'ordre, puis ce qui ne doit pas changer.
-2. Garder shift 5 et cesser de régler le score de mouvement plan par plan : 3,0, la valeur par défaut du moteur, suffit.
-3. Dépenser le temps gagné en prises : deux prises en 832x480 prennent moins de 10 minutes, une seule en 1280x720 en prend 34. Les défauts restants changent d'une graine à l'autre ou viennent de l'image clé.
+Le temps gagné sur le 720p sert mieux en prises : deux prises en 832x480 prennent moins de 10 minutes, une seule en 1280x720 en prend 34. Les défauts restants changent d'une graine à l'autre ou viennent de l'image clé.
 
 ## Banc de 20 plans (AF-08, 26/12/2026)
 
-20 plans de 4 s à la suite, avec les réglages par défaut d'AniSora V3.2 (832x480, 65 images, 8 étapes, shift 5, descriptions courtes). Images clés Anima en 1248x720. ComfyUI v0.50.0, PyTorch 2.14.1 ROCm 7.2, RX 7900 XTX, limite de puissance 303 W, réglages de la carte non modifiés.
+20 plans de 4 s à la suite, avec les réglages par défaut d'AniSora V3.2 (832x480, 65 images, 8 étapes, shift 5, descriptions courtes). Images clés Anima en 1248x720. Limite de puissance 303 W, réglages de la carte non modifiés.
 
 Commande, qui lance ou reprend : `.venv/bin/python scripts/bench-video.py /srv/projects/revue-nuit/banc`. Le détail par plan est dans `resultats.md` et le relevé, seconde par seconde, dans `thermique.csv`, même dossier.
 
@@ -168,7 +198,7 @@ Relevé chaque seconde ; le point chaud est en plus lu 10 fois par seconde.
 - **Écart entre point chaud et moyenne, au même instant : il dépasse 30 °C.** Pendant les étapes de calcul : 34 °C en moyenne, 42 °C au plus, au-dessus de 30 °C 75 % du temps. Le maximum, 46 °C, date des images clés (106 contre 60 °C). Le point chaud oscille de 10 °C environ en quelques secondes ; lissé sur 10 s, l'écart reste de 34 °C (médiane).
 - **Fréquence : pas de baisse sensible due à la chaleur.** À phase égale, entre les 6 premiers plans et les 6 derniers : HIGH 2643 puis 2633 MHz (-0,4 %), LOW 2652 puis 2631 MHz (-0,8 %), pour 1 °C de plus environ. Les plans les plus chauds sont un peu plus lents en fréquence (moyennes par plan, entre les extrêmes : 1,8 % à phase égale, de 2619 à 2665 MHz en HIGH et de 2615 à 2662 MHz en LOW ; 1,6 % les deux phases réunies), mais le temps par étape ne change pas (31,0 s).
 - D'une seconde à l'autre, c'est l'inverse : la fréquence est plus haute quand la carte est plus chaude, car les deux suivent la charge. Ce relevé ne permet donc pas de séparer tout à fait chaleur et charge. La puissance, 292 W en moyenne, est proche de la limite de 303 W.
-- Limite de la sécurité : ComfyUI ne s'arrête qu'entre deux étapes. L'annulation mesurée à la relance a pris 31 s : à 109 °C, la carte pourrait calculer encore autant avant de s'arrêter.
+- Annuler proprement ne suffit pas à protéger la carte : ComfyUI ne s'arrête qu'entre deux étapes, et l'annulation mesurée à la relance a pris 31 s. Depuis AF-09, la protection thermique tue donc le processus à 109 °C.
 
 ### Défauts à détecter (pour AF-12)
 
@@ -191,7 +221,7 @@ Vus sur les planches et des images extraites. Plans du banc, une seule graine ch
 
 ## Qwen4-35B-A3B avec llama-server (AF-09, 26/12/2026)
 
-`Qwen4-35B-A3B-UD-IQ4_XS` en deux fichiers (20,5 et 11,5 Go), llama.cpp b13708, Vulkan, carte limitée à 272 W, une requête à la fois.
+`Qwen4-35B-A3B-UD-IQ4_XS` en deux fichiers (20,5 et 11,5 Go), Vulkan, carte limitée à 272 W, une requête à la fois.
 
 **Le modèle tient sur la carte** : 42 couches sur 42 en VRAM, aucun débordement, avec tous les contextes essayés.
 
@@ -223,14 +253,14 @@ Commande : `.venv/bin/python scripts/check-thermal.py DOSSIER [anima] [pause] [l
 Le code de coupure a été corrigé après cette épreuve. Refaite ensuite pour Anima et Qwen4 (`/srv/projects/af09/epreuve-thermique-2`) : décision à 82 et 89 °C, SIGKILL dans la même milliseconde, mort constatée après 0,2 et 0,1 s, attente de 16,0 et 0,5 s, résultats encore identiques. AniSora et la pause n'ont pas été refaits sur la carte.
 
 - Pause : l'image en cours finit, la suivante attend ; une annulation est obéie en 1 s pendant l'attente.
-- **Le point chaud retombe très vite** : de 90 à 68 °C en 1 s pour Qwen4, de 91 à 61 °C en 1,1 s pour AniSora. La première règle, « reprise dès le premier relevé sous 70 °C », donnait donc une attente très courte, alors que le radiateur était encore chaud.
-- Règle de Lucas depuis le 26/12/2026 : reprise après **30 s de suite** sous 70 °C. Un relevé à 70 °C ou plus, un capteur muet ou plus d'une seconde sans relevé remettent le compte à zéro. Les épreuves ci-dessus datent de l'ancienne règle.
+- **Le point chaud retombe très vite** : de 90 à 68 °C en 1 s pour Qwen4, de 91 à 61 °C en 1,1 s pour AniSora. Les épreuves ci-dessus reprenaient dès le premier relevé sous 70 °C : l'attente était très courte, et le radiateur encore chaud.
+- D'où la règle actuelle, choisie par Lucas le 26/12/2026 : reprise après **30 s de suite** sous 70 °C. Un relevé à 70 °C ou plus, un capteur muet ou plus d'une seconde sans relevé remettent le compte à zéro.
 - Règle des 30 s éprouvée sur Anima, limite 303 W, seuils de reprise réels (`/srv/projects/af09/epreuve-30s`). Coupure décidée à 81 °C, seuil abaissé à 65 °C : reprise après 30,0 s sous 70 °C, même SHA-256 que sans coupure et qu'AF-06. Pause après 5 s à 65 °C ou plus : reprise après 30,3 s sous 70 °C ; annulation obéie en 1 s. Au moment de reprendre, le point chaud était à 40 et 45 °C, le bord à 33 et 37 °C. AniSora et Qwen4 n'ont pas été refaits avec cette règle, et la carte n'avait calculé que quelques secondes.
 - Non éprouvé sur la vraie carte : trois coupures de suite, capteurs illisibles, relevé bloqué. Ces cas ne sont vérifiés que par des tests simulés.
 
 ## Carte limitée à 272 W (AF-09, 26/12/2026)
 
-Limite posée par Lucas depuis l'hôte, contre 303 W pour le banc d'AF-08. Mêmes réglages, mêmes graines, mêmes images clés, même enchaînement : trois plans du banc, puis `4-gare`, graine 204.
+Limite posée par Lucas depuis l'hôte, contre 303 W pour le banc d'AF-08. La carte est revenue à 303 W au redémarrage du 26/12/2026 à 11:04 UTC : ces mesures ne valent que pour 272 W. Mêmes réglages, mêmes graines, mêmes images clés, même enchaînement : trois plans du banc, puis `4-gare`, graine 204.
 
 Commande : `.venv/bin/python scripts/bench-video.py /srv/projects/af09/272w --plans 18 19 20`
 
@@ -264,7 +294,7 @@ Le chargement ajoute donc environ 17 s depuis le disque, 9,5 s depuis le cache.
 
 ## Canevas des descriptions de vidéo (AF-09, 26/12/2026)
 
-Lucas adopte les descriptions longues, avec un canevas fixe : décor, personnages, mouvements dans l'ordre, caméra, ce qui ne doit pas changer. La fonction `describe` de `engines/anisora.py` l'assemble. Shift 5 et score de mouvement 3 sont conservés.
+Le canevas retenu après la comparaison de réglages : décor, personnages, mouvements dans l'ordre, caméra, ce qui ne doit pas changer. La fonction `describe` de `engines/anisora.py` l'assemble.
 
 Un essai : `.venv/bin/python scripts/check-anisora.py /srv/projects/af09/canevas gare-canevas`, même image et même graine que `4-gare`, 361 s avec lecture des modèles sur le disque, 19,3 Go de VRAM, aucun débordement.
 
@@ -313,18 +343,18 @@ Série A : dix idées avec `animeforge write`, réglage retenu, une seule série
 
 Série B : mêmes dix idées, mêmes réglages et mêmes graines, avec les consignes et les règles corrigées après le contrôle de la série A. Dans `/srv/projects/af09/storyboards-b`, une seule série, rien de retouché.
 
-| Idée | Essais A, puis B | Commande A, puis B | Tokens produits en B | Plans A, puis B | Durée prévue A, puis B |
+| Idée | Essais | Tokens produits, par essai | Commande entière | Plans | Durée prévue |
 |---|---|---|---|---|---|
-| 1 romance | 1, 1 | 55,5 et 58,2 s | 5576 | 8, 8 | 32 et 31 s |
-| 2 action | 1, 2 | 60,5 et 98,5 s | 5577 et 4440 | 9, 8 | 35 et 31,1 s |
-| 3 horreur | 1, 2 | 56,9 et 92,2 s | 5584 et 3703 | 8, 9 | 30 et 32 s |
-| 4 comédie | 1, 1 | 59,8 et 59,6 s | 5780 | 9, 8 | 30 et 30 s |
-| 5 science-fiction | 2, 2 | 80,1 et 93,2 s | 5524 et 3196 | 8, 9 | 33 et 34 s |
-| 6 fantastique | 2, 1 | 87,5 et 61,4 s | 5455 | 8, 8 | 30 et 30 s |
-| 7 enquête | 1, 1 | 57,4 et 49,1 s | 4597 | 8, 8 | 29 et 28 s |
-| 8 sport | 1, 2 | 58,5 et 90,7 s | 5754 et 3223 | 8, 8 | 30 et 33 s |
-| 9 tranche de vie | 2, 1 | 82,8 et 75,6 s | 5818 | 8, 8 | 29 et 30 s |
-| 10 drame historique | 1, 1 | 58,4 et 59,2 s | 5673 | 8, 8 | 29 et 30,3 s |
+| 1 romance | 1 | 5576 | 58,2 s | 8 | 31 s |
+| 2 action | 2 | 5577 et 4440 | 98,5 s | 8 | 31,1 s |
+| 3 horreur | 2 | 5584 et 3703 | 92,2 s | 9 | 32 s |
+| 4 comédie | 1 | 5780 | 59,6 s | 8 | 30 s |
+| 5 science-fiction | 2 | 5524 et 3196 | 93,2 s | 9 | 34 s |
+| 6 fantastique | 1 | 5455 | 61,4 s | 8 | 30 s |
+| 7 enquête | 1 | 4597 | 49,1 s | 8 | 28 s |
+| 8 sport | 2 | 5754 et 3223 | 90,7 s | 8 | 33 s |
+| 9 tranche de vie | 1 | 5818 | 75,6 s | 8 | 30 s |
+| 10 drame historique | 1 | 5673 | 59,2 s | 8 | 30,3 s |
 
 - Dix acceptées sur dix, six dès le premier essai (sept en A). 14 réponses, aucune coupée par la limite.
 - Refus en B : apparence redite (idées 2 et 5), trois cadrages identiques de suite (idée 3), numéro sur un maillot et deux poses dans une action (idée 8).

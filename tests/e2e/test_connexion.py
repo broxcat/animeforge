@@ -256,7 +256,7 @@ def test_commande_de_secours(alone, open_page, width):
     line = c.page.locator("code", has_text="account reset")
     expect(line).to_be_visible()
     text = line.inner_text()
-    assert text in (Path(__file__).parents[2] / "docs/https.md").read_text() and text.startswith("/home/forge/")
+    assert text in (Path(__file__).parents[2] / "docs/securite.md").read_text() and text.startswith("/home/forge/")
     line.click()
     assert c.page.evaluate("() => getSelection().toString()").strip() == text
     assert c.page.evaluate("() => document.documentElement.scrollWidth - innerWidth") <= 0
