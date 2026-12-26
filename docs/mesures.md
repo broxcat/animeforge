@@ -223,7 +223,9 @@ Commande : `.venv/bin/python scripts/check-thermal.py DOSSIER [anima] [pause] [l
 Le code de coupure a été corrigé après cette épreuve. Refaite ensuite pour Anima et Qwen4 (`/srv/projects/af09/epreuve-thermique-2`) : décision à 82 et 89 °C, SIGKILL dans la même milliseconde, mort constatée après 0,2 et 0,1 s, attente de 16,0 et 0,5 s, résultats encore identiques. AniSora et la pause n'ont pas été refaits sur la carte.
 
 - Pause : l'image en cours finit, la suivante attend ; une annulation est obéie en 1 s pendant l'attente.
-- **Le point chaud retombe très vite** : de 90 à 68 °C en 1 s pour Qwen4, de 91 à 61 °C en 1,1 s pour AniSora. « Reprise sous 70 °C » donne donc une attente très courte, alors que le radiateur est encore chaud.
+- **Le point chaud retombe très vite** : de 90 à 68 °C en 1 s pour Qwen4, de 91 à 61 °C en 1,1 s pour AniSora. La première règle, « reprise dès le premier relevé sous 70 °C », donnait donc une attente très courte, alors que le radiateur était encore chaud.
+- Règle de Lucas depuis le 26/12/2026 : reprise après **30 s de suite** sous 70 °C. Un relevé à 70 °C ou plus, un capteur muet ou plus d'une seconde sans relevé remettent le compte à zéro. Les épreuves ci-dessus datent de l'ancienne règle.
+- Règle des 30 s éprouvée sur Anima, limite 303 W, seuils de reprise réels (`/srv/projects/af09/epreuve-30s`). Coupure décidée à 81 °C, seuil abaissé à 65 °C : reprise après 30,0 s sous 70 °C, même SHA-256 que sans coupure et qu'AF-06. Pause après 5 s à 65 °C ou plus : reprise après 30,3 s sous 70 °C ; annulation obéie en 1 s. Au moment de reprendre, le point chaud était à 40 et 45 °C, le bord à 33 et 37 °C. AniSora et Qwen4 n'ont pas été refaits avec cette règle, et la carte n'avait calculé que quelques secondes.
 - Non éprouvé sur la vraie carte : trois coupures de suite, capteurs illisibles, relevé bloqué. Ces cas ne sont vérifiés que par des tests simulés.
 
 ## Carte limitée à 272 W (AF-09, 26/12/2026)

@@ -109,7 +109,7 @@ Pages de l'interface servies sans session : `/`, `/connexion`, `/generer`, `/can
 
 - La file est la table `media`. Une création à la fois, dans l'ordre des demandes. La graine est fixée dès la demande.
 - Après un arrêt du service, une création en cours repasse en attente et donnera la même image.
-- Carte trop chaude : la création reste `running` et `live.step` vaut « Pause, carte trop chaude (92 °C) » (le nombre suit la température). `live.value` et `live.max` reviennent à 0 si le calcul a été coupé : il sera refait avec la même graine. L'annulation reste possible. L'attente peut durer jusqu'à une heure et ne compte pas dans `seconds`. Coupée trois fois de suite, ou toujours trop chaude après une heure, la création échoue avec une phrase qui le dit : panne générale.
+- Carte trop chaude : la création reste `running` et `live.step` vaut « Pause, carte trop chaude (92 °C) » tant que la carte est à 70 °C ou plus (le seuil de reprise), puis « Pause, la carte refroidit (55 °C) » une fois dessous : la reprise attend 30 s de suite sous ce seuil. Le nombre suit la température, et le début « Pause, » ne change pas. `live.value` et `live.max` reviennent à 0 si le calcul a été coupé : il sera refait avec la même graine. L'annulation reste possible. L'attente peut durer jusqu'à une heure et ne compte pas dans `seconds`. Coupée trois fois de suite, ou sans refroidissement tenu au bout d'une heure, la création échoue avec une phrase qui le dit : panne générale.
 - Une panne générale (carte prise, ComfyUI arrêté, disque plein, surchauffe) met aussi en échec les demandes en attente. « Réessayer » les relance avec la même graine.
 - Anima est déchargé après 5 minutes sans demande. Tant qu'il est chargé, un rendu lancé dans le terminal est refusé.
 

@@ -398,7 +398,8 @@ class Studio:
                 return  # « Annulation » reste affiché
             if cause:
                 self.resumed = self.resumed or self.live["step"]
-                step = f"Pause, carte trop chaude ({degrees:.0f} °C)"
+                hot = degrees >= thermal.guard().limits.cool
+                step = f"Pause, {'carte trop chaude' if hot else 'la carte refroidit'} ({degrees:.0f} °C)"
                 if cause == "coupure":  # le calcul coupé sera refait depuis le début
                     self.live.update(value=0, max=0)
             else:

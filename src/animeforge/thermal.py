@@ -3,8 +3,9 @@
 Seuils fixés par Lucas pour le point chaud (junction ; limite critique du pilote : 110 °C) :
 - 109 °C ou plus sur 3 relevés de suite, à 10 relevés par seconde : le processus qui calcule est tué tout de suite ;
 - 106 °C ou plus pendant 30 s de suite : pause avant l'unité de calcul suivante (image, vidéo, requête au LLM).
-Dans les deux cas, reprise sous 70 °C ; l'unité coupée est refaite entière. Capteurs illisibles pendant 3 s : coupure
-et panne générale, jamais de calcul à l'aveugle.
+Dans les deux cas, reprise après 30 s de suite sous 70 °C : un seul relevé à 70 °C ou plus, ou un capteur muet, remet
+le compte à zéro. L'unité coupée est refaite entière. Capteurs illisibles pendant 3 s : coupure et panne générale,
+jamais de calcul à l'aveugle.
 
 `Comfy.run` et `LlamaServer.request` passent par `Guard.unit` : aucun calcul ne peut éviter la protection, et ceux qui
 les appellent n'ont rien à faire. Seul le processus désigné par ces deux clients est tué. Tant qu'une coupure n'a pas
@@ -28,6 +29,7 @@ from animeforge.vram import DEVICE
 log = logging.getLogger("animeforge.thermal")
 TICK = 0.1
 BLIND = 3  # secondes sans mesure tolérées
+GAP = 1  # secondes : au-delà entre deux relevés, on ne sait plus si la carte est restée froide
 LINGER = 60  # le relevé continue entre deux calculs rapprochés, puis s'arrête
 FILES = {"edge": ("temp1", 1000), "junction": ("temp2", 1000), "mem": ("temp3", 1000),
          "sclk_mhz": ("freq1", 1_000_000), "mclk_mhz": ("freq2", 1_000_000), "ventilateur": ("fan1", 1)}
@@ -47,8 +49,9 @@ class Limits:
     hot: float = 106
     hot_seconds: float = 30
     cool: float = 70
+    cool_seconds: float = 30
     cuts: int = 3  # coupures de suite d'une même unité avant la panne générale
-    wait: float = 3600  # refroidissement le plus long accepté, en secondes
+    wait: float = 3600  # refroidissement le plus long accepté, en secondes, sans compter `cool_seconds`
 
 
 class Sensors:
@@ -90,18 +93,21 @@ class Guard:
     `stopped` compte les secondes passées en pause ou à refroidir, `cuts` les coupures.
     """
 
-    def __init__(self, sensors: Sensors | None = None, limits: Limits = Limits(), tick: float = TICK):
-        self.sensors, self.limits, self.tick = sensors, limits, tick
+    def __init__(self, sensors: Sensors | None = None, limits: Limits = Limits(), tick: float = TICK,
+                 clock=time.monotonic):
+        self.sensors, self.limits, self.tick, self.clock = sensors, limits, tick, clock
         self.lock = threading.RLock()
         self.thread: threading.Thread | None = None
         self.over = threading.Event()
         self.targets: dict[object, object] = {}
         self.listeners, self.recorder = [], None
         self.last = 0.0
-        self.seen = self.valid = self.idle = time.monotonic()
+        self.seen = self.valid = self.idle = self.clock()
         self.above = 0
         self.hot_since: float | None = None
         self.hot = False  # une pause est due avant la prochaine unité
+        self.cool_since: float | None = None
+        self.cool_for = -1.0  # secondes de suite sous le seuil de reprise ; négatif si le dernier relevé n'y est pas
         self.cut: str | None = None  # cause de la coupure, tant que la reprise n'est pas faite
         self.fault: str | None = None  # mesure impossible
         self.killer = threading.Lock()  # jamais gardé pendant une lecture de capteur ni un écouteur
@@ -143,7 +149,7 @@ class Guard:
             raise CutOff(f"calcul coupé : {self.cut}")
 
     def _check_readings(self):
-        if not self.fault and time.monotonic() - self.seen > BLIND + 2:
+        if not self.fault and self.clock() - self.seen > BLIND + 2:
             self._blind("le relevé ne répond plus")
         if self.fault:
             raise self._unknown()
@@ -171,7 +177,7 @@ class Guard:
         finally:
             with self.lock:
                 del self.targets[token]
-                self.idle = time.monotonic()
+                self.idle = self.clock()
 
     def close(self):
         self.over.set()
@@ -184,27 +190,31 @@ class Guard:
         if not self.hot and not self.cut:
             return
         cause = "coupure" if self.cut else "pause"
-        begin, debut, before, done = time.monotonic(), now_text(), None, False
+        begin, debut, before, done = self.clock(), now_text(), None, False
         try:
             with self.watching():
                 before = self.last
-                self._tell(f"{cause} : attente sous {self.limits.cool:g} °C", debut=debut)
-                while self.last >= self.limits.cool:
+                self._tell(f"{cause} : attente de {self.limits.cool_seconds:g} s de suite sous {self.limits.cool:g} °C",
+                           debut=debut)
+                while self.cool_for < self.limits.cool_seconds:
                     self._check_readings()
                     if cancelled and cancelled():
                         raise Cancelled("demande annulée")
-                    if time.monotonic() - begin > self.limits.wait:
+                    if self.clock() - begin > self.limits.wait + self.limits.cool_seconds:
                         raise Overheated(f"La carte graphique reste à {self.last:.0f} °C après "
-                                         f"{self.limits.wait / 60:.0f} minutes de pause. Vérifie son refroidissement.")
+                                         f"{self.limits.wait / 60:.0f} minutes de pause, sans tenir "
+                                         f"{self.limits.cool_seconds:g} s de suite sous {self.limits.cool:g} °C. "
+                                         "Vérifie son refroidissement.")
                     if paused:
                         paused(cause, self.last)
                     time.sleep(min(0.5, 5 * self.tick))
                 if self.cut:
-                    self._tell("carte refroidie, remise en service du moteur")
+                    self._tell(f"carte refroidie, {self.cool_for:.0f} s de suite sous {self.limits.cool:g} °C : "
+                               "remise en service du moteur")
                     restart(cancelled)
                 self.hot, self.hot_since, self.cut, done = False, None, None, True
         finally:
-            spent = time.monotonic() - begin
+            spent = self.clock() - begin
             self.stopped += spent
             self._tell(f"reprise après {cause}" if done else f"{cause} interrompue", secondes=round(spent, 1),
                        cause=cause, debut=debut, avant=before, reprise=done)
@@ -220,37 +230,54 @@ class Guard:
         except (OSError, ValueError) as error:
             self.fault = f"capteurs illisibles, {error}"
             raise self._unknown() from error
-        self.seen = self.valid = time.monotonic()
+        self.seen = self.valid = self.clock()
         self.above, self.hot_since, self.fault = 0, None, None
+        self._warm()
 
     def _follow(self):
-        due, highest = time.monotonic(), 0.0
+        due, highest = self.clock(), 0.0
         while not self.over.wait(self.tick):
-            now = time.monotonic()
+            now = self.clock()
             with self.lock:
                 if not self.targets and now - self.idle > LINGER:
                     self.thread = None
                     return
             try:
                 junction = self.sensors.junction()
+                self._cooling(junction, now)
                 self.valid = now
                 self._judge(junction)
                 highest = max(highest, junction)
                 if now >= due:
                     values = self.sensors.read() if self.recorder else {"junction": junction}
                     highest = max(highest, values["junction"])
+                    self._cooling(values["junction"], now)
                     self._judge_second(highest, now)
                     if self.recorder:
                         self.recorder(values, highest)
                     due, highest = max(due + 1, now + 0.5), 0.0
             except (OSError, ValueError) as error:
+                if self.valid != now:  # point chaud non lu : rien ne dit que la carte est froide
+                    self._warm()
                 if now - self.valid >= BLIND and not self.fault:
                     self._blind(f"capteurs illisibles, {error}")
             except Exception as error:  # sans relevé, plus aucune protection : couper
                 log.exception("relevé de température")
                 self._blind(f"relevé interrompu, {error}")
             self._kill()
-            self.seen = time.monotonic()
+            self.seen = self.clock()
+
+    def _warm(self):
+        self.cool_since, self.cool_for = None, -1.0
+
+    def _cooling(self, junction: float, now: float):
+        """Compte les secondes de suite sous le seuil de reprise, relevé par relevé."""
+        if junction >= self.limits.cool:
+            self._warm()
+            return
+        if self.cool_since is None or now - self.valid > GAP:
+            self.cool_since = now
+        self.cool_for = now - self.cool_since
 
     def _judge(self, junction: float):
         """Chaque relevé du point chaud."""

@@ -38,7 +38,7 @@ class Heat:
 def heat(monkeypatch):
     """Remplace la carte et le service ComfyUI. Importé par les autres tests des moteurs."""
     fake = Heat()
-    fake.guard = Guard(fake, tick=0.01)
+    fake.guard = Guard(fake, Limits(cool_seconds=0.03), tick=0.01)
     monkeypatch.setattr(thermal, "_guard", fake.guard)
     monkeypatch.setattr(comfy_module, "service_pid", lambda: ABSENT)
     monkeypatch.setattr(comfy_module, "is_service", lambda pid, port: True)
@@ -81,7 +81,7 @@ def compute(process):
 
 
 def test_defaults_are_the_agreed_limits():
-    assert Limits() == Limits(stop=109, readings=3, hot=106, hot_seconds=30, cool=70, cuts=3, wait=3600)
+    assert Limits() == Limits(stop=109, readings=3, hot=106, hot_seconds=30, cool=70, cool_seconds=30, cuts=3, wait=3600)
     assert thermal.TICK == 0.1 and thermal.BLIND == 3
 
 
@@ -184,7 +184,7 @@ def test_cancel_works_during_a_pause_which_stays_due(heat):
 
 
 def test_card_that_never_cools_is_a_general_failure(heat):
-    heat.guard.limits = Limits(wait=0.05)
+    heat.guard.limits = Limits(wait=0.05, cool_seconds=0.03)
     heat.value, heat.guard.hot = 100.0, True
     with pytest.raises(Overheated, match="reste à 100 °C"):
         heat.guard.unit(lambda: pytest.fail("calcul lancé"), lambda: None, None)
@@ -271,6 +271,141 @@ def test_missing_or_swapped_sensors_are_refused(tmp_path):
         Sensors(tmp_path)
     with pytest.raises(OSError):
         Sensors(tmp_path / "absent")
+
+
+# Reprise : 30 s de suite sous 70 °C, avec les vraies valeurs et une horloge simulée
+
+STEP = 0.125  # exact en binaire : 240 relevés font 30 s pile
+
+
+class Script(Heat):
+    """Chaque relevé du point chaud avance l'horloge et suit `plan(t)`, t en secondes depuis le début."""
+
+    def __init__(self, plan):
+        self.plan, self.now, self.read_at = plan, 0.0, []
+
+    def clock(self):
+        return self.now
+
+    def junction(self):
+        self.now += STEP
+        value = self.plan(self.now)
+        if isinstance(value, Exception):
+            raise value
+        self.read_at.append((self.now, value))
+        return value
+
+
+@pytest.fixture
+def scripted():
+    made = []
+
+    def start(plan, **limits):
+        sensors = Script(plan)
+        guard = Guard(sensors, Limits(**limits), tick=0.0005, clock=sensors.clock)
+        made.append(guard)
+        return guard
+    yield start
+    for guard in made:
+        guard.close()
+
+
+def count(readings):
+    """Donne au gardien des couples (seconde, degrés ou None si muet). Rend cool_for après chacun."""
+    guard, found = Guard(Heat()), []
+    for now, degrees in readings:
+        if degrees is None:
+            guard._warm()
+        else:
+            guard._cooling(degrees, now)
+            guard.valid = now
+        found.append(guard.cool_for)
+    return found
+
+
+def test_cool_time_is_counted_from_the_first_cold_reading():
+    seconds = [n * STEP for n in range(241)]
+    found = count([(t, 69.9) for t in seconds])
+    assert found[-1] == 30 and max(found[:-1]) < 30  # 30 s pile, pas un relevé plus tôt
+
+
+def test_a_reading_at_seventy_restarts_the_count():
+    cold = [(n * STEP, 60) for n in range(233)]  # 29 s
+    found = count([*cold, (29.125, 70), *((29.25 + n * STEP, 60) for n in range(241))])
+    assert found[232] == 29 and found[233] < 0 and found[234] == 0
+    assert found[-1] == 30 and max(found[:-1]) < 30
+
+
+def test_silence_is_not_cold():
+    cold = [(n * STEP, 60) for n in range(233)]
+    assert count([*cold, (29.125, None), (29.25, 60)])[-1] == 0  # capteur muet
+    assert count([*cold, (31.5, 60)])[-1] == 0  # relevé bloqué plus d'une seconde
+
+
+def test_pause_lasts_thirty_cold_seconds(scripted):
+    guard = scripted(lambda t: 90 if t < 5 else 65)
+    guard.hot = True
+    ended = []
+    guard.unit(lambda: ended.append(guard.sensors.now), lambda: None, None)
+    assert 35 <= ended[0] < 60 and guard.stopped >= 30 and not guard.hot
+
+
+def test_rebound_after_29_seconds_starts_again(scripted):
+    guard = scripted(lambda t: 90 if t < 5 or 34 <= t < 34.5 else 65)
+    guard.hot = True
+    ended = []
+    guard.unit(lambda: ended.append(guard.sensors.now), lambda: None, None)
+    assert ended[0] >= 64.5
+
+
+def test_card_swinging_around_seventy_never_resumes(scripted):
+    guard = scripted(lambda t: 71 if t % 20 < 1 else 66, wait=300)
+    guard.hot = True
+    with pytest.raises(Overheated, match="30 s de suite sous 70 °C"):
+        guard.unit(lambda: pytest.fail("calcul lancé"), lambda: None, None)
+    assert guard.sensors.now > 330 and guard.hot  # la pause reste due
+
+
+def test_card_cold_at_the_last_moment_still_gets_its_thirty_seconds(scripted):
+    guard = scripted(lambda t: 90 if t < 299 else 60, wait=300)
+    guard.hot, done = True, []
+    guard.unit(lambda: done.append(1), lambda: None, None)
+    assert done and guard.stopped > 300
+
+
+def test_short_silence_during_the_wait_starts_again(scripted):
+    """Un capteur muet une demi-seconde ne coupe rien, mais ne compte pas comme froid."""
+    guard = scripted(lambda t: OSError("muet") if 25 <= t < 25.5 else 90 if t < 2 else 60)
+    guard.hot, ended = True, []
+    guard.unit(lambda: ended.append(guard.sensors.now), lambda: None, None)
+    assert ended[0] >= 55.5 and not guard.fault
+
+
+def test_cancel_is_obeyed_during_the_cold_seconds(scripted):
+    guard = scripted(lambda t: 90 if t < 2 else 60)
+    guard.hot = True
+    with pytest.raises(Cancelled):
+        guard.unit(lambda: pytest.fail("calcul lancé"), lambda: None, None, cancelled=lambda: guard.cool_for > 5)
+    assert guard.sensors.now < 32 and guard.hot
+
+
+def test_every_cut_waits_for_thirty_cold_seconds(scripted, victim):
+    """Trois coupures de suite : deux refroidissements complets, puis la panne générale."""
+    guard, made, restarted = scripted(lambda t: 60), [], []
+    script, hot = guard.sensors, []
+
+    def work():
+        made.append(victim())
+        since = script.now
+        hot.append(since)
+        script.plan = lambda t: 111 if t < since + 3 else 60
+        compute(made[-1])
+
+    with pytest.raises(Overheated, match="coupé 3 fois de suite"):
+        guard.unit(work, lambda: lambda: made[-1].pid if made and made[-1].poll() is None else None,
+                   lambda cancelled: restarted.append(guard.cool_for))
+    assert guard.cuts == 3 and len(restarted) == 2 and min(restarted) >= 30
+    assert all(later - before >= 33 for before, later in zip(hot, hot[1:]))
 
 
 # Quel processus peut être tué

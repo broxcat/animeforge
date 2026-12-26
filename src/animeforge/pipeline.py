@@ -487,7 +487,9 @@ class Pipeline:
         def tell(cause, degrees):
             if cause != told[0]:
                 told[0] = cause
-                self.report(f"{cause} : carte trop chaude ({degrees:.0f} °C), j'attends qu'elle refroidisse"
+                hot = degrees >= thermal.guard().limits.cool
+                self.report(f"{cause} : {'carte trop chaude' if hot else 'la carte refroidit'} ({degrees:.0f} °C), "
+                            "j'attends" + (" qu'elle refroidisse" if hot else " la reprise")
                             if cause else f"carte refroidie ({degrees:.0f} °C), reprise du calcul")
         return tell
 

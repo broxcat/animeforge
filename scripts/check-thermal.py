@@ -4,7 +4,8 @@
 .venv/bin/python scripts/check-thermal.py DOSSIER [anima] [anisora] [llama] [pause]
 
 Chaque essai fait un calcul normal, puis le même avec le seuil de coupure abaissé en plein calcul : le processus doit
-mourir, la carte refroidir, le calcul reprendre, et le résultat être identique. Le seuil normal revient à la reprise.
+mourir, la carte rester 30 s de suite sous 70 °C, le calcul reprendre, et le résultat être identique. Le seuil normal
+revient à la reprise. L'attente est vérifiée dans le relevé (thermique.csv), pas seulement dans ce que dit le gardien.
 Coupe vraiment le service ComfyUI : refuse de commencer si l'interface web a une création en cours.
 """
 
@@ -15,10 +16,11 @@ import sqlite3
 import subprocess
 import threading
 import time
+from datetime import datetime
 from pathlib import Path
 
 from mesure import lock
-from thermique import Record
+from thermique import Record, load
 
 from animeforge import thermal
 from animeforge.config import Settings
@@ -44,15 +46,26 @@ def digest(path: Path) -> str:
 
 class Trial:
     def __init__(self, folder: Path):
-        self.folder, self.guard, self.began = folder, thermal.guard(), time.monotonic()
+        self.folder, self.guard, self.waits = folder, thermal.guard(), []
 
     def note(self, line: dict):
         if "pause" in line:
             self.guard.limits = NORMAL  # l'attente est finie : seuils de Lucas
+            if line["pause"]["cause"] == "pause" and line["pause"]["reprise"]:
+                self.waits.append(self.cold(line["pause"]["fin"]))
         with open(self.folder / "journal.jsonl", "a") as file:
             file.write(json.dumps(line, ensure_ascii=False) + "\n")
         event = line.get("thermique")
+        if event and event["evenement"].startswith("carte refroidie"):
+            self.waits.append(self.cold(event["heure"]))
         print(f"  {event['heure']} {event['degres']:.0f} °C {event['evenement']}" if event else f"  {line}", flush=True)
+
+    def cold(self, end: str) -> float:
+        """Secondes de suite sous le seuil de reprise avant cette heure, d'après le relevé."""
+        at = datetime.fromisoformat(end).timestamp()
+        rows = [row for row in load(self.folder / "thermique.csv") if row["t"] <= at]
+        warm = [row["t"] for row in rows if row["junction_max"] >= NORMAL.cool]
+        return at - (warm[-1] if warm else rows[0]["t"])
 
     def lower(self):
         self.note({"heure": thermal.now_text(), "essai": f"seuil de coupure abaissé à {LOW} °C"})
@@ -70,8 +83,9 @@ class Trial:
 
     def verdict(self, name: str, same: bool, cuts: int):
         done = self.guard.cuts - cuts
-        print(f"{name} : {done} coupure(s), résultat {'IDENTIQUE' if same else 'DIFFÉRENT'} ; {service()}", flush=True)
-        return same and done == 1
+        waited = self.waits[-1] if done and self.waits else 0
+        print(f"{name} : {done} coupure(s), {waited:.1f} s sous {NORMAL.cool:g} °C avant la reprise, résultat {'IDENTIQUE' if same else 'DIFFÉRENT'} ; {service()}", flush=True)
+        return same and done == 1 and waited >= NORMAL.cool_seconds - 1  # une ligne par seconde
 
     def engine(self, arbiter, engine, name, job, step) -> bool:
         paths = [self.folder / f"{name}-{kind}{job.out.suffix}" for kind in ("normal", "coupe")]
@@ -120,9 +134,9 @@ class Trial:
     def pause(self, arbiter) -> bool:
         """Seuils de pause abaissés : l'image en cours finit, la suivante attend. Une annulation est obéie.
 
-        Le point chaud perd 30 °C en une ou deux secondes : la reprise est ici à 55 °C, pour que l'attente se voie.
+        La reprise garde les valeurs de Lucas : 30 s de suite sous 70 °C, comptées aussi pendant l'essai d'annulation.
         """
-        limits = thermal.Limits(hot=LOW, hot_seconds=5, cool=55)
+        limits = thermal.Limits(hot=LOW, hot_seconds=5)
         engine, seen, cuts = AnimaEngine(), [], self.guard.cuts
         job = Job("image", "a quiet harbor at dawn, no humans", 7, self.folder / "pause.png",
                   params={"width": 1248, "height": 720}, paused=lambda *state: seen.append(state))
@@ -147,7 +161,8 @@ class Trial:
         engine.run(job)
         waits = [degrees for cause, degrees in seen if cause == "pause"]
         print(f"pause : {len(waits)} messages, de {waits[0]:.0f} à {waits[-1]:.0f} °C, fin {seen[-1]}", flush=True)
-        return self.guard.cuts == cuts and seen[-1][0] is None
+        print(f"  {self.waits[-1]:.1f} s de suite sous {NORMAL.cool:g} °C avant la reprise", flush=True)
+        return self.guard.cuts == cuts and seen[-1][0] is None and self.waits[-1] >= NORMAL.cool_seconds - 1
 
 
 def main() -> int:

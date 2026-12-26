@@ -449,7 +449,7 @@ def report(folder: Path, shots=SHOTS) -> str:
     text += ["", "## Pauses thermiques", ""] + ([
         f"- de {p['debut']} à {p['fin']} : {p['secondes']:.0f} s, de {p['avant']:.0f} à {p['apres']:.0f} °C"
         + ("" if p["reprise"] else ", sans reprise") for p in pauses] or ["Aucune."])
-    text += [f"- Attente au lancement, {p['debut']} : {p['secondes']:.0f} s pour repasser sous {COOL} °C" for p in starts]
+    text += [f"- Attente au lancement, {p['debut']} : {p['secondes']:.0f} s pour refroidir (seuil {COOL} °C)" for p in starts]
     heat = [line["thermique"] for line in lines if "thermique" in line]
     text += ["", "## Événements thermiques", ""] + ([
         f"- {e['heure']}, {e['plan']} ({e['phase']}), {e['degres']:.0f} °C : {e['evenement']}" for e in heat]
@@ -501,7 +501,7 @@ def main() -> int:
                       + (f", calcul orphelin arrêté en {pending:.0f} s" if pending > 0.5 else ""))
                 for rest in folder.glob("*.partiel*"):
                     rest.unlink()
-                record.guard.hot = record.guard.last >= COOL  # partir d'une carte refroidie
+                record.guard.hot = record.guard.last >= COOL  # déjà froide : départ sans attente ; sinon, règle de thermal.py
                 make_images(folder, shots, arbiter, AnimaEngine(comfy), settings, halted, record)
                 failures = 0
                 if not args.images:

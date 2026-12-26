@@ -5,7 +5,7 @@ metadata:
   type: project
 ---
 
-Partie A du 26/12/2026 : refusé au premier passage (réponse coupée relancée avec la même graine ; contrôles de langue, de course et de texte à trous), accepté au second. Accord final le 26/12/2026 sur storyboard.py 5ca982ad, tests e2e compris. Lot « chaleur » (30 s de suite sous 70 °C) à contrôler à part, après ce commit.
+Partie A du 26/12/2026 : refusé au premier passage (réponse coupée relancée avec la même graine ; contrôles de langue, de course et de texte à trous), accepté au second. Accord final le 26/12/2026 sur storyboard.py 5ca982ad, tests e2e compris. Lot « chaleur » (30 s de suite sous 70 °C) accepté le même jour, thermal.py f7ea6dca ; la remontée au-dessus de 70 °C n'a été vue qu'avec de faux capteurs.
 
 **Why:** les tests essayaient les mots du code, pas les formes voisines (« is running », « reads OPEN », un résumé en anglais).
 **How to apply:**

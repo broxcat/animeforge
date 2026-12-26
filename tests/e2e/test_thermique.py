@@ -1,10 +1,12 @@
 """Carte trop chaude, vue de l'interface : vraie protection thermique, faux capteurs, faux processus à tuer."""
 
 import pytest
+from instance import COOL
 from playwright.sync_api import expect
 from test_visuel import CLIPPED
 
 PAUSE = "Pause, carte trop chaude"
+COOLING = "Pause, la carte refroidit"  # sous 70 °C, tant que la durée voulue n'est pas atteinte
 
 
 def launch(c, **options):
@@ -55,6 +57,45 @@ def test_coupure_puis_reprise(alone, open_page):
     expect(c.page.locator(".tile-open")).to_have_count(4, timeout=30000)
     assert cuts(alone) == ["-9"]
     assert alone.rows("SELECT COUNT(DISTINCT seed) FROM media WHERE project = 'vide'") == [(4,)]
+
+
+def test_remontee_pendant_le_refroidissement(alone, open_page):
+    """Sous 70 °C, l'attente continue ; une remontée remet le compte à zéro : rien ne repart trop tôt."""
+    c = open_page(alone)
+    alone.mode("hold")
+    launch(c)
+    expect(c.page.get_by_text("Dessin 5/8")).to_be_visible(timeout=15000)
+    alone.heat(111)
+    expect(c.page.get_by_text(f"{PAUSE} (111 °C)")).to_be_visible()
+    alone.mode("fast")
+    for _ in range(3):  # en tout, bien plus de temps au froid que la durée voulue, mais jamais d'affilée
+        alone.heat(55)
+        expect(c.page.get_by_text(f"{COOLING} (55 °C)")).to_be_visible(timeout=2500)
+        c.page.wait_for_timeout(int(COOL * 400))
+        alone.heat(75)
+        expect(c.page.get_by_text(f"{PAUSE} (75 °C)")).to_be_visible(timeout=2500)
+        expect(c.page.locator(".tile-open")).to_have_count(0)
+    alone.heat(55)
+    expect(c.page.locator(".tile-open")).to_have_count(4, timeout=30000)
+    assert cuts(alone) == ["-9"]
+
+
+def test_annuler_pendant_le_refroidissement(alone, open_page):
+    c = open_page(alone)
+    alone.mode("hold")
+    launch(c)
+    expect(c.page.get_by_text("Dessin 5/8")).to_be_visible(timeout=15000)
+    alone.heat(111)
+    expect(c.page.get_by_text(PAUSE)).to_be_visible()
+    for left in (3, 2, 1, 0):
+        c.page.get_by_role("button", name="Annuler").last.click()
+        expect(c.page.locator(".tile")).to_have_count(left)
+        if left == 1:
+            alone.heat(55)
+            expect(c.page.get_by_text(COOLING)).to_be_visible(timeout=2500)
+    alone.mode("fast")
+    c.page.locator(".round-send").click()
+    expect(c.page.locator(".tile-open")).to_have_count(4, timeout=30000)
 
 
 def test_surchauffe_puis_reessayer(alone, open_page):

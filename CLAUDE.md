@@ -30,7 +30,7 @@ https://trello.com/b/vvrYqm4N/animeforge : Backlog, Ready, In Progress, In Revie
 
 - Un seul gros modèle en VRAM, garanti par `gpu.py` et son verrou ; tous les plans d'une étape avant de changer de modèle.
 - Avant de charger un modèle, comparer la VRAM libre au besoin (`vram.py`) : un autre container peut prendre la carte. Ne jamais arrêter un processus qu'AnimeForge n'a pas lancé, sauf ComfyUI par `thermal.py`.
-- Tout calcul passe par la protection thermique (`thermal.py`) : pause après 30 s à 106 °C, coupure à 109 °C sur 3 relevés, reprise sous 70 °C.
+- Tout calcul passe par la protection thermique (`thermal.py`) : pause après 30 s à 106 °C, coupure à 109 °C sur 3 relevés, reprise après 30 s de suite sous 70 °C.
 - Les voix passent avant la vidéo : elles fixent la durée des plans.
 - Storyboard validé par un schéma. Le LLM cite l'identifiant d'un personnage ; le code ajoute sa description, toujours identique.
 - Les images clés sont contrôlées avant toute vidéo. Un refus de vidéo donne sa cause : mouvement ou image clé.

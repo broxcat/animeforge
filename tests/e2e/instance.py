@@ -11,7 +11,8 @@ Le fichier DOSSIER/mode décide de ce que fait le moteur, à chaque pas :
     vram           carte prise                 lost     carte perdue        error  erreur inconnue
     burn           chaque calcul monte à 111 °C, la carte refroidit pendant l'attente
 DOSSIER/chaleur : point chaud lu par la vraie protection thermique (50 °C sans ce fichier). Un petit processus d'essai
-tient la place de ComfyUI et peut être tué ; DOSSIER/coupes.txt le note. La pause vient après 2 s au lieu de 30.
+tient la place de ComfyUI et peut être tué ; DOSSIER/coupes.txt le note. La pause vient après 2 s au lieu de 30,
+la reprise après 3 s de suite sous 70 °C au lieu de 30 (`ANIMEFORGE_E2E_COOL`, en secondes).
 DOSSIER/horloge contient des secondes ajoutées à l'heure du serveur : durées des sessions et des attentes.
 DOSSIER/requetes.txt note chaque demande reçue sous /api : « méthode adresse code », dans l'ordre d'arrivée des réponses.
 DOSSIER/device imite les compteurs de VRAM : la vraie carte n'est jamais lue.
@@ -38,6 +39,7 @@ HOST = "192.168.0.128"  # seule adresse admise par le certificat
 COOKIE = "__Host-animeforge"
 TOTAL = 25_753_026_560
 START = 1_798_200_000  # date fixe : les captures d'avant et d'après montrent les mêmes données
+COOL = float(os.environ.get("ANIMEFORGE_E2E_COOL", 3))  # attente au froid, 30 s en vrai
 SAMPLES = Path("/srv/projects/af06-anima")  # lues, jamais modifiées
 VIGNETTES = ROOT / "web/public/vignettes"
 
@@ -300,7 +302,7 @@ def engine(folder: Path):
     from animeforge.engines.fake import FakeImage
     from animeforge.vram import VramShortage
 
-    guard = thermal._guard = thermal.Guard(Heat(folder), thermal.Limits(hot_seconds=2))
+    guard = thermal._guard = thermal.Guard(Heat(folder), thermal.Limits(hot_seconds=2, cool_seconds=COOL))
     heat = guard.sensors.file
 
     class Piloted(FakeImage):

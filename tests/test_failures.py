@@ -148,3 +148,21 @@ def test_hot_card_is_said_once_and_the_wait_not_counted(make, db, monkeypatch):
     assert [s for s in said if "carte" in s] == ["pause : carte trop chaude (107 °C), j'attends qu'elle refroidisse",
                                                  "carte refroidie (69 °C), reprise du calcul"]
     assert db.takes(ident, "video", "p1")[0]["seconds"] < 0
+
+
+def test_cooled_card_is_not_called_too_hot(make, monkeypatch):
+    monkeypatch.setattr(thermal, "_guard", thermal.Guard())
+    pipeline, said = make(), []
+    pipeline.report = said.append
+    run = pipeline.engines.video.run
+
+    def cooled(job):
+        if job.shot == "p1":
+            job.paused("pause", 55)
+            job.paused(None, 55)
+        return run(job)
+
+    pipeline.engines.video.run = cooled
+    pipeline.render("idée")
+    assert [s for s in said if "carte" in s] == ["pause : la carte refroidit (55 °C), j'attends la reprise",
+                                                 "carte refroidie (55 °C), reprise du calcul"]

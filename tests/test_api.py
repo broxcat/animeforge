@@ -632,6 +632,8 @@ def test_preparing_on_a_full_disk_leaves_nothing(client, settings, monkeypatch):
 class Warm(Engine):
     """La carte refroidit pendant le calcul : le test décide de la fin de l'attente."""
 
+    degrees = 92.4
+
     def __init__(self, cause="pause"):
         super().__init__()
         self.cause, self.cool = cause, threading.Event()
@@ -641,7 +643,7 @@ class Warm(Engine):
         while not self.cool.wait(0.01):
             if job.cancelled():
                 raise Cancelled()
-            job.paused(self.cause, 92.4)
+            job.paused(self.cause, self.degrees)
         thermal.guard().stopped += 100  # ce que le gardien aurait compté
         job.paused(None, 69.0)
         self.entered.set()
@@ -674,6 +676,23 @@ def test_hot_card_is_shown_and_the_wait_not_counted(settings, account, monkeypat
         step_of(client, ident, "Dessin")
         engine.go.set()
         assert wait(client, ident, "done")["seconds"] <= 0
+
+
+@pytest.mark.parametrize("cool, degrees, said", [
+    (70, 70.0, "Pause, carte trop chaude (70 °C)"),
+    (70, 69.9, "Pause, la carte refroidit (70 °C)"),
+    (70, 55.0, "Pause, la carte refroidit (55 °C)"),
+    (50, 55.0, "Pause, carte trop chaude (55 °C)")])  # le seuil vient des Limits
+def test_pause_text_follows_the_resume_threshold(settings, account, monkeypatch, cool, degrees, said):
+    monkeypatch.setattr(thermal, "_guard", thermal.Guard(limits=thermal.Limits(cool=cool)))
+    engine = Warm()
+    engine.degrees = degrees
+    with browser(create_app(settings, engine)) as client:
+        client.post("/api/session", json=LOGIN)
+        [ident] = ask(client)
+        assert step_of(client, ident, "Pause")["step"] == said
+        engine.cool.set()
+        wait(client, ident, "done")
 
 
 def test_creation_can_be_cancelled_while_the_card_cools(settings, account):
