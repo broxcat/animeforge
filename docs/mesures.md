@@ -135,3 +135,56 @@ Dans l'ordre, ce que ces essais recommandent pour la vidéo, au choix de Lucas :
 1. Passer aux descriptions longues, avec le même canevas pour chaque plan : décor, personnage, mouvements dans l'ordre, puis ce qui ne doit pas changer.
 2. Garder shift 5 et cesser de régler le score de mouvement plan par plan : 3,0, la valeur par défaut du moteur, suffit.
 3. Dépenser le temps gagné en prises : deux prises en 832x480 prennent moins de 10 minutes, une seule en 1280x720 en prend 34. Les défauts restants changent d'une graine à l'autre ou viennent de l'image clé.
+
+## Banc de 20 plans (AF-08, 26/12/2026)
+
+20 plans de 4 s à la suite, avec les réglages par défaut d'AniSora V3.2 (832x480, 65 images, 8 étapes, shift 5, descriptions courtes). Images clés Anima en 1248x720. ComfyUI v0.50.0, PyTorch 2.14.1 ROCm 7.2, RX 7900 XTX, limite de puissance 303 W, réglages de la carte non modifiés.
+
+Commande, qui lance ou reprend : `.venv/bin/python scripts/bench-video.py /srv/projects/revue-nuit/banc`. Le détail par plan est dans `resultats.md` et le relevé, seconde par seconde, dans `thermique.csv`, même dossier.
+
+| Mesure | Résultat |
+|---|---|
+| Plans réussis | 20 sur 20, aucun débordement en RAM |
+| Temps par plan | médiane 290 s, minimum 288 s |
+| Maximum | 365 s (1er plan) et 348 s (relance) : modèles relus sur le disque. Sans ces deux plans : 295 s |
+| Par phase, médiane | texte et image 7 s, HIGH 95 s, LOW 157 s, décodage 11 s ; 31,0 s par étape |
+| Dérive | aucune : 289 s pour les 6 premiers plans, 289 s pour les 6 derniers (sans les deux plans ci-dessus) |
+| VRAM de la carte | 19,5 Go au plus haut ; 0,96 Go après chaque plan, du premier au dernier : pas de fuite |
+| RAM de ComfyUI | 38,1 Go au plus haut ; 37,5 Go après chaque plan : pas de fuite |
+| Calcul suspendu par ROCm | 4 à 11 s par plan ; les plans 11 et 17, plus lents de 3 à 6 s, sont ceux qui en ont le plus (8 et 11 s) |
+| Images clés | 3,6 s de médiane, 13,3 s pour la première |
+| Durée totale | 107 min, images clés et vidéo de référence comprises |
+
+- Scène de 30 s : 39 min avec 1 prise, 117 min (près de 2 h) avec 3. Hypothèses : 8 plans de 4 s, une image clé et une vidéo par prise, à la médiane ; ajouter 1 à 2 min pour la première lecture des modèles. Sans voix, contrôle, agrandissement, musique ni montage.
+- Réglage par défaut inchangé : `4-gare`, graine 204, refaite après les 20 plans (289 s, hors banc), est identique à l'octet à celle d'AF-07.
+- Reprise : banc tué par `kill -9` pendant le 3e plan, relancé 1 s après. Les 2 plans finis n'ont pas été refaits. Coût, compté à part : environ 110 s perdues, puis 60 s pour relire les modèles.
+- Une autre session a chargé le processeur (priorité basse) de 02:01 à 02:16 UTC. Les plans 8, 9 et 10, calculés alors, ont pris 289, 289 et 291 s : aucun effet visible.
+
+### Températures et fréquence
+
+Relevé chaque seconde ; le point chaud est en plus lu 10 fois par seconde.
+
+- Point chaud : 107 °C au plus haut ; 106 °C ou plus pendant au moins 12 s en tout, en réunissant les deux relevés (9 s dans `thermique.csv`, qui ne dépasse pas 106 °C, jamais plus de 2 s de suite dans ce relevé ; les 107 °C viennent de `resultats.jsonl`). Aucune pause ni arrêt thermique. Carte (moyenne) : 66 °C au plus. Mémoire : 78 °C au plus. Ventilateur : 2777 tr/min au plus.
+- **Écart entre point chaud et moyenne, au même instant : il dépasse 30 °C.** Pendant les étapes de calcul : 34 °C en moyenne, 42 °C au plus, au-dessus de 30 °C 75 % du temps. Le maximum, 46 °C, date des images clés (106 contre 60 °C). Le point chaud oscille de 10 °C environ en quelques secondes ; lissé sur 10 s, l'écart reste de 34 °C (médiane).
+- **Fréquence : pas de baisse sensible due à la chaleur.** À phase égale, entre les 6 premiers plans et les 6 derniers : HIGH 2643 puis 2633 MHz (-0,4 %), LOW 2652 puis 2631 MHz (-0,8 %), pour 1 °C de plus environ. Les plans les plus chauds sont un peu plus lents en fréquence (moyennes par plan, entre les extrêmes : 1,8 % à phase égale, de 2619 à 2665 MHz en HIGH et de 2615 à 2662 MHz en LOW ; 1,6 % les deux phases réunies), mais le temps par étape ne change pas (31,0 s).
+- D'une seconde à l'autre, c'est l'inverse : la fréquence est plus haute quand la carte est plus chaude, car les deux suivent la charge. Ce relevé ne permet donc pas de séparer tout à fait chaleur et charge. La puissance, 292 W en moyenne, est proche de la limite de 303 W.
+- Limite de la sécurité : ComfyUI ne s'arrête qu'entre deux étapes. L'annulation mesurée à la relance a pris 31 s : à 109 °C, la carte pourrait calculer encore autant avant de s'arrêter.
+
+### Défauts à détecter (pour AF-12)
+
+Vus sur les planches et des images extraites. Plans du banc, une seule graine chacun.
+
+- **Texte parasite, 3 vidéos sur 20**, malgré « There is no text in the video » :
+  - `10-marche-face` : filigrane « bilibili » en haut à droite, présent dès l'image 5 en forçant le contraste, lisible vers l'image 30, et jusqu'à la dernière ;
+  - `18-deux-face-a-face` : faux sous-titres chinois, images 39 à 54 ;
+  - `20-deux-table` : un caractère chinois en sous-titre, images 15 à 30.
+- **Personnage inventé** : `17-decor-ville`, décor vide demandé, une passante entre par la droite à l'image 38.
+- **Objet inventé** : `02-visage-ren`, une camionnette bleue traverse le fond.
+- **Yeux** : `04-visage-surprise`, image 6 (numérotée à partir de 0), yeux déformés pendant le clignement, surtout celui de gauche. Les images 5 et 7 sont propres : un contrôle par échantillon manquerait ce défaut.
+- **Doigts** : `14-dialogue-mika`, doigts emmêlés de l'image 38 à 50 environ.
+- **Couleurs** : `03-visage-profil`, la peau passe du brun au jaune pâle entre les images 29 et 35 ; `12-course-pluie` s'assombrit d'un quart ; `08-marche-rue` et `07-corps-saut` s'éclaircissent.
+- **Consigne mal suivie** : `16-decor-mer`, pas de panoramique ; `17-decor-ville`, la caméra n'avance pas ; `19-deux-marche`, les personnages marchent presque sur place ; `10-marche-face`, visage figé ; `07-corps-saut`, elle ne relève pas les bras et le sable jaillit en taches molles.
+- **Peu de mouvement au début** : la première moitié de `01`, `02`, `04`, `05` et `15` est presque immobile.
+- **Écharpe** : deux pans deviennent un seul dans `13-course-champ`, comme dans AF-07.
+- **Tenue du personnage** : la peau et la coiffure de l'héroïne changent d'un plan à l'autre. Cela vient des images clés.
+- Les plus réussis : `04-visage-surprise`, `06-corps-assis`, `09-marche-neige`, `11-course-parc`, `15-dialogue-ren`. Visages stables sur les planches, pas de scintillement notable ; toutes les images n'ont pas été regardées une à une.
