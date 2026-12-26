@@ -1,11 +1,10 @@
 #!/usr/bin/env bash
 # Compile l'interface et pose le service animeforge-web (HTTPS). Peut être relancé sans risque.
-#   install-web.sh                     installer
-#   install-web.sh --sans-retour       installer même si le retour à l'ancienne interface n'est pas possible
-#   install-web.sh --verifier          compte, certificats et démarrage d'essai seulement, sans toucher au service
-#   install-web.sh --preparer-retour   écrire seulement le script du retour à l'ancienne interface
-#   install-web.sh --unite             afficher l'unité systemd
-# Rien du service n'est touché tant que les vérifications n'ont pas réussi. Voir docs/https.md.
+#   install-web.sh               installer
+#   install-web.sh --verifier    compte, certificats et démarrage d'essai seulement, sans toucher au service
+#   install-web.sh --unite       afficher l'unité systemd
+# Rien du service n'est touché tant que les vérifications n'ont pas réussi.
+# Revenir à la version précédente : docs/depannage.md.
 set -euo pipefail
 
 NODE_VERSION=v26.15.1
@@ -13,12 +12,10 @@ NODE_SHA=382e7f8a496c242fcfa2063d23d7904cb5b0629a6cb059e26548f047511e41ae
 NODE=${ANIMEFORGE_NODE:-/home/forge/node}
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 UNIT=/etc/systemd/system/animeforge-web.service
-OLD=${ANIMEFORGE_OLD:-/home/forge/animeforge-avant-af29}
-ROLLBACK=${ANIMEFORGE_ROLLBACK:-$HOME/retour-animeforge.sh}
 MODE=${1:-}
-case "$MODE" in ""|--sans-retour|--verifier|--preparer-retour|--unite) ;; *) echo "Option inconnue : $MODE" >&2; exit 2 ;; esac
+case "$MODE" in ""|--verifier|--unite) ;; *) echo "Option inconnue : $MODE" >&2; exit 2 ;; esac
 # Le service ne reçoit pas les variables de ce terminal : l'installation vérifie ce que lui lira.
-case "$MODE" in ""|--sans-retour) unset ANIMEFORGE_CONFIG_DIR ANIMEFORGE_ADDRESS ;; esac
+[ -n "$MODE" ] || unset ANIMEFORGE_CONFIG_DIR ANIMEFORGE_ADDRESS
 ADDRESS=${ANIMEFORGE_ADDRESS:-192.168.0.128}
 CA=${ANIMEFORGE_CONFIG_DIR:-$HOME/.config/animeforge}/tls/animeforge-ca.crt
 
@@ -47,50 +44,11 @@ WantedBy=multi-user.target
 EOF
 }
 
-# Script autonome : le retour marche même si ce dépôt a changé ou si la nouvelle version ne démarre pas.
-prepare_rollback() {
-    [ -x "$OLD/.venv/bin/animeforge" ] || { echo "Retour impossible : pas de copie figée dans $OLD." >&2; return 1; }
-    cat >"$ROLLBACK" <<SCRIPT
-#!/usr/bin/env bash
-# Remet l'ancienne interface d'AnimeForge (http, port 8080, mot de passe seul). Ne supprime aucune donnée.
-set -euo pipefail
-[ -x "$OLD/.venv/bin/animeforge" ] || { echo "ERREUR : la copie $OLD n'est plus là." >&2; exit 1; }
-if [ ! -s "$HOME/.config/animeforge/password" ]; then
-    echo "ERREUR : l'ancien mot de passe ($HOME/.config/animeforge/password) manque : l'ancienne interface" >&2
-    echo "ne démarrerait pas. Rien n'a été changé. Recrée-le, puis relance : $OLD/.venv/bin/animeforge password" >&2
-    exit 1
-fi
-sudo tee $UNIT >/dev/null <<'UNIT'
-$(unit_text "$OLD")
-UNIT
-sudo systemctl daemon-reload
-sudo systemctl reset-failed animeforge-web 2>/dev/null || true
-sudo systemctl enable --quiet animeforge-web
-sudo systemctl restart animeforge-web
-for _ in \$(seq 30); do
-    if curl -s -m 5 -o /dev/null http://localhost:8080/; then
-        echo "Ancienne interface en marche : http://$ADDRESS:8080 (ancien mot de passe)."
-        exit 0
-    fi
-    sleep 1
-done
-echo "ERREUR : l'ancienne interface ne répond pas : journalctl -u animeforge-web -n 50" >&2
-exit 1
-SCRIPT
-    chmod 755 "$ROLLBACK"
-    if [ ! -s "$HOME/.config/animeforge/password" ]; then
-        echo "Retour impossible pour l'instant : l'ancien mot de passe ($HOME/.config/animeforge/password) manque." >&2
-        echo "Recrée-le, puis relance : $OLD/.venv/bin/animeforge password" >&2
-        return 1
-    fi
-    echo "Retour en arrière possible à tout moment : $ROLLBACK"
-}
-
 say() { printf '\n== %s\n' "$*"; }
 die() { echo "ERREUR : $*" >&2; exit 1; }
+BACK="Si la page est cassée, reviens à la version précédente : $REPO/docs/depannage.md"
 [ "$(id -un)" = forge ] || die "à lancer en tant que forge, sans sudo"
 if [ "$MODE" = --unite ]; then unit_text "$REPO"; exit 0; fi
-if [ "$MODE" = --preparer-retour ]; then prepare_rollback; exit; fi
 
 # Démarre la nouvelle version à côté : moteur simulé, projets jetables, ports libres.
 trial() {
@@ -126,7 +84,7 @@ ports_free() {
     for port in 8443 8080; do
         listeners=$(ss -ltnpH "sport = :$port")
         [ -z "$listeners" ] || { [ "${pid:-0}" != 0 ] && ! grep -qv "pid=$pid," <<<"$listeners"; } \
-            || die "le port $port est déjà pris par un autre programme. Le plus probable : l'essai de l'étape 3 est encore ouvert (Ctrl+C dans son terminal). Sinon « ss -ltnp » montre qui le tient. Puis relance. Le service n'a pas été touché.${1:-}"
+            || die "le port $port est déjà pris par un autre programme. Le plus probable : un serveur d'essai est encore ouvert (Ctrl+C dans son terminal). Sinon « ss -ltnp » montre qui le tient. Puis relance. Le service n'a pas été touché.${1:-}"
     done
 }
 
@@ -141,12 +99,6 @@ checks() {
 }
 
 if [ "$MODE" = --verifier ]; then checks; exit 0; fi
-
-if ! prepare_rollback; then
-    [ "$MODE" = --sans-retour ] \
-        || die "pas de retour en arrière possible : rien n'a été changé. Corrige ce qui est dit ci-dessus, ou installe quand même avec : $0 --sans-retour"
-    ROLLBACK="(aucun retour préparé)"
-fi
 
 say "Serveur"
 cd "$REPO"
@@ -171,10 +123,10 @@ node --version
 say "Interface"
 cd "$REPO/web"
 npm ci --silent --no-audit --no-fund
-npm run --silent build || die "l'interface ne se compile pas. Le service n'est pas redémarré ; si la page est cassée : $ROLLBACK"
+npm run --silent build || die "l'interface ne se compile pas. Le service n'est pas redémarré. $BACK"
 
 # Un programme a pu prendre un port pendant la compilation.
-ports_free " L'interface vient d'être recompilée : si la page de l'ancienne est cassée, $ROLLBACK"
+ports_free " L'interface vient d'être recompilée : si la page est cassée, libère le port et relance."
 
 say "Service"
 unit=$(unit_text "$REPO")
@@ -194,4 +146,4 @@ for _ in $(seq 30); do
     fi
     sleep 1
 done
-die "l'interface ne répond pas : journalctl -u animeforge-web -n 50. Pour revenir à l'ancienne : $ROLLBACK"
+die "l'interface ne répond pas : journalctl -u animeforge-web -n 50. $BACK"

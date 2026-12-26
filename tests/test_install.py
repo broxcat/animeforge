@@ -18,7 +18,7 @@ def command(path: Path, body: str):
 
 @pytest.fixture
 def machine(tmp_path):
-    repo, fake, home, old = (tmp_path / name for name in ("depot", "faux", "maison", "ancien"))
+    repo, fake, home = (tmp_path / name for name in ("depot", "faux", "maison"))
     (repo / "scripts").mkdir(parents=True)
     (repo / "web").mkdir()
     shutil.copy(SCRIPT, repo / "scripts")
@@ -27,9 +27,7 @@ def machine(tmp_path):
     command(repo / ".venv/bin/animeforge",
             f'echo "${{ANIMEFORGE_CONFIG_DIR:-defaut}} ${{ANIMEFORGE_ADDRESS:-defaut}}" >>{tmp_path}/reglages.txt\n'
             '[ "$1" = serve ] && exec sleep 20\nexit 0')
-    command(old / ".venv/bin/animeforge", "exit 0")
-    (home / ".config/animeforge").mkdir(parents=True)
-    (home / ".config/animeforge/password").write_text("x")
+    home.mkdir()
     calls = tmp_path / "sudo.txt"
     command(fake / "sudo", f'echo "$*" >>{calls}\ncat >/dev/null 2>&1 || true')
     command(fake / "systemctl", '[ "$1" = show ] && echo 4242')
@@ -42,12 +40,12 @@ def machine(tmp_path):
                               f'cp {tmp_path}/pendant-la-compilation {tmp_path}/port-8443\nexit 0')
 
     class Machine:
-        path, rollback, password = tmp_path, tmp_path / "retour.sh", home / ".config/animeforge/password"
+        path = tmp_path
 
-        def run(self, *args, script=None):
+        def run(self, *args):
             env = {**os.environ, "PATH": f"{fake}:{os.environ['PATH']}", "HOME": str(home),
-                   "ANIMEFORGE_OLD": str(old), "ANIMEFORGE_NODE": str(node), "ANIMEFORGE_ROLLBACK": str(self.rollback)}
-            return subprocess.run(["bash", str(script or repo / "scripts/install-web.sh"), *args], env=env,
+                   "ANIMEFORGE_NODE": str(node)}
+            return subprocess.run(["bash", str(repo / "scripts/install-web.sh"), *args], env=env,
                                   capture_output=True, text=True, timeout=60)
 
         def listener(self, port, pid, name="port"):
@@ -89,38 +87,33 @@ def test_a_port_taken_during_the_build_stops_before_the_restart(machine):
     assert machine.sudo() == ""
 
 
-@pytest.mark.parametrize("content", [None, ""])
-def test_without_the_old_password_nothing_is_installed_or_rolled_back(machine, content):
-    machine.password.unlink()
-    if content is not None:
-        machine.password.write_text(content)
-    for args in ([], ["--preparer-retour"]):
-        done = machine.run(*args)
-        assert done.returncode == 1 and "animeforge password" in done.stderr
-    back = machine.run(script=machine.rollback)
-    assert back.returncode == 1 and "Rien n'a été changé" in back.stderr
-    assert machine.sudo() == ""
-
-
-def test_the_rollback_checks_the_password_when_it_runs(machine):
-    assert machine.run("--preparer-retour").returncode == 0
-    machine.password.unlink()
-    assert machine.run(script=machine.rollback).returncode == 1 and machine.sudo() == ""
-
-
-def test_without_the_frozen_copy_installing_needs_the_explicit_option(machine):
-    shutil.rmtree(machine.path / "ancien")
+def test_installing_needs_no_copy_of_the_previous_version(machine):
     done = machine.run()
-    assert done.returncode == 1 and "--sans-retour" in done.stderr and machine.sudo() == ""
-    done = machine.run("--sans-retour")
     assert done.returncode == 0, done.stderr
     assert "restart animeforge-web" in machine.sudo()
+    assert not list((machine.path / "maison").iterdir())  # aucun script écrit à côté
 
 
-@pytest.mark.parametrize("args", [[], ["--sans-retour"]])
-def test_installing_checks_the_settings_the_service_will_read(machine, monkeypatch, args):
+def test_a_broken_build_says_how_to_go_back_and_leaves_the_service(machine):
+    command(machine.path / "node/bin/npm", '[ "$1" = run ] && exit 1\nexit 0')
+    done = machine.run()
+    assert done.returncode == 1 and "docs/depannage.md" in done.stderr and machine.sudo() == ""
+
+
+@pytest.mark.parametrize("option", ["--sans-retour", "--preparer-retour", "--autre"])
+def test_an_unknown_option_is_refused(machine, option):
+    done = machine.run(option)
+    assert done.returncode == 2 and "Option inconnue" in done.stderr and machine.sudo() == ""
+
+
+def test_the_unit_runs_from_this_folder(machine):
+    done = machine.run("--unite")
+    assert done.returncode == 0 and f"WorkingDirectory={machine.path / 'depot'}" in done.stdout and machine.sudo() == ""
+
+
+def test_installing_checks_the_settings_the_service_will_read(machine, monkeypatch):
     """Le service ne reçoit pas les variables du terminal : l'installation ne doit pas les suivre."""
     monkeypatch.setenv("ANIMEFORGE_CONFIG_DIR", "/ailleurs")
     monkeypatch.setenv("ANIMEFORGE_ADDRESS", "10.9.9.9")
-    assert machine.run(*args).returncode == 0
+    assert machine.run().returncode == 0
     assert set((machine.path / "reglages.txt").read_text().split("\n")) == {"defaut defaut", ""}

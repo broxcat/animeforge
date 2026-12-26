@@ -49,7 +49,8 @@ https://trello.com/b/vvrYqm4N/animeforge : Backlog, Ready, In Progress, In Revie
 - Code simple, tests utiles, un commit par étape qui fonctionne, avec le numéro AF dans le message.
 - Travailler en tant que `forge`, jamais root : aucun fichier du projet ne doit appartenir à root.
 - GitHub (`origin`, dépôt privé) : après chaque commit dont les tests passent, envoyer `main`. Jamais de push forcé.
-- Jamais de modèle, de clip, de voix, de rendu ni de secret dans le dépôt. Seules images admises : les vignettes de l'interface, `web/public/vignettes/`.
+- `~/animeforge` est la seule version du projet, et le site tourne depuis ce dossier. Une copie temporaire (`git worktree`) n'est créée que si deux travaux sont vraiment parallèles ; elle est fusionnée puis supprimée à la fin de la mission, sans forcer.
+- Jamais de modèle, de clip, de voix, de rendu ni de secret dans le dépôt. Seules images admises : les vignettes de l'interface, `web/public/vignettes/`, et les captures de la documentation, `docs/captures/`, sans information personnelle.
 
 ## Équipe
 
@@ -57,11 +58,11 @@ https://trello.com/b/vvrYqm4N/animeforge : Backlog, Ready, In Progress, In Revie
 
 | Rôle | Possède |
 |---|---|
-| designer | `web/`, `docs/design.md` |
-| backend | le reste de `src/animeforge/` et de `tests/`, `scripts/install-web.sh`, `pyproject.toml`, `docs/api.md`, `docs/https.md` |
-| moteurs | `engines/`, `workflows/`, `comfy.py`, `gpu.py`, `llama.py`, `thermal.py`, `vram.py` et leurs tests ; `scripts/` sauf `install-web.sh` ; `docs/mesures.md` |
+| designer | `web/`, `docs/design.md`, `docs/utilisation.md`, `docs/captures/` |
+| backend | le reste de `src/animeforge/` et de `tests/`, `scripts/install-web.sh`, `pyproject.toml`, `docs/api.md`, `docs/securite.md`, `docs/sauvegarde.md`, `docs/depannage.md` |
+| moteurs | `engines/`, `workflows/`, `comfy.py`, `gpu.py`, `llama.py`, `thermal.py`, `vram.py` et leurs tests ; `scripts/` sauf `install-web.sh` ; `docs/installation.md`, `docs/moteurs.md`, `docs/mesures.md` |
 | qualite | `tests/e2e/`, `docs/qualite.md` |
-| chef | `CLAUDE.md`, `README.md`, `docs/architecture.md`, `.gitignore`, `.claude/` (chaque agent écrit sa propre mémoire) |
+| chef | `CLAUDE.md`, `README.md`, `CHANGELOG.md`, `docs/architecture.md`, `.gitignore`, `.claude/` (chaque agent écrit sa propre mémoire) |
 
 - Carte graphique : seul moteurs y lance des calculs, les autres lui demandent un créneau.
 - Aucun lot n'est commité sans l'accord de qualite. Seul Lucas donne un accord au nom de Lucas.
