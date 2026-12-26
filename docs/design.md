@@ -32,10 +32,27 @@ Largeurs de contrôle : 1440, 1024 et 390 px.
 | `/generer` | Générer | `web/src/pages/Generate.tsx` |
 | `/ressources` | Ressources | `web/src/pages/Resources.tsx` |
 | `/canvas` | Canvas, « À venir » (lot C) | `web/src/lots/Canvas.tsx` |
+| `/compte` | Compte, depuis le menu « … » | `web/src/pages/Account.tsx` |
 
-**Barre latérale** (tous les écrans sauf Connexion) : logo, Accueil, Générer, Canvas, Ressources ; en bas, notifications (une par demande terminée, avec pastille), état de la carte graphique (Libre, Calcul, Occupée, Absente), réglages et déconnexion.
+**Barre latérale** (tous les écrans sauf Connexion) : logo, Accueil, Générer, Canvas, Ressources ; en bas, notifications (une par demande terminée, avec pastille), état de la carte graphique (Libre, Calcul, Occupée, Absente), menu « … » : compte, réglages, déconnexion. Un point signale un certificat à vérifier.
 
-**Connexion** : un seul champ. L'erreur s'affiche sous le champ et le vide. Le bouton est désactivé tant que le champ est vide ou que la demande part.
+**Connexion** : identifiant, mot de passe (« Afficher » ou « Masquer »), case « Rester connecté » (30 jours ; sinon 12 heures au plus, ou jusqu'à la fermeture du navigateur), décochée au départ.
+- Le bouton reste actif quand un champ est vide : un gestionnaire de mots de passe peut remplir les champs sans prévenir la page. Un champ vide est signalé à l'envoi ; ici comme dans Compte, l'erreur d'un champ disparaît dès qu'on y écrit.
+- Refus : message sous les champs, identifiant gardé, mot de passe vidé, curseur dans le mot de passe, et la commande complète qui le réinitialise dans le terminal (`/home/forge/animeforge/.venv/bin/animeforge account reset`) : un clic la sélectionne en entier, elle va à la ligne sans déborder.
+- Trop d'essais : le bouton est grisé et compte à rebours ; les champs gardent leur contenu. À zéro, il redevient actif et la page le dit.
+- Serveur injoignable : message, tout est gardé. Verr. Maj : avertissement sous le mot de passe, tant que le curseur y est.
+- Les mots de passe restent dans leur champ : ni état React, ni stockage, ni adresse.
+
+**Session finie** (expirée, ou fermée ailleurs) : la Connexion se pose par-dessus la page, opaque, sans la fermer. Adresse, vue, défilement, boîtes ouvertes et textes saisis sont donc retrouvés tels quels après la connexion ; il n'existe aucune adresse de retour à contrôler. Échap ne la ferme pas. L'identifiant est déjà écrit. Une action refusée pendant ce temps est signalée au retour, jamais rejouée.
+- Quand le direct se coupe, la page demande d'abord si la session vaut encore : « Connexion perdue » ne s'affiche que si le serveur ne répond pas.
+- Déconnexion volontaire : brouillons effacés, dans tous les onglets, et retour à l'Accueil. Autre compte : tout ce que l'interface gardait dans le navigateur est effacé.
+
+**Compte** : à gauche, mot de passe (actuel, nouveau, confirmation) puis certificat ; à droite, sessions. Sur une colonne : mot de passe, certificat, sessions, car la liste peut être longue (dix, puis « Afficher les autres »).
+- Mot de passe : l'erreur se place sous le champ en cause. Réussi : champs vidés, message, autres sessions fermées.
+- Sessions : appareil, adresse, dernière activité ; la session en cours en premier, marquée « Cette session » et sans bouton. En fermer une est immédiat ; fermer toutes les autres demande une confirmation.
+- Certificat : date de fin, ou cause de l'échec du renouvellement.
+
+**Alerte de certificat** : bande en tête de page, avec « Voir » vers Compte. Elle est dans le flux, pas flottante : elle peut durer des semaines et ne doit recouvrir aucun bouton. Fermé, il ne revient qu'au prochain chargement ou si la cause change ; le point du menu « … » reste.
 
 **Accueil** : titre, barre de création, étagère (reprise du dernier projet, puis outils, ceux qui marchent en premier), et « Mes créations » en mur d'images avec les onglets Récentes, Favoris et Projets, et une recherche. Créer mène à Générer.
 
@@ -68,7 +85,7 @@ Toutes dans `web/src/styles/variables.css`, seule source. Une valeur absente s'y
 | Rayons | `--r-xs` 6, `--r-sm` 8, `--r-md` 10, `--r-lg` 12, `--r-xl` 16 px, `--r-full` |
 | Espaces | `--s-2` à `--s-64`, voir plus bas ; `--gap` 10, `--wall-gap` 4, `--gutter` 24 px (12 px sur téléphone) |
 | Petits éléments (signes, boutons, miniatures) | `--z-12`, `16`, `20`, `28`, `32`, `36`, `40`, `48`, `64`, `96` ; `--control` 34 px (40 px sur téléphone) |
-| Largeurs des panneaux | `--pop-sm`, `--pop-md`, `--pop-lg` (choisies par `width` de `Popover`), `--dialog`, `--dialog-wide`, `--toast`, `--login`, `--drawer` |
+| Largeurs des panneaux | `--pop-sm`, `--pop-md`, `--pop-lg` (choisies par `width` de `Popover`), `--dialog`, `--dialog-wide`, `--toast`, `--login`, `--drawer` ; `--account` 1040 px, largeur de la page Compte, pour que les lignes restent lisibles |
 | Hauteurs qui défilent | `--box-sm`, `--box-md`, `--pop-max` |
 | Mise en page | `--sidebar`, `--nav-mobile`, `--panel`, `--details`, `--rail`, `--bar`, `--bar-compact`, `--band`, `--shelf`, `--shelf-tool`, `--resume-min`, `--resume-max`, `--card-min`, `--character-min` ; `--dock` et `--dock-open`, place laissée sous la page pour la barre de création |
 | Mouvement | `--speed` 170 ms, `--ease` ; `--turn` et `--breath`, attentes en boucle |
@@ -101,6 +118,9 @@ Icônes : tailles données à Lucide, de 13 à 28 px selon le bouton.
 | `Tile` | `media.tsx` | terminée, survol, favorite, sélectionnée, en attente, en cours, en échec |
 | `Pending` | `media.tsx` | en attente, en cours (étape, pas, temps écoulé), annulation, en échec avec la cause (coupée dans une petite tuile : la toucher, ou la flèche « Lire toute la cause », agrandit la tuile pour la montrer entière ; « Réessayer » toujours visible) |
 | `Details`, `Viewer` | `media.tsx` | création ou import ; première et dernière image |
+| `CertificateNotice` | `ui.tsx` | absente, affichée, fermée |
+| `PasswordField` | `Access.tsx` | masqué, affiché, en erreur, Verr. Maj |
+| `Login` | `Login.tsx` | page ou par-dessus l'app ; vide, en cours, refusé, trop d'essais, serveur injoignable |
 | `CharacterDialog` | `CharacterDialog.tsx` | nouveau, modification, avec ou sans portrait |
 
 ## États obligatoires d'un écran

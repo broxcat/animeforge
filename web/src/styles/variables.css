@@ -63,7 +63,7 @@
 
   --box-sm: 220px; --box-md: 260px;          /* hauteurs qui défilent, champs */
   --pop-sm: 210px; --pop-md: 270px; --pop-lg: 320px; --pop-max: 560px;
-  --dialog: 420px; --dialog-wide: 560px; --toast: 520px; --login: 350px;
+  --dialog: 420px; --dialog-wide: 560px; --toast: 520px; --login: 350px; --account: 1040px;
   --shelf: 202px; --shelf-tool: 292px; --resume-min: 280px; --resume-max: 470px;
   --card-min: 210px; --character-min: 290px; --drawer: 290px;
   --halo: 680px;

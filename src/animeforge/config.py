@@ -15,10 +15,15 @@ class Settings:
     # Un seul verrou pour toute la machine, quel que soit le dossier des projets.
     gpu_lock: Path = _env_path("ANIMEFORGE_GPU_LOCK", "/var/lock/animeforge-gpu.lock")
     llama_server: Path = _env_path("ANIMEFORGE_LLAMA_SERVER", "/home/forge/llama.cpp/build/bin/llama-server")
-    password_file: Path = _env_path("ANIMEFORGE_PASSWORD_FILE", "~/.config/animeforge/password")
+    # Compte, sessions et certificats.
+    config_dir: Path = _env_path("ANIMEFORGE_CONFIG_DIR", "~/.config/animeforge")
+    # Les deux seuls noms sous lesquels l'interface répond, et pour lesquels l'autorité peut signer.
+    address: str = field(default_factory=lambda: os.environ.get("ANIMEFORGE_ADDRESS", "192.168.0.128"))
+    name: str = "animeforge.local"
     llama_port: int = 8190
     comfy_url: str = "http://127.0.0.1:8188"
-    web_port: int = 8080
+    https_port: int = 8443
+    http_port: int = 8080  # ne fait que rediriger vers HTTPS
     idle_seconds: float = 300  # sans demande, Anima est déchargé
     import_bytes: int = 20_000_000
     import_pixels: int = 50_000_000
@@ -32,6 +37,14 @@ class Settings:
     qc_threshold: float = 0.7
     max_takes: int = 3
     storyboard_attempts: int = 3
+
+    @property
+    def tls_dir(self) -> Path:
+        return self.config_dir / "tls"
+
+    @property
+    def names(self) -> set[str]:
+        return {self.address, self.name}
 
     @property
     def db_path(self) -> Path:

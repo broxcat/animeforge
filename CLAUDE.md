@@ -57,7 +57,7 @@ https://trello.com/b/vvrYqm4N/animeforge : Backlog, Ready, In Progress, In Revie
 | Rôle | Possède |
 |---|---|
 | designer | `web/`, `docs/design.md` |
-| backend | le reste de `src/animeforge/` et de `tests/`, `scripts/install-web.sh`, `pyproject.toml`, `docs/api.md` |
+| backend | le reste de `src/animeforge/` et de `tests/`, `scripts/install-web.sh`, `pyproject.toml`, `docs/api.md`, `docs/https.md` |
 | moteurs | `engines/`, `workflows/`, `comfy.py`, `gpu.py`, `llama.py`, `vram.py` et leurs tests ; `scripts/` sauf `install-web.sh` ; `docs/mesures.md` |
 | qualite | `tests/e2e/`, `docs/qualite.md` |
 | chef | `CLAUDE.md`, `README.md`, `docs/architecture.md`, `.gitignore`, `.claude/` (chaque agent écrit sa propre mémoire) |
@@ -76,8 +76,9 @@ python3 -m venv .venv && .venv/bin/pip install -e '.[dev]'   # installer
 .venv/bin/animeforge resume PROJET                           # reprendre un rendu coupé
 .venv/bin/animeforge redo PROJET PLAN --from image           # refaire un plan (voice, image, video)
 .venv/bin/animeforge status [PROJET]                         # projets, ou prises d'un projet
-.venv/bin/animeforge password                                # choisir le mot de passe de l'interface web
-.venv/bin/animeforge serve                                   # interface web, port 8080 (--simulate : sans GPU)
+.venv/bin/animeforge account create                          # compte de l'interface (password, reset, rename, show)
+.venv/bin/animeforge cert create                             # autorité et certificat HTTPS (show, renew)
+.venv/bin/animeforge serve                                   # interface web, HTTPS 8443, 8080 redirige (--simulate : sans GPU)
 scripts/install-web.sh                                       # compiler l'interface et poser le service
 scripts/install-comfyui.sh                                   # installer ou réparer ComfyUI
 scripts/install-llamacpp.sh                                  # compiler ou réparer llama-server
@@ -88,4 +89,4 @@ systemctl status comfyui ; journalctl -u comfyui             # état et journal 
 systemctl status animeforge-web ; journalctl -u animeforge-web # état et journal de l'interface
 ```
 
-`ANIMEFORGE_PROJECTS`, `ANIMEFORGE_GPU_LOCK` et `ANIMEFORGE_PASSWORD_FILE` changent le dossier des projets, le verrou et le fichier du mot de passe.
+`ANIMEFORGE_PROJECTS`, `ANIMEFORGE_GPU_LOCK` et `ANIMEFORGE_CONFIG_DIR` changent le dossier des projets, le verrou, et le dossier du compte et des certificats.

@@ -91,7 +91,9 @@ export function PromptInput({ value, onChange, onSubmit, placeholder, handle, re
 
   useLayoutEffect(() => {
     if (shown.current !== value || drawnWith.current !== characters) {
-      draw(root.current!, value, characters);
+      const node = root.current!, at = document.activeElement === node ? caretIn(node) : null;
+      draw(node, value, characters);
+      if (at !== null) placeCaret(node, at);
       shown.current = value;
       drawnWith.current = characters;
     }

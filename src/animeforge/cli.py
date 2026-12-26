@@ -2,7 +2,10 @@
 
 import argparse
 import getpass
+import sqlite3
 import sys
+import time
+import warnings
 from contextlib import closing
 
 from animeforge.config import Settings
@@ -11,7 +14,7 @@ from animeforge.engines.fake import fake_engines
 from animeforge.gpu import GpuBusy
 from animeforge.pipeline import SHOT_STEPS, Pipeline, PipelineError
 
-NO_PASSWORD = 78  # EX_CONFIG : systemd ne relance pas en boucle
+NOT_READY = 78  # EX_CONFIG : systemd ne relance pas en boucle
 
 
 def demo_score(job) -> float:
@@ -32,11 +35,23 @@ def build_parser() -> argparse.ArgumentParser:
     redo.add_argument("--from", dest="first", choices=SHOT_STEPS[:3], default="image")
     status = commands.add_parser("status", help="lister les projets, ou les prises d'un projet")
     status.add_argument("project", nargs="?")
-    serve = commands.add_parser("serve", help="lancer l'interface web sur le réseau local")
+    serve = commands.add_parser("serve", help="lancer l'interface web en HTTPS sur le réseau local")
     serve.add_argument("--host", default="0.0.0.0")
-    serve.add_argument("--port", type=int, default=Settings.web_port)
+    serve.add_argument("--https-port", type=int, default=Settings.https_port)
+    serve.add_argument("--http-port", type=int, default=Settings.http_port, help="ne fait que rediriger vers HTTPS")
     serve.add_argument("--simulate", action="store_true", help="moteur d'images simulé, sans GPU")
-    commands.add_parser("password", help="choisir le mot de passe de l'interface web")
+    account = commands.add_parser("account", help="le compte de l'interface web")
+    actions = account.add_subparsers(dest="action", required=True)
+    for name, text in (("create", "créer le compte"), ("password", "changer le mot de passe (demande l'ancien)"),
+                       ("reset", "nouveau mot de passe sans l'ancien, et fin des attentes"),
+                       ("rename", "changer l'identifiant"), ("show", "dire si le compte existe")):
+        actions.add_parser(name, help=text)
+    cert = commands.add_parser("cert", help="l'autorité et le certificat du HTTPS")
+    actions = cert.add_subparsers(dest="action", required=True)
+    for name, text in (("create", "créer l'autorité si besoin, puis le certificat du serveur"),
+                       ("show", "fichier à copier, empreinte et dates"), ("renew", "refaire le certificat du serveur")):
+        actions.add_parser(name, help=text)
+    commands.add_parser("password", help="remplacée par « account »")
     return parser
 
 
@@ -57,42 +72,161 @@ def show_status(db: Database, ident: str | None):
         print(f"ÉCHEC {f['shot'] or 'scène'}, étape {f['step']} : {f['error']}")
 
 
-def choose_password(settings: Settings) -> int:
-    """Le mot de passe n'est ni affiché, ni passé en argument, ni gardé en clair."""
-    from animeforge.auth import MIN_LENGTH, Password, PasswordError
+def ask(prompt: str) -> str:
+    """Saisie masquée. Sans terminal, getpass afficherait le mot de passe : on refuse."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", getpass.GetPassWarning)
+        return getpass.getpass(prompt)
 
+
+def new_password() -> str:
+    from animeforge.accounts import MIN_LENGTH, AccountError
+
+    first = ask(f"Nouveau mot de passe ({MIN_LENGTH} caractères au moins) : ")
+    if first != ask("Encore une fois : "):
+        raise AccountError("Les deux saisies sont différentes.")
+    return first
+
+
+def day(seconds: float) -> str:
+    return time.strftime("%d/%m/%Y", time.localtime(seconds))
+
+
+def manage_account(settings: Settings, action: str) -> int:
+    """Aucun mot de passe en argument, ni affiché, ni gardé en clair."""
+    from animeforge.accounts import COMMAND, AccountError, Accounts, TooMany
+
+    accounts = Accounts(settings.config_dir)
     try:
-        first = getpass.getpass(f"Nouveau mot de passe ({MIN_LENGTH} caractères au moins) : ")
-        if first != getpass.getpass("Encore une fois : "):
-            print("Les deux saisies sont différentes. Rien n'a changé.", file=sys.stderr)
-            return 1
-        Password(settings.password_file).save(first)
-    except PasswordError as error:
-        print(error, file=sys.stderr)
+        found = accounts.account()
+        if action == "show":
+            if found is None:
+                print(f"Aucun compte. Crée-le : {COMMAND} account create")
+                return 1
+            print(f"Compte « {found['username']} », créé le {day(found['created'])}, "
+                  f"mot de passe changé le {day(found['password_changed'])}.")
+            return 0
+        if action == "create":
+            if found is not None:
+                raise AccountError(f"Un compte existe déjà : un seul est permis. Voir {COMMAND} account --help")
+            accounts.create(input("Identifiant : "), new_password())
+            print("Compte créé.")
+        elif found is None:
+            raise AccountError(f"Aucun compte. Lance d'abord : {COMMAND} account create")
+        elif action == "rename":
+            accounts.rename(input("Nouvel identifiant : "))
+            print("Identifiant changé.")
+        else:
+            if action == "password" and not accounts.matches(ask("Mot de passe actuel : "), found):
+                raise AccountError(f"Mot de passe actuel incorrect. Oublié ? {COMMAND} account reset")
+            accounts.set_password(new_password())
+            print("Mot de passe changé. Toutes les sessions sont fermées.")
+    except (AccountError, TooMany) as error:
+        print(error, "Rien n'a changé.", file=sys.stderr)
+        return 1
+    except (sqlite3.Error, OSError) as error:
+        return unreadable(accounts.path, error)
+    except getpass.GetPassWarning:
+        print("Lance cette commande dans un terminal : la saisie ne peut pas être masquée ici.", file=sys.stderr)
         return 1
     except (EOFError, KeyboardInterrupt):
         print("\nAnnulé. Rien n'a changé.", file=sys.stderr)
         return 1
-    print("Mot de passe enregistré. Les sessions ouvertes sont fermées.")
+    return 0
+
+
+def unreadable(path, error) -> int:
+    """Rien n'est effacé d'office. 78 : systemd ne relance pas en boucle. Panne passagère : 1."""
+    from animeforge.accounts import COMMAND
+
+    text = str(error)
+    if "not a database" in text or "malformed" in text:
+        print(f"La base des comptes est abîmée ({path}). Mets-la de côté avec « mv {path} {path}.abimee », "
+              f"puis recrée le compte : {COMMAND} account create. Les projets ne sont pas touchés.",
+              file=sys.stderr)
+        return NOT_READY
+    if isinstance(error, (PermissionError, IsADirectoryError)) or "unable to open" in text or "readonly" in text:
+        print(f"La base des comptes est illisible ({path}) : {text}. Vérifie qu'elle appartient à forge "
+              f"(« ls -l {path} ») et rends-la-lui avec « sudo chown forge:forge {path} ».", file=sys.stderr)
+        return NOT_READY
+    print(f"La base des comptes ne répond pas ({path}) : {text}. Elle est peut-être occupée, ou le disque "
+          "plein : libère de la place au besoin, puis réessaie.", file=sys.stderr)
+    return 1
+
+
+def certificates_of(settings: Settings):
+    from animeforge.certs import Certificates
+
+    return Certificates(settings.tls_dir, settings.address, settings.name)
+
+
+def manage_certificates(settings: Settings, action: str) -> int:
+    from animeforge.accounts import COMMAND
+    from animeforge.certs import CertError, expiry
+
+    try:
+        certificates = certificates_of(settings)
+        if action == "create":
+            if certificates.create_authority():
+                print("Autorité créée.")
+            else:
+                print("L'autorité existe déjà : elle est gardée.")
+            if certificates.due():
+                certificates.issue()
+        elif action == "renew":
+            certificates.issue()
+            print("Certificat refait. Le service le prend à son prochain démarrage : "
+                  "sudo systemctl restart animeforge-web")
+        if not (certificates.ca.is_file() and certificates.server.is_file()):
+            print(f"Aucun certificat. Crée-le : {COMMAND} cert create")
+            return 1
+        print(f"À copier sur les appareils : {certificates.ca}")
+        print(f"Empreinte SHA-256 de l'autorité : {certificates.fingerprint()}")
+        print(f"Empreinte SHA-1 (celle que Windows affiche) : {certificates.fingerprint('sha1')}")
+        print(f"Autorité valable jusqu'au {day(expiry(certificates.ca))}, "
+              f"certificat du serveur jusqu'au {day(expiry(certificates.server))}.")
+    except (CertError, OSError, ValueError) as error:
+        print(error, file=sys.stderr)
+        return 1
     return 0
 
 
 def serve_web(settings: Settings, args) -> int:
+    import asyncio
     import logging
 
-    import uvicorn
-
+    from animeforge import server
+    from animeforge.accounts import COMMAND, Accounts
     from animeforge.api import create_app
-    from animeforge.auth import Password
 
-    if not Password(settings.password_file).exists():
-        print("Aucun mot de passe : le service ne démarre pas. Lance d'abord : animeforge password", file=sys.stderr)
-        return NO_PASSWORD
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s %(message)s")
+    accounts = Accounts(settings.config_dir)
+    try:
+        found = accounts.account()
+    except (sqlite3.Error, OSError) as error:
+        return unreadable(accounts.path, error)
+    if found is None:
+        print(f"Aucun compte : le service ne démarre pas. Lance d'abord : {COMMAND} account create", file=sys.stderr)
+        return NOT_READY
+    certificates = certificates_of(settings)
+    if not certificates.ca.is_file():
+        print(f"Aucun certificat : le service ne démarre pas. Lance d'abord : {COMMAND} cert create", file=sys.stderr)
+        return NOT_READY
+    certificates.renew_if_due()
+    if not certificates.usable():
+        print(f"Aucun certificat utilisable : le service ne démarre pas. Lance : {COMMAND} cert create",
+              file=sys.stderr)
+        return NOT_READY
     engine = fake_engines().image if args.simulate else None
-    # proxy_headers : l'adresse du visiteur vient de la connexion, jamais d'un en-tête qu'il écrirait lui-même.
-    uvicorn.run(create_app(settings, engine), host=args.host, port=args.port, proxy_headers=False,
-                server_header=False, access_log=False, timeout_graceful_shutdown=3)
+    app = create_app(settings, engine, accounts, certificates=certificates)
+    try:
+        asyncio.run(server.run(app, certificates, args.host, args.https_port, args.http_port, settings.names))
+    except OSError as error:
+        print(f"Impossible d'écouter sur {args.host}, port {args.http_port} : {error.strerror or error}. "
+              "Le port est-il déjà pris ?", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        pass
     return 0
 
 
@@ -101,8 +235,16 @@ def main(argv: list[str] | None = None) -> int:
     settings = Settings()
     if args.command == "serve":
         return serve_web(settings, args)
+    if args.command == "account":
+        return manage_account(settings, args.action)
+    if args.command == "cert":
+        return manage_certificates(settings, args.action)
     if args.command == "password":
-        return choose_password(settings)
+        from animeforge.accounts import COMMAND
+
+        print(f"Cette commande n'existe plus. Utilise : {COMMAND} account create (la première fois), "
+              f"ou {COMMAND} account password.", file=sys.stderr)
+        return 1
     try:
         with closing(Database(settings.db_path)) as db:
             pipeline = Pipeline(settings, db, fake_engines(score=demo_score),

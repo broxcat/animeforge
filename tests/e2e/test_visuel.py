@@ -1,13 +1,11 @@
 """Débordements, focus, mouvement et rapidité."""
 
 import pytest
-from captures import SIZES
 from playwright.sync_api import expect
 
-SIZES.setdefault("1024", {"viewport": {"width": 1024, "height": 768}})
 SCREENS = {"accueil": ("/", {}), "grille": ("/generer", {}), "liste": ("/generer", {"view": "list"}), "projets": ("/generer", {"panel": True}),
            "echecs": ("/generer", {"project": "echecs"}), "vide": ("/generer", {"project": "vide"}), "ressources": ("/ressources", {}),
-           "personnages": ("/ressources", {"tab": "characters"}), "canvas": ("/canvas", {})}
+           "personnages": ("/ressources", {"tab": "characters"}), "canvas": ("/canvas", {}), "compte": ("/compte", {})}
 # Boutons actifs dont une partie sort de leur tuile, de leur zone ou de l'écran sans pouvoir défiler jusqu'à eux.
 CLIPPED = """() => [...document.querySelectorAll('button:not(:disabled), a, input')].filter(e => {
   const b = e.getBoundingClientRect(); if (!b.width || !b.height || e.closest('.shelf-row, .rail, .mentions')) return false;
@@ -67,6 +65,19 @@ def test_focus_rendu(site, open_page):
     else:
         check("panneau des projets", "Course au crépuscule")
     assert not lost, lost
+
+
+@pytest.mark.parametrize("width", ["1440", "1024", "390"])
+def test_connexion_ne_deborde_pas(site, open_page, width):
+    """Écran vide, puis les deux champs signalés et le texte d'aide affiché, puis un refus."""
+    c = open_page(site, width, login=False)
+    c.page.goto(site.url)
+    for act in (None, lambda: c.page.get_by_role("button", name="Se connecter").click(), lambda: c.sign("faux mot de passe")):
+        act and act()
+        c.page.wait_for_timeout(500)
+        assert c.page.evaluate("() => document.documentElement.scrollWidth - innerWidth") <= 0
+        assert c.page.evaluate(CLIPPED) == []
+        expect(c.page.locator("form button.primary")).to_be_in_viewport(ratio=1)
 
 
 def test_reglages_visibles_sur_telephone(site, open_page):

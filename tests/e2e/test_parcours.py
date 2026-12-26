@@ -3,7 +3,6 @@
 import io
 
 import pytest
-from instance import PASSWORD
 from playwright.sync_api import expect
 
 
@@ -15,31 +14,6 @@ def create(page, text="a girl on a roof, wide shot"):
     page.locator(".compact-text").click()
     page.get_by_role("textbox", name="Description de l'image").fill(text)
     page.get_by_role("button", name="Générer", exact=False).last.click()
-
-
-def test_connexion(site, open_page):
-    page = open_page(site, login=False).page
-    page.goto(site.url + "/ressources")
-    field = page.get_by_label("Mot de passe")
-    field.fill("faux")
-    page.keyboard.press("Enter")
-    expect(page.get_by_text("Mot de passe incorrect")).to_be_visible()
-    expect(field).to_have_value("")
-    field.fill(PASSWORD)
-    page.keyboard.press("Enter")
-    expect(page.locator("nav.sidebar")).to_be_visible()
-    page.get_by_role("button", name="Réglages et déconnexion").click()
-    page.get_by_role("menuitem", name="Se déconnecter").click()
-    expect(page.get_by_label("Mot de passe")).to_be_visible()
-
-
-def test_focus_apres_erreur_de_connexion(site, open_page):
-    page = open_page(site, login=False).page
-    page.goto(site.url)
-    page.get_by_label("Mot de passe").fill("faux")
-    page.get_by_role("button", name="Se connecter").click()
-    page.get_by_text("Mot de passe incorrect").wait_for()
-    expect(page.get_by_label("Mot de passe")).to_be_focused()
 
 
 @pytest.mark.parametrize("path", ["/", "/generer"])

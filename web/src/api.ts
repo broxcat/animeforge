@@ -19,19 +19,26 @@ export interface Studio {
   models: Model[]; max_count: number; sizes: Record<string, Record<string, [number, number]>>; gpu: Gpu; import_bytes: number;
 }
 
+export interface Session { username: string; expires: number; remember: boolean }
+export interface Certificate { expires: number | null; error: string | null }
+export interface OpenSession { id: string; device: string; address: string; created: number; last_seen: number; expires: number; current: boolean }
+export interface Account { username: string; password_changed: number; sessions: OpenSession[]; certificate: Certificate }
+
 export class ApiError extends Error {
-  constructor(message: string, public status: number) { super(message); }
+  /** `wait` : secondes à attendre avant de recommencer, après trop d'essais. */
+  constructor(message: string, public status: number, public wait = 0) { super(message); }
 }
 
 export const events = new EventTarget();
 export const emit = (name: string, detail?: unknown) => events.dispatchEvent(new CustomEvent(name, { detail }));
 
-export async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+export async function call<T>(method: string, path: string, body?: unknown, timeout?: number): Promise<T> {
   const raw = body instanceof Blob;
   let reply: Response;
   try {
     reply = await fetch(`/api/${path}`, {
       method,
+      signal: timeout ? AbortSignal.timeout(timeout) : undefined,
       headers: body === undefined || raw ? undefined : { "Content-Type": "application/json" },
       body: raw ? body : body === undefined ? undefined : JSON.stringify(body),
     });
@@ -46,7 +53,7 @@ export async function call<T>(method: string, path: string, body?: unknown): Pro
 
 const refusal = (data: any, status: number) => {
   const detail = data?.detail;
-  return new ApiError(typeof detail === "string" ? detail : "Demande refusée. Vérifie les champs, puis réessaie.", status);
+  return new ApiError(typeof detail === "string" ? detail : "Demande refusée. Vérifie les champs, puis réessaie.", status, Number(data?.retry_after) || 0);
 };
 
 export const fileUrl = (m: { id: string }) => `/api/media/${m.id}/file`;
@@ -63,6 +70,7 @@ export function download(ids: string[], refused: (text: string) => void) {
     frame.remove();
     const reply = await fetch(url).catch(() => null);
     if (reply?.ok) { reply.body?.cancel(); return refused("Le téléchargement n'a pas pu démarrer. Réessaie."); }
+    if (reply?.status === 401) return emit("signed-out");
     refused(reply ? refusal(await reply.json().catch(() => null), reply.status).message : "Le serveur ne répond pas. Réessaie dans un instant.");
   };
   document.body.append(frame);

@@ -20,8 +20,9 @@ python3 -m venv .venv
 ## Interface web
 
 ```
+.venv/bin/animeforge account create
+.venv/bin/animeforge cert create
 scripts/install-web.sh
-.venv/bin/animeforge password && sudo systemctl restart animeforge-web
 ```
 
-Elle répond sur le port 8080 du container, depuis le réseau local seulement.
+Elle répond sur `https://192.168.0.128:8443`, depuis le réseau local seulement ; le port 8080 ne fait qu'y renvoyer. Installer le certificat sur les appareils, gérer le compte, revenir à l'ancienne version : `docs/https.md`.

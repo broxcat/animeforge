@@ -1,25 +1,48 @@
 # API de l'interface web
 
-Propriétaire : backend. Ce document décrit ce que le code fait (`src/animeforge/api.py`, `studio.py`, `auth.py`). Il change avant le code, et designer et moteurs sont prévenus.
+Propriétaire : backend. Ce document décrit ce que le code fait (`src/animeforge/api.py`, `studio.py`, `auth.py`). Il change avant le code, et designer, qualite et moteurs sont prévenus.
 
 ## Règles communes
 
 - Tout est sous `/api`, en JSON, sauf les fichiers et `POST /api/imports` (contenu brut du fichier).
-- Session : cookie `animeforge`, HttpOnly, SameSite=Strict, 30 jours. Toute route la demande, sauf `POST /api/session`.
+- HTTPS seulement, port 8443. Le port 8080 ne fait que rediriger (308) les GET et HEAD ; aucune route de l'API n'y répond.
+- Session : cookie `__Host-animeforge`, Secure, HttpOnly, SameSite=Strict, Path=/. Toute route la demande, sauf `POST /api/session`. L'ancien cookie `animeforge` n'est plus accepté. Voir « Connexion et compte ».
 - Une erreur rend `{"detail": "phrase à afficher"}`. Exception : un corps mal formé rend 422 avec une liste dans `detail` ; l'interface affiche alors une phrase générale.
 - Le navigateur n'envoie que des identifiants (`^[0-9a-z-]{1,40}$`), jamais de chemin.
 - Les dates sont en secondes Unix, sauf dans les prises d'un rendu (texte de SQLite).
 
-Disque des projets plein (`ENOSPC`, quota, ou « database or disk is full » de SQLite) : toute route qui écrit rend **507** avec `{"detail": "Le disque des projets est plein. Supprime des créations, puis réessaie."}`. Rien n'est gardé à moitié : ni fichier partiel, ni média sans fichier. `POST /api/media/delete` reste possible : si la base ne peut plus écrire, les fichiers demandés sont effacés d'abord pour lui rendre la place. Seule exception, `POST /api/session` : sans session on ne peut rien supprimer, la phrase est « Le disque des projets est plein. Libère de la place dans /srv/projects depuis le container, puis réessaie. » Les autres pannes internes rendent 500 et leur message général.
+Disque des projets plein (`ENOSPC`, quota, ou « database or disk is full » de SQLite) : toute route qui écrit rend **507** avec `{"detail": "Le disque des projets est plein. Supprime des créations, puis réessaie."}`. Rien n'est gardé à moitié : ni fichier partiel, ni média sans fichier. `POST /api/media/delete` reste possible : si la base ne peut plus écrire, les fichiers demandés sont effacés d'abord pour lui rendre la place. Exception : le compte et les sessions sont sur le disque du container, pas dans les projets ; `/api/session` et `/api/account…` rendent alors « Le disque du container est plein. Libère de la place, puis réessaie. » Les autres pannes internes rendent 500 et leur message général.
 
 Contrôles faits avant toute route :
 
 | Code | Cause |
 |---|---|
-| 403 | adresse hors du réseau local, `Origin` absent (hors GET et HEAD) ou différent |
-| 421 | `Host` inconnu |
+| 403 | adresse hors du réseau local, `Origin` absent (hors GET et HEAD) ou différent de `https://<Host>` |
+| 421 | `Host` autre que `192.168.0.128` ou `animeforge.local` avec le port HTTPS |
 | 411, 413 | taille inconnue, ou trop grande : 64 Ko, 20 Mo pour un import |
 | 401 | pas de session valable |
+
+## Connexion et compte
+
+| Méthode et adresse | Demande | Réponse |
+|---|---|---|
+| `POST /api/session` | `username`, `password`, `remember` (booléen) | 200 `{ok, username}` et cookie ; 401 `{detail}` ; 429 `{detail, retry_after}` |
+| `GET /api/session` | | `{ok, username, expires, remember}` ; 401 sinon |
+| `DELETE /api/session` | | `{ok}` ; ferme la session et efface le cookie |
+| `GET /api/account` | | `{username, password_changed, sessions, certificate}` |
+| `POST /api/account/password` | `current`, `new` | 200 `{ok}` et nouveau cookie, toutes les autres sessions fermées ; 403 `{detail}` si l'ancien est faux ; 422 `{detail}` (une phrase) si le nouveau est refusé ; 429 comme la connexion |
+| `DELETE /api/account/sessions/{id}` | | `{ok}` ; 404 si inconnue ou d'un autre compte. Fermer la sienne efface aussi le cookie |
+| `POST /api/account/sessions/close-others` | | `{closed}` (nombre) |
+
+- **401** : « Identifiant ou mot de passe incorrect. » dans tous les cas, y compris un corps mal formé. La saisie n'est jamais renvoyée. Un 401 ailleurs que sur `POST /api/session` veut toujours dire « session perdue » : un mauvais mot de passe actuel rend **403**.
+- **429** : en-tête `Retry-After` et champ `retry_after`, en secondes. Essais comptés par adresse et par compte : après 5 échecs d'une adresse (10 pour un compte), attente de 30 s, puis 60, 120, 240, 480, 900 au plus. Une adresse d'où une connexion a réussi (90 jours au plus) n'attend pas pour le compte, seulement pour elle-même. Une réussite remet à zéro, comme 24 h sans essai. Le compte à rebours vit au redémarrage.
+- `remember` vrai : 30 jours, cookie avec `Max-Age`. Sinon 12 h côté serveur et cookie de session (sans `Max-Age`). Seul `true` compte comme vrai.
+- Identifiant : sans tenir compte de la casse ni des espaces autour.
+- Mot de passe neuf : 12 caractères au moins, 1024 au plus, pas parmi les plus courants, sans l'identifiant.
+- `password_changed`, `expires`, `created`, `last_seen` : secondes Unix.
+- Une session de `sessions` : `{id, device, address, created, last_seen, expires, current}`. `id` est tiré au hasard, ni jeton ni empreinte. `device` est une phrase comme « Chrome sur Windows » ou « Appareil inconnu ». `last_seen` change une fois par minute au plus. La liste est triée : la session courante, puis les plus récentes.
+- `certificate` : `{expires, error}`. `expires` vaut `null` s'il n'y a pas de certificat à lire ; `error` est une phrase à afficher ou `null`.
+- Une session fermée (ou expirée) coupe son flux SSE en 3 s au plus.
 
 ## Objets
 
@@ -35,9 +58,6 @@ Contrôles faits avant toute route :
 
 | Méthode et adresse | Demande | Réponse |
 |---|---|---|
-| `POST /api/session` | `password` | `ok` et le cookie ; 401 si faux ; 429 après 5 échecs en 15 minutes |
-| `GET /api/session` | | `ok` |
-| `DELETE /api/session` | | ferme la session |
 | `GET /api/studio` | | `models`, `sizes`, `max_count`, `import_bytes`, `gpu` |
 | `GET /api/events` | | flux d'événements, voir plus bas |
 | `GET /api/projects` | | liste : projet par défaut, puis les plus récents |
@@ -72,12 +92,15 @@ Un élément absent rend 404. Toute autre adresse sous `/api` rend 404.
 | Nom | Données | Quand |
 |---|---|---|
 | `hello` | `{}` | à la connexion |
+| `certificate` | `{expires, error}` | à la connexion, puis à chaque changement |
 | `gpu` | carte graphique | à la connexion, puis à chaque changement (relevé toutes les 1,5 s) |
 | `media` | `items` | média ajouté ou modifié, et chaque pas de calcul |
 | `removed` | `ids` | médias supprimés ou annulés |
 | `projects`, `characters` | `{}` | liste à relire |
 
-Un commentaire part après 10 s de silence. Le flux se ferme si la session ne vaut plus rien, ou si la page ne lit plus. Après une reconnexion, la page relit tout : les événements manqués ne sont pas renvoyés.
+Un commentaire part après 10 s de silence. Le flux se ferme en 3 s au plus si la session ne vaut plus rien, ou si la page ne lit plus. Après une reconnexion, la page relit tout : les événements manqués ne sont pas renvoyés.
+
+Pages de l'interface servies sans session : `/`, `/connexion`, `/generer`, `/canvas`, `/ressources`, `/compte`.
 
 ## File d'attente
 

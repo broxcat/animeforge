@@ -1,6 +1,7 @@
 """Tests dans un vrai navigateur. Hors de la suite rapide : ANIMEFORGE_E2E=1 .venv/bin/pytest tests/e2e
 
 ANIMEFORGE_E2E_STATIC désigne une autre version compilée de l'interface.
+ANIMEFORGE_E2E_PORT : premier des trois ports HTTPS employés (8743 par défaut).
 """
 
 import os
@@ -15,30 +16,41 @@ if not os.environ.get("ANIMEFORGE_E2E"):
 STATIC = os.environ.get("ANIMEFORGE_E2E_STATIC")
 
 
+PORT = int(os.environ.get("ANIMEFORGE_E2E_PORT", 8743))  # et les deux suivants : un par partie lancée en même temps
+
+
 @pytest.fixture(scope="session")
-def browser():
-    from playwright.sync_api import sync_playwright
-    with sync_playwright() as p:
-        browser = p.chromium.launch()
-        yield browser
-        browser.close()
+def trusted(tmp_path_factory):
+    from instance import chromium
+    with chromium(tmp_path_factory.mktemp("confiance")) as pair:
+        yield pair
 
 
-def start(folder, port, empty=False):
+@pytest.fixture(scope="session")
+def browser(trusted):
+    return trusted[0]
+
+
+@pytest.fixture(scope="session")
+def tls(trusted):
+    return trusted[1]
+
+
+def start(folder, port, tls, empty=False):
     from instance import Instance
-    return Instance(folder, port, Path(STATIC) if STATIC else None, empty)
+    return Instance(folder, port, Path(STATIC) if STATIC else None, empty, tls)
 
 
 @pytest.fixture(scope="session")
-def site(tmp_path_factory):
-    with start(tmp_path_factory.mktemp("site"), 8101) as site:
+def site(tmp_path_factory, tls):
+    with start(tmp_path_factory.mktemp("site"), PORT, tls) as site:
         yield site
 
 
 @pytest.fixture
-def alone(tmp_path):
+def alone(tmp_path, tls):
     """Instance pour un seul test : pannes, arrêts, données effacées."""
-    with start(tmp_path / "site", 8102) as site:
+    with start(tmp_path / "site", PORT + 1, tls) as site:
         yield site
 
 

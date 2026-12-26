@@ -1,8 +1,9 @@
 /** Briques communes : panneau flottant, menu, boîte de dialogue, états, messages. */
-import { TriangleAlert, WifiOff, X, type LucideIcon } from "lucide-react";
+import { ShieldAlert, TriangleAlert, WifiOff, X, type LucideIcon } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type ImgHTMLAttributes, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { emit, events } from "../api";
+import { go, usePath } from "../router";
 import { useStore } from "../store";
 
 export const cx = (...names: (string | false | null | undefined)[]) => names.filter(Boolean).join(" ");
@@ -162,6 +163,17 @@ export function Picture(props: ImgHTMLAttributes<HTMLImageElement>) {
   const [ready, setReady] = useState(false);
   const done = () => setReady(true);
   return <img {...props} ref={(node) => { if (node?.complete) done(); }} className={cx("picture", ready && "ready")} onLoad={done} onError={done} />;
+}
+
+/** En tête de page, dans le flux : elle peut durer des semaines, elle ne doit rien recouvrir. */
+export function CertificateNotice() {
+  const { certificate } = useStore();
+  const path = usePath();
+  const [hidden, setHidden] = useState(""); // cause déjà lue
+  if (!certificate?.error || certificate.error === hidden || path === "/compte") return null;
+  return <div className="notice" role="alert"><ShieldAlert size={16} aria-hidden /><span>{certificate.error}</span>
+    <button type="button" className="button small" onClick={() => go("/compte")}>Voir</button>
+    <button type="button" className="icon-button small" aria-label="Fermer l'alerte" onClick={() => setHidden(certificate.error!)}><X size={14} /></button></div>;
 }
 
 export function Messages() {

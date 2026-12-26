@@ -4,6 +4,7 @@ import fcntl
 import io
 
 import pytest
+from instance import PASSWORD, USER
 from playwright.sync_api import expect
 
 
@@ -86,21 +87,21 @@ def test_imports_refuses(alone, open_page):
     expect(c.page.get_by_text("Ce projet est vide")).to_be_visible()
 
 
-def test_disque_plein(tmp_path, open_page):
+def test_disque_plein(tmp_path, tls, open_page):
     """Petit disque en mémoire, visible seulement par le serveur d'essai."""
     import subprocess
 
-    from conftest import start
+    from conftest import PORT, start
     small = tmp_path / "petit"
     small.mkdir()
-    site = start(small, 8103, empty=True)
+    site = start(small, PORT + 2, tls, empty=True)
     prefix = ["unshare", "-rm", "sh", "-c", 'mount -t tmpfs -o size=24m tmpfs "$0" && exec "$@"', str(small)]
     if subprocess.run([*prefix, "true"], capture_output=True).returncode:
         pytest.skip("espace de noms refusé sur cette machine")
     site.command = [*prefix, *site.command]
     site.start()
     try:
-        inside = tmp_path.__class__(f"/proc/{site.process.pid}/root{small}")
+        inside = site.inside
         c = open_page(site)
         c.go("/generer", project="defaut", prompt="a girl on a roof")
         filler = inside / "plein"
@@ -127,24 +128,23 @@ def test_disque_plein(tmp_path, open_page):
         site.stop()
 
 
-def test_disque_plein_connexion_et_zip(tmp_path, open_page):
+def test_disque_plein_connexion_et_zip(tmp_path, tls, open_page):
     """À 0 octet libre : la connexion dit quoi faire, le ZIP refusé s'explique, une suppression libère la place."""
     import random
     import subprocess
 
-    from conftest import start
-    from instance import PASSWORD
+    from conftest import PORT, start
     from PIL import Image
     small = tmp_path / "petit"
     small.mkdir()
-    site = start(small, 8103, empty=True)
+    site = start(small, PORT + 2, tls, empty=True)
     prefix = ["unshare", "-rm", "sh", "-c", 'mount -t tmpfs -o size=24m tmpfs "$0" && exec "$@"', str(small)]
     if subprocess.run([*prefix, "true"], capture_output=True).returncode:
         pytest.skip("espace de noms refusé sur cette machine")
     site.command = [*prefix, *site.command]
     site.start()
     try:
-        inside = tmp_path.__class__(f"/proc/{site.process.pid}/root{small}")
+        inside = site.inside
         c = open_page(site)
         noise = io.BytesIO()
         Image.frombytes("RGB", (500, 400), random.Random(1).randbytes(600_000)).save(noise, "PNG")
@@ -167,9 +167,10 @@ def test_disque_plein_connexion_et_zip(tmp_path, open_page):
         assert not list((inside / "projets/media").glob("*.part"))
         other = open_page(site, login=False)
         other.page.goto(site.url)
-        other.page.get_by_label("Mot de passe").fill(PASSWORD)
+        other.page.get_by_label("Identifiant", exact=True).fill(USER)
+        other.page.get_by_label("Mot de passe", exact=True).fill(PASSWORD)
         other.page.get_by_role("button", name="Se connecter").click()
-        expect(other.page.get_by_text("Libère de la place dans /srv/projects")).to_be_visible()
+        expect(other.page.get_by_text("Le disque du container est plein")).to_be_visible()
         page.locator(".selection").get_by_role("button", name="Supprimer").click()
         page.get_by_role("dialog").get_by_role("button", name="Supprimer").click()
         expect(page.locator(".tile")).to_have_count(1)

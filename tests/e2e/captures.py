@@ -9,10 +9,10 @@ import argparse
 import tempfile
 from pathlib import Path
 
-from instance import PASSWORD, Instance
-from playwright.sync_api import sync_playwright
+from instance import PASSWORD, USER, Instance, chromium
 
 SIZES = {"1440": {"viewport": {"width": 1440, "height": 900}},
+         "1024": {"viewport": {"width": 1024, "height": 768}},
          "390": {"viewport": {"width": 390, "height": 844}, "is_mobile": True, "has_touch": True, "device_scale_factor": 2}}
 DISPLAY = {"view": "grid", "size": "medium", "fit": "cover", "sort": "new", "panel": False}
 
@@ -23,11 +23,17 @@ class Camera:
         self.context = browser.new_context(**SIZES[width], locale="fr-FR", timezone_id="Europe/Paris")
         self.page = self.context.new_page()
 
-    def login(self):
-        self.page.goto(self.site.url)
-        self.page.get_by_label("Mot de passe").fill(PASSWORD)
+    def login(self, path: str = ""):
+        self.page.goto(self.site.url + path)
+        self.sign()
+
+    def sign(self, password: str = PASSWORD, username: str = USER):
+        """Remplit l'écran de connexion déjà affiché."""
+        self.page.get_by_label("Identifiant", exact=True).fill(username)
+        self.page.get_by_label("Mot de passe", exact=True).fill(password)
         self.page.get_by_role("button", name="Se connecter").click()
-        self.page.locator("nav.sidebar").wait_for()
+        if password == PASSWORD and username == USER:
+            self.page.locator("nav.sidebar").wait_for()
 
     def go(self, path: str, project: str = "toits", tab: str = "creations", prompt: str = "", **display):
         saved = {"project": project, "display": {**DISPLAY, **display}, "seen": 1_798_209_000,
@@ -65,10 +71,17 @@ def still(c: Camera):
     page = c.page
     page.goto(c.site.url)
     c.shot("01-connexion")
-    page.get_by_label("Mot de passe").fill("faux")
-    page.get_by_role("button", name="Se connecter").click()
-    page.get_by_text("Mot de passe incorrect").wait_for()
-    c.shot("02-connexion-erreur")
+    c.sign("faux")
+    page.get_by_text("Identifiant ou mot de passe incorrect").wait_for()
+    c.shot("02-connexion-erreur", full=True)
+    for _ in range(6):
+        c.sign("faux")
+        page.wait_for_timeout(400)
+        if "Réessayer dans" in page.locator("form button.primary").inner_text():
+            break
+    c.shot("25-connexion-attente", full=True)
+    c.site.later(100_000 * (1 + [*SIZES].index(c.width)))
+    page.reload()
     c.login()
     c.go("/")
     c.shot("03-accueil")
@@ -111,6 +124,15 @@ def still(c: Camera):
     c.shot("18-vide")
     c.go("/canvas")
     c.shot("20-canvas")
+    c.go("/compte")
+    c.shot("24-compte", full=True)
+    page.get_by_role("button", name="Changer le mot de passe").click()
+    c.shot("26-compte-erreur", full=True)
+    c.go("/generer", project="course")
+    page.locator(".compact-text").click()
+    c.site.ask("POST", "/api/account/sessions/close-others", Cookie=c.site.token())
+    page.locator("dialog.login-over").wait_for()
+    c.shot("27-session-finie")
 
 
 def busy(c: Camera):
@@ -128,38 +150,34 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("out", type=Path)
     parser.add_argument("--static", type=Path)
-    parser.add_argument("--port", type=int, default=8099)
+    parser.add_argument("--port", type=int, default=8743)
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="animeforge-captures-") as folder, sync_playwright() as p:
-        browser = p.chromium.launch()
-        try:
-            with Instance(Path(folder) / "plein", args.port, args.static) as site:
-                cameras = [Camera(browser, site, args.out, width) for width in SIZES]
-                for camera in cameras:
-                    still(camera)
-                    camera.context.close()
-                site.mode("hold")
-                cameras = [Camera(browser, site, args.out, width) for width in SIZES]
-                cameras[0].login()
-                reply = cameras[0].context.request.post(site.url + "/api/creations", headers={"Origin": site.url}, data={
-                    "project": "course", "count": 4, "seed": 2027,
-                    "prompt": "@[Mika](perso:a00000000001) runs across tiled rooftops at dusk, wide shot"})
-                assert reply.status == 201, reply.text()
-                cameras[0].until("() => fetch('/api/media?status=active').then(r => r.json()).then(d => d.items.some(m => m.live?.value === 5))")
-                for camera in cameras:
-                    if camera is not cameras[0]:
-                        camera.login()
-                    busy(camera)
-                site.mode("fast")
-            with Instance(Path(folder) / "neuf", args.port, args.static, empty=True) as site:
-                for width in SIZES:
-                    camera = Camera(browser, site, args.out, width)
+    with tempfile.TemporaryDirectory(prefix="animeforge-captures-") as folder, chromium(Path(folder) / "confiance") as (browser, tls):
+        with Instance(Path(folder) / "plein", args.port, args.static, tls=tls) as site:
+            cameras = [Camera(browser, site, args.out, width) for width in SIZES]
+            for camera in cameras:
+                still(camera)
+                camera.context.close()
+            site.mode("hold")
+            cameras = [Camera(browser, site, args.out, width) for width in SIZES]
+            cameras[0].login()
+            reply = cameras[0].context.request.post(site.url + "/api/creations", headers={"Origin": site.url}, data={
+                "project": "course", "count": 4, "seed": 2027,
+                "prompt": "@[Mika](perso:a00000000001) runs across tiled rooftops at dusk, wide shot"})
+            assert reply.status == 201, reply.text()
+            cameras[0].until("() => fetch('/api/media?status=active').then(r => r.json()).then(d => d.items.some(m => m.live?.value === 5))")
+            for camera in cameras:
+                if camera is not cameras[0]:
                     camera.login()
-                    camera.go("/", project="defaut")
-                    camera.shot("19-accueil-vide")
-        finally:
-            browser.close()
+                busy(camera)
+            site.mode("fast")
+        with Instance(Path(folder) / "neuf", args.port, args.static, empty=True, tls=tls) as site:
+            for width in SIZES:
+                camera = Camera(browser, site, args.out, width)
+                camera.login()
+                camera.go("/", project="defaut")
+                camera.shot("19-accueil-vide")
 
 
 if __name__ == "__main__":

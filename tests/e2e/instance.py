@@ -1,27 +1,37 @@
 """Instance d'essai jetable de l'interface : données toujours identiques, moteur d'images piloté, aucun GPU.
 
-    python tests/e2e/instance.py DOSSIER [--port 8099] [--static DOSSIER] [--empty]
+    python tests/e2e/instance.py DOSSIER [--port 8743] [--static DOSSIER] [--empty] [--tls DOSSIER]
+
+Elle passe par le vrai démarrage de `animeforge serve` : HTTPS sur 8743, redirection HTTP sur 8380 (toujours 363 de moins).
+Compte jetable : essayeur, essai-jetable. Autorité d'essai dans DOSSIER/acces/tls, jamais celle de Lucas.
 
 Le fichier DOSSIER/mode décide de ce que fait le moteur, à chaque pas :
     fast (défaut)  huit pas rapides            slow     huit pas de 0,5 s
     hold           s'arrête au pas 5           comfy    ComfyUI arrêté
     vram           carte prise                 lost     carte perdue        error  erreur inconnue
+DOSSIER/horloge contient des secondes ajoutées à l'heure du serveur : durées des sessions et des attentes.
 DOSSIER/device imite les compteurs de VRAM : la vraie carte n'est jamais lue.
 """
 
 import argparse
+import ctypes
+import http.client
+import json
 import os
 import random
+import shutil
 import sqlite3
+import ssl
 import subprocess
 import sys
 import time
-import urllib.request
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
 
 ROOT = Path(__file__).parents[2]
-PASSWORD = "essai-jetable"
+USER, PASSWORD = "essayeur", "essai-jetable"
+HOST = "192.168.0.128"  # seule adresse admise par le certificat
+COOKIE = "__Host-animeforge"
 TOTAL = 25_753_026_560
 START = 1_798_200_000  # date fixe : les captures d'avant et d'après montrent les mêmes données
 SAMPLES = Path("/srv/projects/af06-anima")  # lues, jamais modifiées
@@ -59,8 +69,8 @@ RATIOS = ["16:9"] * 5 + ["9:16", "1:1", "4:3", "3:4", "21:9", "2:3"]
 
 def settings(folder: Path):
     from animeforge.config import Settings
-    return Settings(projects_dir=folder / "projets", gpu_lock=folder / "gpu.lock", password_file=folder / "password",
-                    comfy_url="http://127.0.0.1:9")
+    return Settings(projects_dir=folder / "projets", gpu_lock=folder / "gpu.lock",
+                    config_dir=folder / "acces", comfy_url="http://127.0.0.1:9")
 
 
 def set_vram(folder: Path, used: int):
@@ -74,6 +84,98 @@ def set_mode(folder: Path, mode: str):
     (folder / "mode.part").write_text(mode)
     (folder / "mode").unlink(missing_ok=True)
     (folder / "mode.part").rename(folder / "mode")
+
+
+def shift_clock(folder: Path):
+    """Ajoute à time.time() les secondes de DOSSIER/horloge. À appeler avant d'importer animeforge."""
+    real, shift, read = time.time, 0.0, -1.0
+
+    def now():
+        nonlocal shift, read
+        if time.monotonic() - read > .1:
+            read = time.monotonic()
+            try:
+                shift = float((folder / "horloge").read_text())
+            except (OSError, ValueError):
+                shift = 0.0
+        return real() + shift
+    time.time = now
+
+
+def trust(home: Path, authority: Path):
+    """Fait reconnaître l'autorité d'essai par un Chromium lancé avec HOME=home. Ne touche pas au vrai profil."""
+    der = ssl.PEM_cert_to_DER_cert(authority.read_text())
+    store = home / ".pki/nssdb"
+    store.mkdir(parents=True, mode=0o700)
+    nss, smime = ctypes.CDLL("libnss3.so"), ctypes.CDLL("libsmime3.so")
+
+    class Flags(ctypes.Structure):
+        _fields_ = [("ssl", ctypes.c_uint), ("email", ctypes.c_uint), ("code", ctypes.c_uint)]
+    for function in (nss.PK11_GetInternalKeySlot, nss.CERT_GetDefaultCertDB, smime.CERT_DecodeCertFromPackage):
+        function.restype = ctypes.c_void_p
+
+    def check(code, what):
+        if code:
+            raise RuntimeError(f"NSS : {what}")
+    check(nss.NSS_InitReadWrite(f"sql:{store}".encode()), "ouverture")
+    slot = ctypes.c_void_p(nss.PK11_GetInternalKeySlot())
+    if nss.PK11_NeedUserInit(slot):
+        check(nss.PK11_InitPin(slot, None, b""), "création")
+    cert = ctypes.c_void_p(smime.CERT_DecodeCertFromPackage(der, len(der)))
+    check(nss.PK11_ImportCert(slot, cert, 0, b"essai", 0), "ajout")
+    flags = Flags(0x98, 0, 0)  # comme « certutil -t C,, »
+    check(nss.CERT_ChangeCertTrust(ctypes.c_void_p(nss.CERT_GetDefaultCertDB()), cert, ctypes.byref(flags)), "confiance")
+    nss.CERT_DestroyCertificate(cert)
+    nss.PK11_FreeSlot(slot)
+    check(nss.NSS_Shutdown(), "fermeture")
+
+
+AUTHORITY = "animeforge-ca.crt"
+
+
+def prepare(config):
+    """Compte et certificats d'essai, par les fonctions du produit."""
+    from animeforge.accounts import Accounts
+    from animeforge.certs import Certificates
+    Accounts(config.config_dir).create(USER, PASSWORD)
+    certificates = Certificates(config.tls_dir, config.address, config.name)
+    certificates.create_authority()
+    if certificates.due():
+        certificates.issue()
+
+
+def serve(config, engine, device: Path, port: int):
+    """Comme `animeforge serve` (cli.serve_web), avec un moteur piloté."""
+    import asyncio
+    import logging
+
+    from animeforge import server
+    from animeforge.accounts import Accounts
+    from animeforge.api import create_app
+    from animeforge.certs import Certificates
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s %(message)s")
+    certificates = Certificates(config.tls_dir, config.address, config.name)
+    certificates.renew_if_due()
+    app = create_app(config, engine, Accounts(config.config_dir), device=device, certificates=certificates)
+    asyncio.run(server.run(app, certificates, "0.0.0.0", port, port - 363, config.names,
+                           interval=float(os.environ.get("ANIMEFORGE_E2E_RENEW", 86400))))
+
+
+@contextmanager
+def chromium(folder: Path):
+    """Chromium qui reconnaît une autorité neuve. Rend (navigateur, dossier tls à donner aux instances)."""
+    from playwright.sync_api import sync_playwright
+    config = settings(folder / "autorite")
+    prepare(config)
+    tls = config.config_dir / "tls"
+    trust(folder / "home", tls / AUTHORITY)
+    os.environ["NODE_EXTRA_CA_CERTS"] = str(tls / AUTHORITY)  # pour context.request
+    with sync_playwright() as p:
+        browser = p.chromium.launch(env={**os.environ, "HOME": str(folder / "home")})
+        try:
+            yield browser, tls
+        finally:
+            browser.close()
 
 
 def pictures(folder: Path):
@@ -202,12 +304,22 @@ def engine(folder: Path):
 class Instance:
     """Lance et arrête le serveur d'essai dans son propre processus."""
 
-    def __init__(self, folder: Path, port: int = 8099, static: Path | None = None, empty: bool = False):
-        self.folder, self.port, self.url = folder, port, f"http://127.0.0.1:{port}"
+    def __init__(self, folder: Path, port: int = 8743, static: Path | None = None, empty: bool = False, tls: Path | None = None):
+        self.folder, self.port, self.http_port, self.url = folder, port, port - 363, f"https://{HOST}:{port}"
         self.command = [sys.executable, str(Path(__file__).resolve()), str(folder), "--port", str(port)]
         self.command += ["--static", str(static)] if static else []
         self.command += ["--empty"] if empty else []
+        self.command += ["--tls", str(tls)] if tls else []
         self.process = None
+
+    @property
+    def inside(self) -> Path:
+        """Le dossier tel que le serveur le voit : il peut avoir son propre petit disque."""
+        return Path(f"/proc/{self.process.pid}/root{self.folder}")
+
+    @property
+    def authority(self) -> Path:
+        return self.inside / "acces/tls" / AUTHORITY
 
     def start(self):
         self.folder.mkdir(parents=True, exist_ok=True)
@@ -217,7 +329,7 @@ class Instance:
             if self.process.poll() is not None:
                 raise RuntimeError((self.folder / "serveur.txt").read_text()[-2000:])
             try:
-                urllib.request.urlopen(self.url, timeout=1).close()
+                self.ask("GET", "/logo.svg")
                 return self
             except OSError:
                 time.sleep(.1)
@@ -229,8 +341,41 @@ class Instance:
             self.process.kill() if kill else self.process.terminate()
             self.process.wait(70)
 
+    def link(self, source: str = HOST, timeout: float = 15) -> http.client.HTTPSConnection:
+        """Connexion vérifiée avec l'autorité d'essai, depuis l'adresse voulue."""
+        return http.client.HTTPSConnection(HOST, self.port, timeout=timeout, source_address=(source, 0),
+                                           context=ssl.create_default_context(cafile=self.authority))
+
+    def ask(self, method: str, path: str, body=None, source: str = HOST, **headers):
+        """Requête brute. Un en-tête à None est retiré. Rend (code, en-têtes, corps)."""
+        sent = {"Host": f"{HOST}:{self.port}", "Origin": self.url, "Content-Type": "application/json", **headers}
+        if body is None and method not in ("GET", "HEAD"):
+            body = {}
+        data = body if body is None or isinstance(body, (bytes, str)) else json.dumps(body)
+        link = self.link(source)
+        try:
+            link.request(method, path, data, {k: v for k, v in sent.items() if v is not None})
+            reply = link.getresponse()
+            return reply.status, reply.headers, reply.read()
+        finally:
+            link.close()
+
+    def session(self, password: str = PASSWORD, username: str = USER, remember: bool = False, **options):
+        return self.ask("POST", "/api/session", {"username": username, "password": password, "remember": remember}, **options)
+
+    def token(self, **options) -> str:
+        """Ouvre une session et rend l'en-tête Cookie à renvoyer."""
+        code, headers, body = self.session(**options)
+        assert code == 200, (code, body)
+        return headers["Set-Cookie"].split(";")[0]
+
     def mode(self, name: str):
         set_mode(self.folder, name)
+
+    def later(self, seconds: float):
+        """Avance l'horloge du serveur."""
+        (self.folder / "horloge").write_text(str(seconds))
+        time.sleep(.15)
 
     def rows(self, query: str, *args):
         with closing(sqlite3.connect(self.folder / "projets/animeforge.db")) as db:
@@ -245,29 +390,30 @@ class Instance:
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("folder", type=Path)
-    parser.add_argument("--port", type=int, default=8099)
+    parser.add_argument("--port", type=int, default=8743)
     parser.add_argument("--static", type=Path, help="autre version compilée de l'interface")
     parser.add_argument("--empty", action="store_true", help="sans aucune donnée")
+    parser.add_argument("--tls", type=Path, help="dossier tls déjà créé, à recopier : une seule autorité pour tous les essais")
     args = parser.parse_args()
     folder = args.folder.resolve()
     if Path("/srv/projects") in (folder, *folder.parents) or folder == Path.home():
         raise SystemExit("Dossier refusé : une instance d'essai ne touche pas aux projets.")
     folder.mkdir(parents=True, exist_ok=True)
 
-    import uvicorn
-
+    shift_clock(folder)
     from animeforge import api
-    from animeforge.auth import Password
     config = settings(folder)
-    if not config.password_file.exists():
-        Password(config.password_file).save(PASSWORD)
+    if not config.projects_dir.exists():
+        if args.tls:
+            config.config_dir.mkdir(mode=0o700)
+            shutil.copytree(args.tls, config.config_dir / "tls")
+        prepare(config)
         set_vram(folder, 600_000_000)
         if not args.empty:
             seed(folder)
     if args.static:
         api.STATIC = args.static.resolve()
-    uvicorn.run(api.create_app(config, engine(folder), device=folder / "device"), host="127.0.0.1", port=args.port,
-                access_log=False, timeout_graceful_shutdown=3)
+    serve(config, engine(folder), folder / "device", args.port)
 
 
 if __name__ == "__main__":

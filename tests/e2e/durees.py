@@ -1,0 +1,57 @@
+"""Durée d'une connexion refusée : identifiant connu, inconnu ou malformé. À lancer seul, sans autre essai en parallèle.
+
+    python tests/e2e/durees.py [ESSAIS_PAR_CAS]
+
+Ordre mélangé, une connexion neuve par essai, horloge avancée pour ne jamais tomber sur une attente.
+"""
+
+import json
+import os
+import random
+import statistics
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+from instance import USER, Instance
+
+CASES = {"connu": USER, "inconnu": "personne", "vide": "", "long": "n" * 5000, "accents": "éèà" * 20, "nul": "a\0b", "liste": ["a"], "absent": None}
+
+
+def main():
+    count = int(sys.argv[1]) if len(sys.argv) > 1 else 150
+    order = [name for name in CASES for _ in range(count)]
+    random.Random(29).shuffle(order)
+    took = {name: [] for name in CASES}
+    with tempfile.TemporaryDirectory(prefix="animeforge-durees-") as folder, Instance(Path(folder), empty=True) as site:
+        for i, name in enumerate(order):
+            if i % 4 == 0:
+                site.later(100_000 * (i // 4 + 1))
+            body = {"password": "faux mot de passe", "remember": False}
+            if CASES[name] is not None:
+                body["username"] = CASES[name]
+            link = site.link()
+            link.connect()
+            start = time.perf_counter()
+            link.request("POST", "/api/session", json.dumps(body), {"Origin": site.url, "Content-Type": "application/json"})
+            code = link.getresponse().status
+            took[name].append((time.perf_counter() - start) * 1000)
+            link.close()
+            assert code == 401, (name, code)
+    known, worst = took["connu"], 0
+    print(f"{count} essais par cas, charge {os.getloadavg()[0]:.1f}")
+    for name, times in took.items():
+        quarters = statistics.quantiles(times, n=4)
+        # Intervalle à 95 % de l'écart des médianes, par rééchantillonnage.
+        dice = random.Random(1)
+        gaps = sorted(statistics.median(dice.choices(times, k=count)) - statistics.median(dice.choices(known, k=count)) for _ in range(1000))
+        gap = statistics.median(times) - statistics.median(known)
+        print(f"{name:8} médiane {statistics.median(times):6.2f} ms, quartiles {quarters[0]:6.2f} à {quarters[2]:6.2f}, "
+              f"écart {gap:+.2f} ms [{gaps[25]:+.2f} ; {gaps[975]:+.2f}]")
+        worst = max(worst, abs(gap))
+    print(f"écart le plus grand entre médianes : {worst:.2f} ms")
+
+
+if __name__ == "__main__":
+    main()

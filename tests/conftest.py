@@ -1,5 +1,6 @@
 import pytest
 
+from animeforge import accounts
 from animeforge.config import Settings
 from animeforge.db import Database
 from animeforge.engines.fake import fake_engines
@@ -9,8 +10,23 @@ from animeforge.pipeline import Pipeline
 @pytest.fixture
 def settings(tmp_path):
     return Settings(projects_dir=tmp_path / "projects", gpu_lock=tmp_path / "gpu.lock",
-                    password_file=tmp_path / "password",
+                    config_dir=tmp_path / "config", address="192.168.0.128",
                     width=208, height=120, image_width=208, image_height=120, final_width=320, final_height=180)
+
+
+USER, SECRET = "testeur", "un mot de passe d'essai"
+
+
+@pytest.fixture(autouse=True)
+def fast_hash(monkeypatch):
+    monkeypatch.setitem(accounts.SCRYPT, "n", 2**4)  # hachage rapide, pour les tests seulement
+
+
+@pytest.fixture
+def account(settings):
+    found = accounts.Accounts(settings.config_dir)
+    found.create(USER, SECRET)
+    return found
 
 
 @pytest.fixture

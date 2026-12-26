@@ -1,6 +1,6 @@
 /** État partagé : session, connexion en direct, projets, personnages, carte graphique et réglages gardés. */
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { ApiError, call, emit, events, received, type Character, type Gpu, type Media, type Project, type Studio } from "./api";
+import { ApiError, call, emit, events, received, type Certificate, type Character, type Gpu, type Media, type Project, type Studio } from "./api";
 
 export function useSaved<T>(key: string, initial: T) {
   const [value, setValue] = useState<T>(() => {
@@ -18,6 +18,21 @@ export function useSaved<T>(key: string, initial: T) {
 }
 const isRecord = (v: unknown): v is object => typeof v === "object" && v !== null && !Array.isArray(v);
 
+/** Ce que l'interface garde dans le navigateur. Le nom du compte sert à savoir si c'est le même qui revient. */
+const OWNER = "animeforge.account";
+export const owner = () => { try { return localStorage.getItem(OWNER); } catch { return null; } };
+export function keepOwner(username: string) {
+  const before = owner();
+  if (before && before !== username) for (const store of [localStorage, sessionStorage])
+    for (const key of Object.keys(store)) if (key.startsWith("animeforge.")) store.removeItem(key);
+  try { localStorage.setItem(OWNER, username); } catch { /* stockage refusé */ }
+}
+/** Déconnexion volontaire. Les autres onglets l'apprennent par la disparition du compte. */
+export function forgetDrafts() {
+  try { localStorage.removeItem("animeforge.draft"); localStorage.removeItem(OWNER); } catch { /* stockage refusé */ }
+}
+export const isSignOut = (e: StorageEvent) => (e.key === OWNER || e.key === null) && e.newValue === null;
+
 /** Vrai sous une largeur. Les limites sont celles d'app.css : 1240 et 1000 px. */
 export function useBelow(width: 1240 | 1000) {
   const query = useMemo(() => matchMedia(`(max-width: ${width}px)`), [width]);
@@ -30,7 +45,7 @@ export interface Display { view: "grid" | "list"; size: "small" | "medium" | "la
 export interface Toast { id: number; text: string; error: boolean }
 
 interface Store {
-  studio: Studio; gpu: Gpu; online: boolean;
+  studio: Studio; gpu: Gpu; online: boolean; certificate: Certificate | null;
   projects: Project[]; project: Project; setProject: (id: string) => void; reloadProjects: () => Promise<void>;
   characters: Character[];
   draft: Draft; setDraft: (change: Partial<Draft>) => void;
@@ -39,27 +54,30 @@ interface Store {
   /** Lance une action ; en cas d'échec, dit quoi faire. */
   attempt: <T>(action: () => Promise<T>) => Promise<T | undefined>;
   toasts: Toast[]; dismiss: (id: number) => void;
-  signOut: () => void;
+  signOut: () => Promise<void>;
 }
 const Context = createContext<Store | null>(null);
 export const useStore = () => useContext(Context)!;
 
 export const EMPTY: Draft = { prompt: "", model: "anima-turbo-v1.2", resolution: "720p", ratio: "16:9", count: 4, seed: null };
 
-export function StoreProvider({ children, loading, failed, onSignedOut }: {
-  children: ReactNode; loading: ReactNode; failed: (text: string, retry: () => void) => ReactNode; onSignedOut: () => void;
+export function StoreProvider({ children, loading, failed, lapsed, onSignedOut }: {
+  children: ReactNode; loading: ReactNode; failed: (text: string, retry: () => void) => ReactNode; lapsed: boolean; onSignedOut: () => void;
 }) {
   const [studio, setStudio] = useState<Studio>();
   const [gpu, setGpu] = useState<Gpu>();
   const [projects, setProjects] = useState<Project[]>();
   const [characters, setCharacters] = useState<Character[]>([]);
   const [online, setOnline] = useState(true);
+  const [certificate, setCertificate] = useState<Certificate | null>(null);
   const [problem, setProblem] = useState("");
   const [current, setProject] = useSaved("project", "defaut");
   const [draft, saveDraft] = useSaved<Draft>("draft", EMPTY);
   const [display, saveDisplay] = useSaved<Display>("display", { view: "grid", size: "medium", fit: "cover", sort: "new", panel: false });
   const [toasts, setToasts] = useState<Toast[]>([]);
   const counter = useRef(0);
+  const lost = useRef(false); // le direct a été coupé : tout relire à son retour
+  const refused = useRef(false); // une action a été refusée, session finie
 
   const dismiss = useCallback((id: number) => setToasts((all) => all.filter((t) => t.id !== id)), []);
   const notify = useCallback((text: string, error = false) => {
@@ -69,7 +87,8 @@ export function StoreProvider({ children, loading, failed, onSignedOut }: {
   }, [dismiss]);
   const attempt = useCallback(async <T,>(action: () => Promise<T>) => {
     try { return await action(); } catch (error) {
-      if (!(error instanceof ApiError && error.status === 401)) notify((error as Error).message, true);
+      if (error instanceof ApiError && error.status === 401) refused.current = true;
+      else notify((error as Error).message, true);
     }
   }, [notify]);
 
@@ -83,18 +102,31 @@ export function StoreProvider({ children, loading, failed, onSignedOut }: {
   }, [reloadProjects, reloadCharacters]);
 
   useEffect(() => {
-    load();
-    let source: EventSource, retry: number, timer: number, wasLost = false, closed = false;
+    const onVerified = () => {
+      if (refused.current) notify("Ta dernière action n'a pas été faite : la session était finie. Recommence.", true);
+      refused.current = false;
+    };
+    events.addEventListener("verified", onVerified);
+    return () => events.removeEventListener("verified", onVerified);
+  }, [notify]);
+
+  useEffect(() => {
+    if (lapsed) { lost.current = true; setOnline(true); setToasts([]); return; }
+    if (!lost.current) load();
+    let source: EventSource, retry: number, timer: number, failures = 0, closed = false;
     const later = () => { clearTimeout(timer); timer = window.setTimeout(() => reloadProjects().catch(() => {}), 400); };
+    const again = (delay: number) => { if (!closed) { clearTimeout(retry); retry = window.setTimeout(open, delay); } };
     const open = () => {
       source = new EventSource("/api/events");
       const on = (name: string, action: (data: any) => void) =>
         source.addEventListener(name, (e) => action(JSON.parse((e as MessageEvent).data)));
       on("hello", () => {
+        failures = 0;
         setOnline(true);
-        if (wasLost) { wasLost = false; load(); emit("reconnected"); }
+        if (lost.current) { lost.current = false; load(); emit("reconnected"); }
       });
       on("gpu", setGpu);
+      on("certificate", setCertificate);
       on("media", ({ items }) => {
         emit("media", received(items));
         if (items.some((m: Media) => m.status !== "running")) later();
@@ -102,31 +134,34 @@ export function StoreProvider({ children, loading, failed, onSignedOut }: {
       on("removed", ({ ids }) => { emit("removed", ids); later(); });
       on("projects", later);
       on("characters", () => reloadCharacters().catch(() => {}));
-      source.onerror = () => {
-        wasLost = true;
-        setOnline(false);
-        if (source.readyState === EventSource.CLOSED && !closed) {
-          call("GET", "session").catch((e: ApiError) => { if (e.status === 401) onSignedOut(); });
-          clearTimeout(retry);
-          retry = window.setTimeout(open, 3000);
-        }
+      // Coupure : session finie, ou serveur injoignable ? On le demande avant de l'annoncer.
+      source.onerror = async () => {
+        source.close();
+        lost.current = true;
+        let status = 200;
+        try { await call("GET", "session", undefined, 5000); } catch (error) { status = (error as ApiError).status; }
+        if (closed) return;
+        if (status === 401) emit("signed-out");
+        else if (status !== 200 || ++failures > 1) setOnline(false);
+        again(status === 200 && failures < 2 ? 300 : 3000);
       };
     };
     open();
-    events.addEventListener("signed-out", onSignedOut);
-    return () => {
-      closed = true; source.close(); clearTimeout(retry); clearTimeout(timer);
-      events.removeEventListener("signed-out", onSignedOut);
-    };
-  }, [load, reloadProjects, reloadCharacters, onSignedOut]);
+    return () => { closed = true; source.close(); clearTimeout(retry); clearTimeout(timer); };
+  }, [load, reloadProjects, reloadCharacters, lapsed]);
 
   const project = projects?.find((p) => p.id === current) ?? projects?.[0];
   const value = useMemo<Store | null>(() => studio && gpu && projects && project ? {
-    studio, gpu, online, projects, project, setProject, reloadProjects, characters, draft, display, notify, attempt, toasts, dismiss,
+    studio, gpu, online, certificate, projects, project, setProject, reloadProjects, characters, draft, display, notify, attempt, toasts, dismiss,
     setDraft: (change) => saveDraft((d) => ({ ...d, ...change })),
     setDisplay: (change) => saveDisplay((d) => ({ ...d, ...change })),
-    signOut: async () => { await call("DELETE", "session").catch(() => {}); onSignedOut(); },
-  } : null, [studio, gpu, online, projects, project, characters, draft, display, toasts, setProject, reloadProjects, notify, attempt, dismiss, saveDraft, saveDisplay, onSignedOut]);
+    signOut: async () => {
+      try { await call("DELETE", "session"); } catch (error) {
+        if ((error as ApiError).status !== 401) return notify(`Tu es encore connecté. ${(error as Error).message}`, true);
+      }
+      onSignedOut();
+    },
+  } : null, [studio, gpu, online, certificate, projects, project, characters, draft, display, toasts, setProject, reloadProjects, notify, attempt, dismiss, saveDraft, saveDisplay, onSignedOut]);
 
   if (!value) return problem ? failed(problem, load) : loading;
   return <Context.Provider value={value}>{children}</Context.Provider>;

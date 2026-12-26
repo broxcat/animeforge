@@ -1,2 +1,3 @@
 - [Audit AF-27, départ](audit-af27-depart.md) — notes des contrôles successifs et pièges de test
 - [Contrôle vidéo, pièges](controle-video-pieges.md) — défauts d'une seule image, filigrane caché, relevés mélangés
+- [Contrôle de l'accès, AF-29](controle-acces-af29.md) — verdict et pièges : gel, .pyc, essai isolé des scripts

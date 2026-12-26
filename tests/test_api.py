@@ -4,6 +4,7 @@ import errno
 import io
 import json
 import sqlite3
+import ssl
 import threading
 import time
 from dataclasses import replace
@@ -12,9 +13,8 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from animeforge import auth
 from animeforge.api import create_app
-from animeforge.auth import Limiter, Password
+from animeforge.certs import Certificates
 from animeforge.comfy import ComfyDown
 from animeforge.db import Database
 from animeforge.engines.base import Cancelled
@@ -23,8 +23,10 @@ from animeforge.gpu import GpuArbiter
 from animeforge.studio import DEFAULT_PROJECT, explain
 from animeforge.vram import VramShortage
 
-SECRET = "un mot de passe d'essai"
-ORIGIN = {"Origin": "http://192.168.0.128:8080"}
+USER, SECRET = "testeur", "un mot de passe d'essai"
+URL = "https://192.168.0.128:8443"
+ORIGIN = {"Origin": URL}
+LOGIN = {"username": USER, "password": SECRET}
 
 
 class Engine(FakeImage):
@@ -56,23 +58,21 @@ def engine():
 
 
 @pytest.fixture
-def app(settings, engine, tmp_path, monkeypatch):
-    monkeypatch.setitem(auth.SCRYPT, "n", 2**4)  # hachage rapide, pour les tests seulement
-    Password(settings.password_file).save(SECRET)
+def app(settings, engine, tmp_path, account):
     (tmp_path / "mem_info_vram_total").write_text(str(24 * 10**9))
     (tmp_path / "mem_info_vram_used").write_text(str(2 * 10**9))
     return create_app(settings, engine, device=tmp_path)
 
 
 def browser(app, address="192.168.0.20"):
-    client = TestClient(app, base_url="http://192.168.0.128:8080", headers=ORIGIN, client=(address, 5000))
+    client = TestClient(app, base_url=URL, headers=ORIGIN, client=(address, 5000))
     return client
 
 
 @pytest.fixture
 def client(app, engine):
     with browser(app) as client:
-        assert client.post("/api/session", json={"password": SECRET}).status_code == 200
+        assert client.post("/api/session", json=LOGIN).status_code == 200
         yield client
         engine.go.set()
 
@@ -100,19 +100,6 @@ def picture(kind="PNG", size=(40, 30), **options) -> bytes:
 
 # --- accès
 
-def test_login_gives_a_strict_cookie_and_logout_closes_it(app):
-    with browser(app) as client:
-        assert client.get("/api/session").status_code == 401
-        reply = client.post("/api/session", json={"password": SECRET})
-        cookie = reply.headers["set-cookie"].lower()
-        assert "httponly" in cookie and "samesite=strict" in cookie
-        token = client.cookies["animeforge"]
-        assert client.get("/api/session").status_code == 200
-        client.delete("/api/session")
-        client.cookies.set("animeforge", token)
-        assert client.get("/api/session").status_code == 401
-
-
 def test_every_api_route_needs_a_session(app):
     checked = set()
     with browser(app) as client:
@@ -126,35 +113,27 @@ def test_every_api_route_needs_a_session(app):
                 url = path.replace("{ident}", "abc").replace("{path:path}", "rien")
                 assert client.request(method, url).status_code == 401, (method, path)
                 checked.add(path)
-    assert {"/api/events", "/api/media/{ident}/file", "/api/media/{ident}/thumb", "/api/imports"} <= checked
-
-
-def test_wrong_passwords_are_limited_even_with_the_right_one_after(app):
-    with browser(app) as client:
-        for _ in range(5):
-            assert client.post("/api/session", json={"password": "faux"}).status_code == 401
-        blocked = client.post("/api/session", json={"password": SECRET})
-        assert blocked.status_code == 429 and int(blocked.headers["retry-after"]) > 800
-        with_header = client.post("/api/session", json={"password": SECRET}, headers={"X-Forwarded-For": "10.0.0.9"})
-        assert with_header.status_code == 429
-
-
-def test_limiter_forgets_after_a_while():
-    now = [0.0]
-    limiter = Limiter(attempts=2, window=10, clock=lambda: now[0])
-    assert [limiter.attempt("a") for _ in range(3)] == [0, 0, 11]
-    assert limiter.attempt("b") == 0
-    now[0] = 11
-    assert limiter.attempt("a") == 0
+    assert {"/api/events", "/api/media/{ident}/file", "/api/media/{ident}/thumb", "/api/imports", "/api/account",
+            "/api/account/password", "/api/account/sessions/{ident}"} <= checked
 
 
 @pytest.mark.parametrize("headers, code", [
-    ({"Origin": "http://evil.example"}, 403), ({"Origin": "null"}, 403),
-    ({"Host": "evil.example:8080", "Origin": "http://evil.example:8080"}, 421),
-    ({"Host": "192.168.0.128:9999", "Origin": "http://192.168.0.128:9999"}, 421)])
+    ({"Origin": "https://evil.example"}, 403), ({"Origin": "null"}, 403),
+    ({"Origin": "http://192.168.0.128:8443"}, 403), ({"Origin": "https://animeforge.local:8443"}, 403),
+    ({"Host": "evil.example:8443", "Origin": "https://evil.example:8443"}, 421),
+    ({"Host": "localhost:8443", "Origin": "https://localhost:8443"}, 421),
+    ({"Host": "192.168.0.128:9999", "Origin": "https://192.168.0.128:9999"}, 421),
+    ({"Host": "192.168.0.128:8443@evil.example", "Origin": "https://192.168.0.128:8443"}, 421),
+    ({"Host": "192.168.0.128", "Origin": "https://192.168.0.128"}, 421)])
 def test_other_sites_are_refused(client, headers, code):
     assert client.post("/api/projects", json={"name": "x"}, headers=headers).status_code == code
     assert len(client.get("/api/projects").json()) == 1
+
+
+def test_local_name_is_accepted(app):
+    url = "https://animeforge.local:8443"
+    with TestClient(app, base_url=url, headers={"Origin": url}, client=("192.168.0.20", 5000)) as client:
+        assert client.post("/api/session", json=LOGIN).status_code == 200
 
 
 def test_request_without_origin_is_refused(client):
@@ -163,23 +142,17 @@ def test_request_without_origin_is_refused(client):
     assert client.post("/api/projects", json={"name": "x"}).status_code == 403
 
 
+def test_nothing_answers_without_https(app):
+    url = "http://192.168.0.128:8443"
+    with TestClient(app, base_url=url, headers={"Origin": url}, client=("192.168.0.20", 5000)) as client:
+        assert client.post("/api/session", json=LOGIN).status_code == 403
+        assert client.get("/connexion").status_code == 403
+
+
 def test_only_the_local_network_gets_in(app):
     with browser(app, "8.8.8.8") as client:
         assert client.get("/connexion").status_code == 403
-        assert client.post("/api/session", json={"password": SECRET}).status_code == 403
-
-
-def test_changing_the_password_closes_sessions(client, settings):
-    Password(settings.password_file).save("un tout autre secret")
-    assert client.get("/api/projects").status_code == 401
-    text = settings.password_file.read_text()
-    assert "secret" not in text and settings.password_file.stat().st_mode & 0o777 == 0o600
-
-
-def test_service_refuses_to_start_without_password(settings, capsys):
-    from animeforge import cli
-    assert cli.serve_web(settings, None) == 78
-    assert "animeforge password" in capsys.readouterr().err
+        assert client.post("/api/session", json=LOGIN).status_code == 403
 
 
 # --- file
@@ -235,21 +208,20 @@ def wait_gone(client, ident):
 def test_stopped_service_resumes_with_the_same_seed(app, settings, engine):
     engine.go.clear()
     with browser(app) as client:
-        client.post("/api/session", json={"password": SECRET})
+        client.post("/api/session", json=LOGIN)
         [ident] = ask(client, seed=77)
         assert engine.entered.wait(5)
     again = Engine()
     with browser(create_app(settings, again)) as client:
-        client.post("/api/session", json={"password": SECRET})
+        client.post("/api/session", json=LOGIN)
         wait(client, ident, "done")
     assert [job.seed for job in again.jobs] == [77]
 
 
-def test_model_is_unloaded_after_a_while(settings, engine, tmp_path):
-    Password(settings.password_file).save(SECRET)
+def test_model_is_unloaded_after_a_while(settings, engine, tmp_path, account):
     app = create_app(replace(settings, idle_seconds=0.1), engine)
     with browser(app) as client:
-        client.post("/api/session", json={"password": SECRET})
+        client.post("/api/session", json=LOGIN)
         wait(client, ask(client)[0], "done")
         for _ in range(300):
             if ("unload", "Engine") in engine.log:
@@ -304,10 +276,9 @@ def test_terminal_render_blocks_creations(client, settings):
         assert "Attends sa fin" in wait(client, ask(client)[0], "failed")["error"]
 
 
-def test_real_connector_reports_a_stopped_comfyui(settings):
-    Password(settings.password_file).save(SECRET)
+def test_real_connector_reports_a_stopped_comfyui(settings, account):
     with browser(create_app(replace(settings, comfy_url="http://127.0.0.1:9"))) as client:
-        client.post("/api/session", json={"password": SECRET})
+        client.post("/api/session", json=LOGIN)
         assert "moteur d'images est arrêté" in wait(client, ask(client)[0], "failed")["error"]
 
 
@@ -388,8 +359,7 @@ def test_every_writing_route_says_the_disk_is_full(client, engine, settings, mon
                 ("POST", f"/api/media/{queued}/cancel", None),
                 ("POST", "/api/characters", person),
                 ("PUT", f"/api/characters/{character}", person),
-                ("DELETE", f"/api/characters/{character}", None),
-                ("DELETE", "/api/session", None)):
+                ("DELETE", f"/api/characters/{character}", None)):
             reply = client.request(method, url, json=body)
             assert (reply.status_code, reply.json()) == (507, {"detail": FULL}), (method, url)
         reply = client.post("/api/imports?name=a.png", content=picture())
@@ -397,15 +367,6 @@ def test_every_writing_route_says_the_disk_is_full(client, engine, settings, mon
         after = client.get("/api/media").json()["items"], client.get("/api/projects").json(), files(settings)
         assert [i["id"] for i in after[0]] == [i["id"] for i in before[0]] and after[1:] == before[1:]
         assert client.get("/api/characters").json() == failed_before
-
-
-def test_login_on_a_full_disk_says_to_free_space_from_the_container(app, monkeypatch):
-    with browser(app) as client:
-        fill_database(monkeypatch)
-        reply = client.post("/api/session", json={"password": SECRET})
-    assert (reply.status_code, reply.json()) == (507, {"detail": "Le disque des projets est plein. Libère de la "
-                                                       "place dans /srv/projects depuis le container, puis réessaie."})
-    assert "set-cookie" not in reply.headers
 
 
 def test_retry_says_the_disk_is_full(client, engine, monkeypatch):
@@ -458,9 +419,9 @@ def test_other_errors_do_not_claim_a_full_disk(app, monkeypatch, error):
         raise error
 
     monkeypatch.setattr(app.state.studio, "request", broken)
-    with TestClient(app, base_url="http://192.168.0.128:8080", headers=ORIGIN, client=("192.168.0.20", 5000),
+    with TestClient(app, base_url=URL, headers=ORIGIN, client=("192.168.0.20", 5000),
                     raise_server_exceptions=False) as client:
-        client.post("/api/session", json={"password": SECRET})
+        client.post("/api/session", json=LOGIN)
         reply = client.post("/api/creations", json={"prompt": "a"})
     assert reply.status_code == 500 and reply.json()["detail"].startswith("Erreur du serveur.")
 
@@ -513,7 +474,7 @@ def test_pages_follow_each_other(client):
 def test_terminal_projects_stay_readable_and_deletable(app, make, settings):
     ident, _ = make().render("idée")
     with browser(app) as client:
-        client.post("/api/session", json={"password": SECRET})
+        client.post("/api/session", json=LOGIN)
         found = client.get(f"/api/projects/{ident}").json()
         assert (found["name"], found["shots"]) == ("idée", 3)
         assert {t["step"] for t in found["takes"]} == {"voice", "image", "video", "upscale", "music", "film"}
@@ -557,30 +518,40 @@ def test_archive_and_paths(client):
         assert client.get(path).status_code in (404, 422)
 
 
-def test_events_reach_the_page(settings, engine, app):
-    """Avec un vrai serveur : le client de test ne lit pas un flux sans fin."""
+def test_events_reach_the_page(settings, engine, app, tmp_path):
+    """Avec un vrai serveur HTTPS : le client de test ne lit pas un flux sans fin."""
     import socket
 
     import httpx
     import uvicorn
 
+    certificates = Certificates(tmp_path / "tls", "192.168.0.128", "animeforge.local")
+    certificates.create_authority()
+    certificates.issue()
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
+    context = certificates.context()
     server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="error",
-                                           timeout_graceful_shutdown=1))
+                                           timeout_graceful_shutdown=1, ssl_context_factory=lambda *_: context))
     thread = threading.Thread(target=server.run)
     thread.start()
     try:
         while not server.started:
             time.sleep(0.01)
-        url = f"http://127.0.0.1:{port}"
-        with httpx.Client(base_url=url, headers={"Origin": url}, timeout=10) as client:
-            client.post("/api/session", json={"password": SECRET})
-            with client.stream("GET", "/api/events") as stream:
+        # La connexion va à 127.0.0.1, le nom demandé et vérifié est celui du certificat.
+        trust = ssl.create_default_context(cafile=certificates.ca)
+        host = f"animeforge.local:{port}"
+        with httpx.Client(base_url=f"https://127.0.0.1:{port}", headers={"Host": host, "Origin": f"https://{host}"},
+                          verify=trust, timeout=10) as client:
+            reply = client.post("/api/session", json=LOGIN, extensions={"sni_hostname": "animeforge.local"})
+            token = reply.cookies["__Host-animeforge"]
+            client.headers["Cookie"] = f"__Host-animeforge={token}"
+            with client.stream("GET", "/api/events", extensions={"sni_hostname": "animeforge.local"}) as stream:
                 lines = stream.iter_lines()
                 assert next(lines) == "event: hello"
-                ident = client.post("/api/creations", json={"prompt": "a", "resolution": "480p"}).json()["items"][0]["id"]
+                ident = client.post("/api/creations", json={"prompt": "a", "resolution": "480p"},
+                                    extensions={"sni_hostname": "animeforge.local"}).json()["items"][0]["id"]
                 seen = []
                 for line in lines:
                     if line.startswith("data: ") and "items" in line:

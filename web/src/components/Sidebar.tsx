@@ -1,4 +1,4 @@
-import { Bell, CircleCheck, Cpu, Ellipsis, Folder, House, LogOut, Settings, TriangleAlert, WandSparkles, Workflow } from "lucide-react";
+import { Bell, CircleCheck, CircleUserRound, Cpu, Ellipsis, Folder, House, LogOut, Settings, TriangleAlert, WandSparkles, Workflow } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { go as size, seconds, thumbUrl, titleOf, type Media } from "../api";
 import { go, usePath, type Path } from "../router";
@@ -12,7 +12,7 @@ const PAGES: { path: Path; label: string; icon: typeof House }[] = [
 
 export function Sidebar() {
   const path = usePath();
-  const { signOut } = useStore();
+  const { signOut, certificate } = useStore();
   const [settings, setSettings] = useState(false);
   return <nav className="sidebar" aria-label="Navigation">
     <a href="/" className="logo" aria-label="AnimeForge, accueil" onClick={(e) => { e.preventDefault(); go("/"); }}><img src="/logo.svg" alt="" width={30} height={30} /></a>
@@ -22,8 +22,10 @@ export function Sidebar() {
     <div className="nav-bottom">
       <Notifications />
       <GpuState />
-      <Popover side="right" className="nav-icon" label="Réglages et déconnexion" width="sm" button={<Ellipsis size={20} aria-hidden />}>
-        {(close) => <Menu label="Réglages et déconnexion" close={close} items={[
+      <Popover side="right" className={cx("nav-icon", path === "/compte" && "current")} label={certificate?.error ? "Compte, réglages et déconnexion. Certificat à vérifier" : "Compte, réglages et déconnexion"} width="sm"
+        button={<><Ellipsis size={20} aria-hidden />{certificate?.error && <i className="dot" />}</>}>
+        {(close) => <Menu label="Compte, réglages et déconnexion" close={close} items={[
+          { id: "account", label: "Compte", icon: CircleUserRound, note: certificate?.error ? "Certificat à vérifier" : undefined, run: () => go("/compte") },
           { id: "settings", label: "Réglages", icon: Settings, run: () => setSettings(true) },
           { id: "out", label: "Se déconnecter", icon: LogOut, run: signOut }]} />}
       </Popover>
@@ -95,9 +97,6 @@ function SettingsDialog({ onClose }: { onClose: () => void }) {
     <h3>Vue de la page Générer</h3>
     <Segmented label="Vue" value={display.view} options={[{ id: "grid", label: "Grille" }, { id: "list", label: "Liste" }]} onChange={(view) => setDisplay({ view })} />
     <DisplayOptions />
-    <h3>Mot de passe</h3>
-    <p className="muted">Il se change dans le terminal du container. Toutes les sessions ouvertes sont alors fermées.</p>
-    <code className="command">sudo -iu forge animeforge/.venv/bin/animeforge password</code>
   </Dialog>;
 }
 

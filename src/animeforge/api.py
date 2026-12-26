@@ -21,7 +21,9 @@ from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
 
 from animeforge import catalog, pictures
-from animeforge.auth import COOKIE, SESSION_SECONDS, Guard, Limiter, Password, Sessions, cookie_token
+from animeforge.accounts import REMEMBER_SECONDS, AccountError, Accounts, TooMany, WrongPassword
+from animeforge.auth import COOKIE, Guard, cookie_token
+from animeforge.certs import Certificates
 from animeforge.config import Settings
 from animeforge.db import Database
 from animeforge.engines.base import Engine, GpuLost
@@ -30,16 +32,12 @@ from animeforge.studio import DEFAULT_PROJECT, DISK_FULL, Refused, Studio, disk_
 from animeforge.vram import DEVICE, read_vram
 
 STATIC = Path(__file__).parent / "static"
-PAGES = ("/", "/connexion", "/generer", "/canvas", "/ressources")
+PAGES = ("/", "/connexion", "/generer", "/canvas", "/ressources", "/compte")
 PAGE_SIZE = 60
 
 Ident = Annotated[str, StringConstraints(pattern=r"^[0-9a-z-]{1,40}$")]
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80, pattern=r"^[^\[\]\r\n]+$")]
 Idents = Annotated[list[Ident], Field(min_length=1, max_length=200)]
-
-
-class Login(BaseModel):
-    password: str = Field(max_length=1024)
 
 
 class ProjectName(BaseModel):
@@ -104,15 +102,29 @@ def sse(kind: str, data: dict) -> str:
     return f"event: {kind}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
 
 
-def create_app(settings: Settings | None = None, engine: Engine | None = None, limiter: Limiter | None = None,
-               device: Path = DEVICE) -> FastAPI:
+async def fields(request: Request) -> dict:
+    """Corps lu à la main : une erreur de validation renverrait la saisie, mot de passe compris."""
+    try:
+        found = json.loads(await request.body())
+    except (ValueError, RecursionError):
+        found = None
+    return found if isinstance(found, dict) else {}
+
+
+def text(body: dict, key: str) -> str:
+    value = body.get(key)
+    return value if isinstance(value, str) else ""
+
+
+def create_app(settings: Settings | None = None, engine: Engine | None = None, accounts: Accounts | None = None,
+               device: Path = DEVICE, certificates: Certificates | None = None) -> FastAPI:
     settings = settings or Settings()
     if engine is None:
         from animeforge.comfy import Comfy
         from animeforge.engines.anima import AnimaEngine
         engine = AnimaEngine(Comfy(settings.comfy_url))
-    password, limiter, hub = Password(settings.password_file), limiter or Limiter(), Hub()
-    sessions = Sessions(settings.db_path, password)
+    accounts, hub = accounts or Accounts(settings.config_dir), Hub()
+    certificates = certificates or Certificates(settings.tls_dir, settings.address, settings.name)
     studio = Studio(settings, engine, hub.publish)
 
     def gpu_state() -> dict:
@@ -149,8 +161,8 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None, l
 
     app = FastAPI(title="AnimeForge", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None,
                   telemetry={"auto_configure": False})  # rien ne sort de la machine
-    app.state.studio, app.state.hub = studio, hub
-    app.add_middleware(Guard, sessions=sessions, open_paths={("POST", "/api/session")},
+    app.state.studio, app.state.hub, app.state.certificates = studio, hub, certificates
+    app.add_middleware(Guard, accounts=accounts, names=settings.names, open_paths={("POST", "/api/session")},
                        upload_path="/api/imports", upload_limit=settings.import_bytes)
 
     @app.exception_handler(Refused)
@@ -167,11 +179,17 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None, l
         if not disk_full(error):
             raise error  # toute autre panne garde le message général ci-dessous
         logging.getLogger("animeforge").error("disque plein sur %s %s : %s", request.method, request.url.path, error)
-        # Sans session, « supprime des créations » est impossible à suivre.
-        login_route = (request.method, request.url.path) == ("POST", "/api/session")
-        text = ("Le disque des projets est plein. Libère de la place dans /srv/projects depuis le container, "
-                "puis réessaie.") if login_route else DISK_FULL
-        return JSONResponse({"detail": text}, 507)
+        # Le compte et les sessions sont sur le disque du container, pas dans celui des projets.
+        if request.url.path.startswith(("/api/session", "/api/account")):
+            message = "Le disque du container est plein. Libère de la place, puis réessaie."
+        else:
+            message = DISK_FULL
+        return JSONResponse({"detail": message}, 507)
+
+    @app.exception_handler(TooMany)
+    async def too_many(request, error):
+        return JSONResponse({"detail": str(error), "retry_after": error.seconds}, 429,
+                            {"Retry-After": str(error.seconds)})
 
     @app.exception_handler(Exception)
     async def unexpected(request, error):
@@ -181,32 +199,74 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None, l
     def database():
         return closing(Database(settings.db_path))
 
-    # --- session
+    # --- session et compte
+
+    def set_cookie(response: Response, token: str, remember: bool):
+        response.set_cookie(COOKIE, token, max_age=REMEMBER_SECONDS if remember else None, path="/", secure=True,
+                            httponly=True, samesite="strict")
+
+    def clear_cookie(response: Response):
+        response.delete_cookie(COOKIE, path="/", secure=True, httponly=True, samesite="strict")
+
+    def token_of(request: Request) -> str | None:
+        return cookie_token(dict(request.scope["headers"]))
 
     @app.post("/api/session")
-    def login(body: Login, request: Request, response: Response):
-        address = request.client.host
-        wait = limiter.attempt(address)
-        if wait:
-            minutes = -(-wait // 60)
-            raise HTTPException(429, f"Trop d'essais. Attends {minutes} min, puis réessaie.",
-                                {"Retry-After": str(wait)})
-        if not password.check(body.password):
-            logging.getLogger("animeforge").warning("mot de passe refusé depuis %s", address)
-            raise HTTPException(401, "Mot de passe incorrect.")
-        limiter.reset(address)
-        # Pas d'attribut Secure : l'interface est servie en HTTP sur le réseau local.
-        response.set_cookie(COOKIE, sessions.open(), max_age=SESSION_SECONDS, httponly=True, samesite="strict")
-        return {"ok": True}
+    async def login(request: Request, response: Response):
+        body = await fields(request)
+        remember = body.get("remember") is True
+        try:
+            token, username = await run_in_threadpool(
+                accounts.login, text(body, "username"), text(body, "password"), remember, request.client.host,
+                request.headers.get("user-agent", ""), token_of(request))
+        except WrongPassword:
+            raise HTTPException(401, "Identifiant ou mot de passe incorrect.") from None
+        set_cookie(response, token, remember)
+        return {"ok": True, "username": username}
 
     @app.get("/api/session")
-    def session():
-        return {"ok": True}
+    def session(request: Request):
+        current = request.scope["animeforge.session"]
+        return {"ok": True, "username": current["username"], "expires": current["expires"],
+                "remember": bool(current["remember"])}
 
     @app.delete("/api/session")
     def logout(request: Request, response: Response):
-        sessions.close(cookie_token(dict(request.scope["headers"])))
-        response.delete_cookie(COOKIE, httponly=True, samesite="strict")
+        accounts.logout(token_of(request))
+        clear_cookie(response)
+        return {"ok": True}
+
+    @app.get("/api/account")
+    def account(request: Request):
+        current = request.scope["animeforge.session"]
+        return {"username": current["username"], "password_changed": current["password_changed"],
+                "sessions": accounts.sessions(current), "certificate": certificates.state()}
+
+    @app.post("/api/account/password")
+    async def change_password(request: Request, response: Response):
+        body, current = await fields(request), request.scope["animeforge.session"]
+        try:
+            token = await run_in_threadpool(
+                accounts.change_password, current, text(body, "current"), text(body, "new"), request.client.host,
+                request.headers.get("user-agent", ""))
+        except WrongPassword:  # 403 : un 401 ferait croire à la page que la session est perdue
+            raise HTTPException(403, "Mot de passe actuel incorrect.") from None
+        except AccountError as error:
+            raise HTTPException(422, str(error)) from None
+        set_cookie(response, token, bool(current["remember"]))
+        return {"ok": True}
+
+    @app.post("/api/account/sessions/close-others")
+    def close_others(request: Request):
+        return {"closed": accounts.close_others(request.scope["animeforge.session"])}
+
+    @app.delete("/api/account/sessions/{ident}")
+    def close_session(ident: Ident, request: Request, response: Response):
+        current = request.scope["animeforge.session"]
+        if not accounts.close(current, ident):
+            raise HTTPException(404, "Cette session n'existe plus.")
+        if ident == current["id"]:
+            clear_cookie(response)
         return {"ok": True}
 
     # --- état général
@@ -217,27 +277,34 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None, l
 
     @app.get("/api/events")
     async def events(request: Request):
-        token = cookie_token(dict(request.scope["headers"]))
+        token, address = token_of(request), request.client.host
 
         async def stream():
             queue = asyncio.Queue(maxsize=500)
             hub.listeners.add(queue)
             try:
                 yield sse("hello", {})
+                yield sse("certificate", await run_in_threadpool(certificates.state))
                 yield sse("gpu", await run_in_threadpool(gpu_state))
-                checked = time.monotonic()
+                checked = spoke = time.monotonic()
                 while True:
                     try:
-                        event = await asyncio.wait_for(queue.get(), 10)
+                        event = await asyncio.wait_for(queue.get(), 1)
                         if event is None:
                             return
-                        yield sse(*event)
                     except TimeoutError:
-                        yield ": actif\n\n"
-                    if time.monotonic() - checked > 10:  # déconnexion ou mot de passe changé
-                        checked = time.monotonic()
-                        if not await run_in_threadpool(sessions.valid, token):
+                        event = None
+                    now = time.monotonic()
+                    if now - checked >= 2:  # session fermée, expirée, ou mot de passe changé
+                        checked = now
+                        if not await run_in_threadpool(accounts.session, token, address):
                             return
+                    if event:
+                        spoke = now
+                        yield sse(*event)
+                    elif now - spoke >= 10:
+                        spoke = now
+                        yield ": actif\n\n"
             finally:
                 hub.listeners.discard(queue)
 

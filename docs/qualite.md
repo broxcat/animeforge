@@ -4,13 +4,14 @@ Propriétaire : qualite. À suivre en entier avant tout commit de lot. Une case 
 
 ## Préparer une instance d'essai
 
-Jamais sur les services ni les projets de Lucas. Moteur simulé, dossier et mot de passe jetables, port 8099 :
+Jamais sur les services, les projets, le compte ni les certificats de Lucas. Moteur simulé, dossier et compte jetables, ports à soi :
 
 ```
 E=$(mktemp -d)
-export ANIMEFORGE_PROJECTS=$E/projets ANIMEFORGE_GPU_LOCK=$E/gpu.lock ANIMEFORGE_PASSWORD_FILE=$E/password
-.venv/bin/python -c "from animeforge.auth import Password; from animeforge.config import Settings; Password(Settings().password_file).save('essai-jetable')"
-.venv/bin/animeforge serve --simulate --host 127.0.0.1 --port 8099
+export ANIMEFORGE_PROJECTS=$E/projets ANIMEFORGE_GPU_LOCK=$E/gpu.lock ANIMEFORGE_CONFIG_DIR=$E/acces
+.venv/bin/animeforge account create        # identifiant et mot de passe d'essai, dans un terminal
+.venv/bin/animeforge cert create
+.venv/bin/animeforge serve --simulate --https-port 8743 --http-port 8380
 ```
 
 - L'interface doit être compilée avant l'essai : `web/` vers `src/animeforge/static/`.
@@ -19,14 +20,21 @@ export ANIMEFORGE_PROJECTS=$E/projets ANIMEFORGE_GPU_LOCK=$E/gpu.lock ANIMEFORGE
 
 ### Outils prêts à l'emploi (`tests/e2e/`)
 
-Moteur piloté, données toujours identiques, vraie carte jamais lue ni calculée :
+Moteur piloté, données toujours identiques, vraie carte jamais lue ni calculée. Vrai démarrage de `serve`, en HTTPS, avec une autorité neuve que Chromium reconnaît (magasin NSS jetable) : aucun contrôle de certificat n'est coupé.
 
 ```
-ANIMEFORGE_E2E=1 .venv/bin/pytest tests/e2e -p no:cacheprovider          # environ 4 min
-.venv/bin/python tests/e2e/captures.py DOSSIER                           # 46 captures, environ 1 min 30
-.venv/bin/python tests/e2e/instance.py DOSSIER_JETABLE --port 8099       # instance à la main ; mot de passe essai-jetable
+export ANIMEFORGE_E2E=1 ; T="nice -n 19 .venv/bin/pytest -p no:cacheprovider"
+$T tests/e2e                                                             # tout, à la suite
+ANIMEFORGE_E2E_PORT=8746 $T --basetemp=DOSSIER tests/e2e/test_pannes.py  # une partie ; chacune prend trois ports et son dossier
+.venv/bin/python tests/e2e/captures.py DOSSIER                           # captures à 1440, 1024 et 390 px
+.venv/bin/python tests/e2e/instance.py DOSSIER_JETABLE                   # instance à la main ; essayeur, essai-jetable
+.venv/bin/python tests/e2e/durees.py                                     # durée des connexions refusées ; seul, machine calme
+unshare -rn .venv/bin/python tests/e2e/hors_reseau.py                    # adresses hors du réseau local, dans un réseau privé jetable
 ```
 
+- L'adresse du certificat (192.168.0.128) doit être celle de la machine d'essai.
+- `DOSSIER_JETABLE/horloge` avance l'heure du serveur, en secondes : durée des sessions et des attentes.
+- `ANIMEFORGE_E2E_RENEW=2` : certificat vérifié toutes les 2 s au lieu de chaque jour.
 - Sans `ANIMEFORGE_E2E`, `.venv/bin/pytest` ignore ces tests.
 - `DOSSIER_JETABLE/mode` provoque les pannes : `fast`, `slow`, `hold`, `comfy`, `vram`, `lost`, `error`.
 - `--static DOSSIER` ou `ANIMEFORGE_E2E_STATIC` : contrôler une autre version compilée de l'interface.
@@ -41,7 +49,9 @@ ANIMEFORGE_E2E=1 .venv/bin/pytest tests/e2e -p no:cacheprovider          # envir
 
 ## 2. Parcours, dans un vrai navigateur
 
-- [ ] Se connecter, se déconnecter, se tromper de mot de passe.
+- [ ] Se connecter, se déconnecter, se tromper, attendre après trop d'essais, avec et sans « Rester connecté ».
+- [ ] Compte : changer le mot de passe, fermer une session, fermer toutes les autres.
+- [ ] Session finie pendant qu'on écrit : reconnexion au même endroit, aucun texte perdu, pas de fausse « Connexion perdue ».
 - [ ] Créer depuis l'Accueil et depuis Générer ; recharger la page pendant et après le calcul.
 - [ ] Grille, liste, vue agrandie, favori, téléchargement, variante, même graine.
 - [ ] Projets : créer, renommer, déplacer une image, supprimer.
@@ -56,16 +66,24 @@ ANIMEFORGE_E2E=1 .venv/bin/pytest tests/e2e -p no:cacheprovider          # envir
 - [ ] Disque plein (petit système de fichiers d'essai) : message clair, rien ne reste bloqué.
 - [ ] ComfyUI injoignable (adresse d'essai) : message clair, « Réessayer » aboutit ensuite.
 - [ ] VRAM prise ou verrou de la carte pris : message clair, « Réessayer » aboutit ensuite.
+- [ ] Renouvellement du certificat raté : l'ancien reste servi, alerte dans l'app et dans le journal.
 - [ ] Fichier importé faux, trop lourd ou trop grand : refus expliqué.
 
 ## 4. Sécurité
 
-- [ ] Chaque route répond 401 sans session.
-- [ ] `Host` et `Origin` étrangers refusés.
+- [ ] Chaque route répond 401 sans session. La liste vient de l'application, jamais recopiée.
+- [ ] `Host` et `Origin` étrangers, absents, en HTTP ou avec un autre port refusés. Adresse hors du réseau local refusée.
+- [ ] Mots de passe essayés à la suite : attente croissante par adresse et par compte, 15 min au plus, jamais définitive, gardée au redémarrage.
+- [ ] Identifiant connu, inconnu ou malformé : même code, même corps, mêmes en-têtes, même durée (médianes et dispersion notées).
+- [ ] Session fermée ou mot de passe changé : l'ancien jeton est refusé aussitôt, flux SSE coupé en quelques secondes.
+- [ ] Cookie `__Host-`, Secure, HttpOnly, SameSite=Strict ; faux, vide, très long ou en double sans effet. 12 h ou 30 jours.
+- [ ] Port HTTP : redirige seulement, aucune route, aucun cookie, aucune adresse étrangère. TLS 1.2 au moins.
+- [ ] Autorité limitée à nos deux noms, clés en 0600, dossiers en 0700.
+- [ ] Migration de `docs/https.md` et retour en arrière suivis à la lettre sur des dossiers d'essai : jamais bloqué dehors.
 - [ ] Le navigateur n'envoie que des identifiants ; un chemin à la place est refusé.
 - [ ] Un texte contenant du HTML s'affiche tel quel.
 - [ ] Aucune requête vers Internet. ComfyUI et llama-server n'écoutent que sur 127.0.0.1.
-- [ ] Aucun secret dans le code, les journaux, `.claude/` ni les mémoires des agents.
+- [ ] Aucun secret dans le code, l'historique git, les journaux, les bases, les réponses d'erreur, le stockage du navigateur, `.claude/` ni les mémoires des agents.
 - [ ] Aucun modèle, rendu ou image dans git, hors `web/public/vignettes/`.
 
 ## 5. Visuel
@@ -118,4 +136,4 @@ Pour chacun : gravité, étapes pour le reproduire, preuve (capture, journal ou 
 
 ## Verdict
 
-**ACCEPTÉ** ou **REFUSÉ**, les notes, les défauts, puis ce qui n'a pas pu être vérifié. Un défaut bloquant ou majeur ouvert entraîne un refus.
+**ACCEPTÉ** ou **REFUSÉ**, les notes, les défauts, puis ce qui n'a pas pu être vérifié. Un défaut bloquant ou majeur ouvert entraîne un refus, comme tout défaut de sécurité, même mineur.
