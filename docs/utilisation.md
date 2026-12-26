@@ -1,10 +1,10 @@
 # Utiliser AnimeForge
 
-Ce guide décrit l'interface web, écran par écran. Aujourd'hui, elle crée des **images** d'anime à partir d'un texte. Elle ne crée ni vidéo ni film : voir [Ce qui n'est pas encore là](#ce-qui-nest-pas-encore-là).
+Ce guide décrit l'interface web, écran par écran. Elle crée des **images** d'anime à partir d'un texte, et des **films** muets de quelques plans à partir d'une idée. Le reste est dans [Ce qui n'est pas encore là](#ce-qui-nest-pas-encore-là).
 
 Rien n'est encore installé ? Commence par [installation.md](installation.md). Un problème ? Va voir [depannage.md](depannage.md).
 
-**À propos des captures.** Elles viennent d'une copie d'essai, avec un compte fictif « demo ». Les images d'anime qu'on y voit sont les vignettes de l'interface, dessinées par Anima puis importées pour l'occasion. Les créations en cours et le dégradé de la vue agrandie viennent d'un moteur simulé : ce ne sont pas de vrais rendus. Pour le nettoyage automatique, les vignettes sont présentées comme des créations, avec des dates vieillies.
+**À propos des captures.** Elles viennent d'une copie d'essai, avec un compte fictif « demo ». Les images d'anime qu'on y voit sont les vignettes de l'interface, dessinées par Anima puis importées pour l'occasion. Les créations en cours et le dégradé de la vue agrandie viennent d'un moteur simulé : ce ne sont pas de vrais rendus. Les captures des films viennent d'un serveur d'essai : textes, temps et avancement sont inventés. Pour le nettoyage automatique, les vignettes sont présentées comme des créations, avec des dates vieillies.
 
 ## Première image en cinq étapes
 
@@ -37,10 +37,11 @@ La barre de gauche est présente partout. Sur téléphone, elle est en bas.
 |---|---|
 | **Accueil** | créer, reprendre un projet, revoir ses images |
 | **Générer** | travailler dans un projet |
-| **Canvas** | page d'attente, « À venir » |
+| **Films** | d'une idée à une scène : storyboard, images, vidéos, film |
+| **Canvas** | page d'attente, « À venir ». Sur téléphone, dans le menu **…** |
 | **Ressources** | toutes les images et les personnages |
-| Cloche | créations terminées ou en échec ; un clic ouvre leur projet |
-| Carte graphique | mémoire utilisée et état : Libre, Calcul, Occupée ou Absente ; un clic donne le détail |
+| Cloche | créations terminées ou en échec, films qui attendent ton accord, finis ou arrêtés ; un clic les ouvre |
+| Carte graphique | mémoire utilisée et état : Libre, Calcul, Occupée ou Absente ; un clic donne le détail et **Voir la file** |
 | **…** | Compte, Réglages, Se déconnecter |
 
 ## Accueil
@@ -51,7 +52,7 @@ La barre de gauche est présente partout. Sur téléphone, elle est en bas.
 
 - **Barre de création** : la même que dans Générer. L'image va dans le projet ouvert en dernier.
 - **Reprendre** : ouvre le projet qui contient ton image la plus récente.
-- **Outils** : **Image** et **Personnages** fonctionnent. Les autres sont grisés, « À venir ».
+- **Outils** : **Image**, **Film** et **Personnages** fonctionnent. Les autres sont grisés, « À venir ».
 - **Récentes**, **Favoris**, **Projets** : trois façons de revoir ce que tu as fait. **Rechercher** filtre la liste affichée.
 
 ## Générer
@@ -94,28 +95,107 @@ La **graine** est le nombre de départ du dessin. Même texte, mêmes réglages 
 
 Clique sur **Générer**, ou fais Ctrl+Entrée dans le texte. Le temps affiché sur le bouton est une estimation pour cette demande. Il compte le chargement du modèle si nécessaire, mais pas les demandes déjà en attente. Les mesures sont dans [mesures.md](mesures.md).
 
+## Films
+
+De ton idée à une première scène, sans quitter le site. Un film passe par quatre étapes : **Storyboard**, **Images**, **Vidéos**, **Film**. Il est **muet** et en 832×480 : les voix, la musique et le 1080p viendront plus tard.
+
+![Films : barre d'idée, file d'attente et liste des films](captures/films-1440.webp)
+
+*La page Films, avec des films fictifs. Avancement et temps simulés, images tirées des vignettes de l'interface.*
+
+### Créer un film
+
+1. Ouvre **Films** et raconte ton idée **en français** : qui, où, ce qui arrive, comment ça finit. 1000 caractères au plus.
+2. Choisis la longueur : **Court**, 4 à 6 plans, ou **Normal**, 6 à 10 plans.
+3. Choisis la façon d'avancer :
+   - **Avec mon accord** : le film s'arrête après le storyboard, puis après les images. Rien de long ne part sans toi.
+   - **Sans arrêt** : il va seul jusqu'au bout, pour la nuit. Il garde la première image réussie de chaque plan, **sans contrôle de qualité**. Tu pourras changer ces choix ensuite.
+4. Clique sur **Créer le film**, ou fais Ctrl+Entrée. Tu peux fermer la page.
+
+En bas de l'écran d'un film, une barre dit où il en est et propose **une seule action principale** : celle qui le fait avancer. Les temps sont des estimations.
+
+### Relire le storyboard
+
+![Storyboard : plans numérotés, répliques, et bouton Valider et lancer les images](captures/film-storyboard-1440.webp)
+
+*Un storyboard fictif à relire.*
+
+- Le résumé et les répliques sont en français. **Textes envoyés aux modèles, en anglais** montre le reste.
+- **Crayon** : corriger un plan, ou la fiche d'un personnage, d'un décor ou d'un objet.
+- **Étincelles** : faire réécrire ce plan par Qwen4, avec une consigne si tu veux. **Tout réécrire** recommence le storyboard.
+- **Corbeille** : supprimer le plan.
+- **Valider et lancer les images** : trois images par plan.
+
+Si une correction rend des images ou des vidéos inutilisables, une boîte donne la liste avant de changer quoi que ce soit. Ces prises sont **écartées**, pas effacées : tu peux les revoir, mais plus les choisir. Changer le résumé, un nom ou un rôle n'écarte rien.
+
+### Choisir les images
+
+![Comparateur : liste des plans à gauche, grande image, trois candidates dessous](captures/film-comparateur-1440.webp)
+
+*Le comparateur. Les images sont les vignettes de l'interface, pas un vrai plan.*
+
+1. Clique sur **Choisir les images**.
+2. Passe d'une image à l'autre avec les flèches gauche et droite, ou avec les chiffres.
+3. Appuie sur **Entrée** : l'image est choisie, et le prochain plan sans choix s'affiche.
+4. Quand tout est choisi, clique sur **Valider et lancer les vidéos**.
+
+**Côte à côte** montre les trois images ensemble. **3 de plus** demande d'autres images pour ce plan ; les anciennes restent. Choisir toi-même compte : aucun contrôle automatique n'existe encore.
+
+### Vidéos et film
+
+![Vidéos : une carte par plan, avec lecture, prises et bouton Refaire la vidéo](captures/film-videos-1440.webp)
+
+*Les vidéos d'un film fictif.*
+
+- Chaque plan se lit sur place. La première vidéo réussie est **retenue d'office**.
+- **Refaire la vidéo** ajoute une prise. L'ancienne reste retenue tant que tu n'as pas choisi la nouvelle.
+- Le rond **i** donne les détails d'une prise : texte, graine, modèle, réglages, temps de calcul.
+- Le film se monte seul quand tous les plans sont prêts. **Télécharger** donne un fichier MP4.
+- Si tu changes un choix après le montage, clique sur **Refaire le film**. Les montages précédents restent visibles.
+
+### Quand ça s'arrête
+
+| La barre affiche | Que faire |
+|---|---|
+| **Le film ne peut pas continuer** | un plan a échoué deux fois ; les autres sont prêts. **Réessayer**, corriger le plan ou le supprimer |
+| **La file est arrêtée** | une panne générale. Suis la phrase affichée, puis **Relancer la file** |
+| **La carte graphique est occupée** | rien : la file réessaie seule |
+| **Film en pause**, **Film annulé** | **Reprendre** ne calcule que ce qui manque |
+| **Connexion perdue**, en haut | rien : les calculs continuent sur la machine |
+
+Le menu **…** du film permet de le **Renommer**, de passer en « sans arrêt » ou de **Supprimer le film**. Supprimer efface toutes ses prises, sans corbeille.
+
 ## File d'attente
 
 ![Une création au pas 5 sur 8 et deux en attente, en tête de la grille](captures/file-1440.webp)
 
 *Une création en cours et deux en attente. Moteur simulé ; les autres images sont les vignettes de l'interface, importées.*
 
-Les images se font une par une, dans l'ordre des demandes. Tu peux en demander d'autres, changer de page ou fermer le navigateur : la file continue sur la machine. Après un redémarrage du service, elle reprend.
+Une seule file sert aux films et aux images. Un calcul à la fois, dans l'ordre. Tu peux changer de page ou fermer le navigateur : la file continue sur la machine. Après un redémarrage du service, elle reprend.
+
+La file est dans la page **Films**, et derrière le bouton à liste numérotée d'un film.
+
+- **Flèches** : changer l'ordre. L'étape commencée finit d'abord, pour ne pas recharger les modèles sans cesse. La ligne dit quand la demande commencera.
+- **Mettre en pause**, pour un film ou pour toute la file : le calcul en cours finit, ce qui prend plusieurs minutes pour une vidéo.
+- **Croix** : annuler. Le calcul en cours s'arrête tout de suite ; ce qui est fini est gardé.
+
+Un film qui attend ton accord sort de la file. Validé, il revient à la fin.
+
+Dans Générer, chaque image demandée a sa tuile :
 
 | La tuile affiche | Cela veut dire |
 |---|---|
-| **En attente** | son tour arrive |
+| **En attente** | son tour arrive ; la tuile dit combien de demandes passent avant |
 | **Chargement du modèle**, **Préparation** | le calcul va commencer |
 | **Dessin 5/8**, puis **Finition** | le calcul avance |
 | **Pause, carte trop chaude** ou **la carte refroidit** | la carte se repose ; le calcul reprend seul |
 | une phrase et **Réessayer** | la création a échoué |
 
-- **Pause** : elle est automatique et protège la carte graphique. Aucun bouton ne met la file en pause. L'attente peut être longue ; tu peux annuler pendant ce temps. Le fonctionnement est dans [architecture.md](architecture.md#gestion-de-la-vram).
-- **Annuler** : retire la création de la file, en attente comme en cours. Elle disparaît de la grille.
+- **Pause, carte trop chaude** : elle est automatique et protège la carte graphique. L'attente peut être longue ; tu peux annuler pendant ce temps. Le fonctionnement est dans [architecture.md](architecture.md#gestion-de-la-vram).
+- **Annuler**, sur une tuile : retire la création de la file, en attente comme en cours. Elle disparaît de la grille.
 - **Réessayer** : relance une création en échec, avec la même graine. La phrase affichée dit quoi faire avant. Si elle est coupée, la flèche **Lire toute la cause** la montre en entier.
-- **Panne générale** : si la carte est occupée ou si le moteur est arrêté, toutes les créations en attente échouent aussi. Règle la cause avec [depannage.md](depannage.md), puis réessaie chacune.
-
-Anima reste chargé 5 minutes après la dernière demande. Pendant ce temps, un rendu lancé dans le terminal est refusé. L'inverse est vrai aussi.
+- **Carte occupée** par un autre programme : rien n'échoue. La file attend et réessaie seule.
+- **Panne générale**, comme un moteur arrêté : la file s'arrête et rien n'est perdu. Règle la cause avec [depannage.md](depannage.md), puis clique sur **Relancer la file**, en haut de Générer ou dans Films.
 
 ## Parcourir un projet
 
@@ -204,7 +284,7 @@ Un projet est un dossier d'images. « Mes créations » existe toujours et ne pe
 
 Les nouvelles créations et les imports vont dans le projet ouvert. Pour ranger une image ailleurs : menu **…** de l'image, **Déplacer vers un projet**.
 
-**Supprimer un projet efface toutes ses images**, et son film s'il en a un rendu dans le terminal. C'est définitif.
+Un film est aussi un projet, avec le même nom. **Supprimer un projet efface toutes ses images**, et tout son film s'il en a un. C'est définitif.
 
 ## Nettoyage automatique
 
@@ -241,6 +321,7 @@ AnimeForge peut supprimer seul les créations anciennes, pour libérer de la pla
 | les images marquées **Garder** | |
 | les portraits de personnages | |
 | les images et les prises d'un projet monté en film | |
+| toutes les prises d'un film, même inachevé ou annulé | |
 
 **Favori** sert à retrouver une image, et la protège aussi. **Garder** la protège seulement, sans l'ajouter aux favoris.
 
@@ -280,6 +361,10 @@ Ouvre le menu **…** de la barre, puis **Compte**.
 
 *Accueil et Générer sur téléphone. Moteur simulé et vignettes importées.*
 
+<img src="captures/film-comparateur-390.webp" width="300" alt="Comparateur sur téléphone : les images d'un plan l'une sous l'autre">
+
+*Le comparateur sur téléphone : touche une image, puis **Choisir**. Film fictif, vignettes de l'interface.*
+
 Tout ce qui marche sur ordinateur est présent. Ce qui change :
 
 - Le téléphone doit être sur le réseau local et faire confiance au certificat : [securite.md](securite.md).
@@ -293,9 +378,13 @@ Tout ce qui marche sur ordinateur est présent. Ce qui change :
 
 | Touche | Effet |
 |---|---|
-| Ctrl+Entrée | générer, depuis le texte |
+| Ctrl+Entrée | générer, ou créer le film, depuis le texte |
 | `@` | citer un personnage |
-| Flèches gauche et droite | image précédente ou suivante, en vue agrandie |
+| Flèches gauche et droite | image précédente ou suivante, en vue agrandie et dans le comparateur |
+| Flèches haut et bas | plan précédent ou suivant, dans le comparateur |
+| 1 à 9 | montrer cette image, dans le comparateur |
+| Entrée | choisir l'image montrée et passer au plan suivant, dans le comparateur |
+| C | côte à côte, dans le comparateur |
 | Échap | fermer un menu, une boîte, la vue agrandie ou la barre de création |
 | Tab | passer d'un bouton à l'autre |
 
@@ -303,17 +392,19 @@ Tout ce qui marche sur ordinateur est présent. Ce qui change :
 
 **Visible dans l'interface, marqué « À venir »** : aucun de ces éléments ne fonctionne.
 
-- Vidéo (AniSora V3.2), Transfert de mouvement, Dialogue, Bruitages, Agrandissement, Changement de style, Storyboard et Agent.
+- Vidéo (AniSora V3.2), Transfert de mouvement, Dialogue, Bruitages, Agrandissement, Changement de style et Agent.
 - **Timeline**, en haut de Générer.
 - **Canvas** : la page s'ouvre, mais ne contient qu'une annonce.
 - Le bouton **+** de la barre et « Références multiples » : partir d'une image existante.
 - Prompt négatif.
 
-**En ligne de commande seulement** : une idée en français peut devenir un storyboard, dans le terminal de la machine. Le site ne sait ni l'écrire, ni le lire, ni le modifier. Un projet créé ainsi apparaît dans la liste, et le bouton grisé Timeline donne son nombre de plans.
+**Pas encore pour les films** : voix, musique, bruitages, contrôle de qualité automatique, 1080p et montage sur une Timeline.
+
+**Dans le terminal** : les mêmes films, avec la même file. Le site montre ce que le terminal change, et l'inverse.
 
 | Commande | Effet |
 |---|---|
-| `animeforge write "IDÉE"` | écrit un storyboard |
+| `animeforge write "IDÉE"` | crée un film et écrit son storyboard, puis attend ton accord |
 | `animeforge read PROJET` | l'affiche : résumés et répliques en français, fiches en anglais |
 | `animeforge shorten PROJET PLAN N "TEXTE"` | remplace la réplique N d'un plan |
 | `animeforge split PROJET PLAN` | met la deuxième réplique d'un plan dans un nouveau plan |

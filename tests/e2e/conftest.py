@@ -55,6 +55,16 @@ def alone(tmp_path, tls):
 
 
 @pytest.fixture
+def bare(tmp_path, tls):
+    """Comme `alone`, sans aucune donnée et moteurs rapides : les essais de films."""
+    from instance import set_mode
+    (tmp_path / "films").mkdir()
+    set_mode(tmp_path / "films", "flash")
+    with start(tmp_path / "films", PORT + 1, tls, empty=True) as site:
+        yield site
+
+
+@pytest.fixture
 def open_page(browser):
     """Page connectée ; toute requête hors de l'instance ou erreur de script fait échouer le test."""
     from captures import Camera

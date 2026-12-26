@@ -4,7 +4,8 @@ import {
   SlidersHorizontal,
 } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type AnimationEvent } from "react";
-import { call, emit, events, received, seconds, type Media } from "../api";
+import { call, emit, events, many, received, seconds, type Media } from "../api";
+import { useFilms } from "../films";
 import { useStore } from "../store";
 import { PromptInput, PromptText, type PromptHandle } from "./PromptInput";
 import { Menu, Popover, reveal, Segmented, smooth, Soon } from "./ui";
@@ -21,6 +22,7 @@ export const focusBar = () => setTimeout(() => emit("focus-bar"));
 
 export function CreationBar({ compact = false, onCreated }: { compact?: boolean; onCreated?: () => void }) {
   const { studio, gpu, draft, setDraft, project, attempt, online } = useStore();
+  const { queue } = useFilms();
   const [open, setOpen] = useState(!compact);
   const [busy, setBusy] = useState(false);
   const root = useRef<HTMLDivElement>(null);
@@ -39,6 +41,9 @@ export function CreationBar({ compact = false, onCreated }: { compact?: boolean;
   const estimate = draft.count * (model.seconds?.[resolution] ?? 0) + (gpu.loaded ? 0 : model.load_seconds ?? 0);
   const englishOnly = model.languages?.join() === "en";
   const french = englishOnly && FRENCH.test(draft.prompt);
+
+  const ahead = queue.entries.length; // le temps annoncé ne compte pas les demandes déjà en file
+  const waits = queue.error ? ", file arrêtée" : queue.paused ? ", file en pause" : ahead ? `, après ${many(ahead, "demande")} en file` : "";
 
   const change = (next: boolean) => {
     before.current = root.current!.getBoundingClientRect();
@@ -101,7 +106,7 @@ export function CreationBar({ compact = false, onCreated }: { compact?: boolean;
     <button ref={line} type="button" className="compact-text" onClick={unfold}>
       {draft.prompt.trim() ? <PromptText text={draft.prompt} /> : <span className="muted">Décris l'image à créer, en anglais</span>}
     </button>
-    <button type="button" className="round-send" disabled={busy || !online} aria-label="Générer" title={`Générer, environ ${seconds(estimate)}`} onClick={submit}><ArrowUp size={19} /></button>
+    <button type="button" className="round-send" disabled={busy || !online} aria-label="Générer" title={`Générer, environ ${seconds(estimate)}${waits}`} onClick={submit}><ArrowUp size={19} /></button>
   </div>;
 
   return <div ref={root} className="creation-bar" onAnimationEnd={resized} onKeyDown={(e) => { if (compact && e.key === "Escape") fold(); }}>
@@ -110,6 +115,7 @@ export function CreationBar({ compact = false, onCreated }: { compact?: boolean;
       <PromptInput handle={input} value={draft.prompt} onChange={(prompt) => setDraft({ prompt })} onSubmit={submit} references={!!model.references}
         placeholder="Décris l'image en anglais : le cadrage, le personnage, l'action, le décor, la lumière. Tape @ pour citer un personnage." />
     </div>
+    {waits && <p className="language quiet"><Info size={13} aria-hidden />{queue.error || queue.paused ? `La ${waits.slice(2)} : tes images attendront.` : `Tes images passeront${waits.slice(1)}.`}</p>}
     {french && <p className="language" role="status"><Info size={13} aria-hidden />Ce texte semble être en français. Anima le suit mal : écris-le en anglais.</p>}
     <div className="bar-bottom">
       <div className="pills" onFocus={reveal}>
@@ -132,7 +138,7 @@ export function CreationBar({ compact = false, onCreated }: { compact?: boolean;
       <div className="bar-actions">
         <button type="button" className="icon-button" aria-label="Vider la barre" title="Vider la barre" disabled={!draft.prompt && draft.seed === null}
           onClick={() => { setDraft({ prompt: "", seed: null }); input.current?.focus(); }}><Eraser size={17} /></button>
-        <button type="button" className="button primary generate" disabled={busy || !online} title="Ctrl+Entrée" onClick={submit}>
+        <button type="button" className="button primary generate" disabled={busy || !online} title={`Ctrl+Entrée${waits}`} onClick={submit}>
           <span className="estimate">≈ {seconds(estimate)}</span>Générer</button>
       </div>
     </div>

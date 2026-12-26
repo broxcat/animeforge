@@ -2,11 +2,13 @@
 
 Un studio d'animation anime qui tourne entièrement sur ta machine, pour un usage privé. Le but : partir d'une idée et arriver à une courte scène animée, avec voix et musique, sans aucun service en ligne pendant le calcul.
 
-Le projet est en construction. Aujourd'hui, il crée de vraies images et écrit de vrais storyboards. Il ne produit pas encore de vrai film.
+Le projet est en construction. Aujourd'hui, il crée de vraies images et de vraies scènes muettes de quelques plans. Voix, musique et 1080p viendront ensuite.
 
 ![L'Accueil de l'interface](docs/captures/accueil-1440.webp)
 
 ![L'écran Générer](docs/captures/generer-1440.webp)
+
+![Le storyboard d'un film, avant validation](docs/captures/film-storyboard-1440.webp)
 
 *Interface avec un compte d'essai. Les images montrées sont les vignettes du projet, dessinées par Anima puis importées.*
 
@@ -18,13 +20,12 @@ Le projet est en construction. Aujourd'hui, il crée de vraies images et écrit 
 | Projets, bibliothèque, personnages, favoris, téléchargement | **Marche**, dans l'interface web |
 | Suppression automatique des anciennes créations | **Livrée désactivée** : à activer dans les Réglages après avoir vu la liste |
 | Compte, HTTPS, protection contre la chaleur | **Marche** |
-| Storyboard depuis une idée en français (Qwen4) | **Marche en ligne de commande**. À relire : français parfois maladroit, raccords parfois faux |
-| Images clés d'un storyboard, réunies sur une planche | **Marche avec un script**. Les personnages changent encore d'un plan à l'autre |
-| Vidéo de 5 s depuis une image (AniSora) | **Marche avec un script de mesure**. Pas encore dans l'interface ni dans la chaîne du film |
-| Film complet (`demo`, `resume`) | **Factice** : voix, images et vidéos simulées, pour éprouver la chaîne |
+| Scène muette depuis une idée (Qwen4, Anima, AniSora) | **Marche**, dans l'écran Films. Tu valides le storyboard, puis choisis une image sur trois par plan. En 832x480. Personnages et objets changent encore d'un plan à l'autre |
+| File commune, pause, reprise après une coupure | **Marche**, éprouvé en coupant un vrai rendu |
+| Film avec voix et musique (`demo`) | **Factice** : moteurs simulés, pour éprouver la chaîne complète |
 | Voix, musique, agrandissement en 1080p | Pas encore. Modèles téléchargés, jamais exécutés |
 | Bruitages, retouche d'image | Pas encore. Modèles choisis, pas téléchargés |
-| Vidéo, Timeline, Canvas et Agent dans l'interface | Pas encore : grisés « À venir » |
+| Vidéo seule, Timeline, Canvas et Agent dans l'interface | Pas encore : grisés « À venir » |
 
 ## Matériel
 
@@ -56,8 +57,10 @@ L'interface est sur `https://192.168.0.128:8443`, depuis le réseau local seulem
 Dans le container, depuis `~/animeforge` :
 
 ```
-.venv/bin/animeforge write "UNE IDÉE"             # écrire un storyboard (la carte doit être libre)
+.venv/bin/animeforge write "UNE IDÉE"             # écrire un storyboard (attend son tour dans la file)
 .venv/bin/animeforge read PROJET                  # le relire en français
+# continuer un film ; il s'arrête pour tes accords, sauf avec --auto
+.venv/bin/animeforge resume PROJET
 .venv/bin/animeforge status                       # lister les projets
 systemctl status animeforge-web comfyui           # état de l'interface et de ComfyUI
 journalctl -u animeforge-web -n 50                # derniers messages de l'interface

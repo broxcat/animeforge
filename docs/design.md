@@ -1,6 +1,6 @@
 # Design de l'interface
 
-Propriétaire : designer. Ce document décrit l'interface qui existe (AF-27, lot A). Les lots B et C le complètent avant de coder. Le mode d'emploi et les captures sont dans [utilisation.md](utilisation.md).
+Propriétaire : designer. Ce document décrit l'interface qui existe (AF-27, lot A ; Films, AF-10). Les lots B et C le complètent avant de coder. Le mode d'emploi et les captures sont dans [utilisation.md](utilisation.md).
 
 ## Principes
 
@@ -30,11 +30,13 @@ Largeurs de contrôle : 1440, 1024 et 390 px.
 | `/connexion` | Connexion | `web/src/pages/Login.tsx` |
 | `/` | Accueil | `web/src/pages/Home.tsx` |
 | `/generer` | Générer | `web/src/pages/Generate.tsx` |
+| `/films` | Films : nouveau film, file, liste | `web/src/pages/Films.tsx` |
+| `/films/{id}` | Un film, étape par étape | `web/src/pages/Film.tsx` |
 | `/ressources` | Ressources | `web/src/pages/Resources.tsx` |
 | `/canvas` | Canvas, « À venir » (lot C) | `web/src/lots/Canvas.tsx` |
 | `/compte` | Compte, depuis le menu « … » | `web/src/pages/Account.tsx` |
 
-**Barre latérale** (tous les écrans sauf Connexion) : logo, Accueil, Générer, Canvas, Ressources ; en bas, notifications (une par demande terminée, avec pastille), état de la carte graphique (Libre, Calcul, Occupée, Absente), menu « … » : compte, réglages, déconnexion. Un point signale un certificat à vérifier.
+**Barre latérale** (tous les écrans sauf Connexion) : logo, Accueil, Générer, Films, Canvas, Ressources ; en bas, notifications (une par demande d'images terminée, et une par film qui attend un accord, se termine ou se bloque, avec pastille), état de la carte graphique (Libre, Calcul, Occupée, Absente), menu « … » : compte, réglages, déconnexion. Un point signale un certificat à vérifier.
 
 **Connexion** : identifiant, mot de passe (« Afficher » ou « Masquer »), case « Rester connecté » (30 jours ; sinon 12 heures au plus, ou jusqu'à la fermeture du navigateur), décochée au départ.
 - Le bouton reste actif quand un champ est vide : un gestionnaire de mots de passe peut remplir les champs sans prévenir la page. Un champ vide est signalé à l'envoi ; ici comme dans Compte, l'erreur d'un champ disparaît dès qu'on y écrit.
@@ -61,6 +63,39 @@ Largeurs de contrôle : 1440, 1024 et 390 px.
 - Cadrage : « Rempli » recadre les images en largeur et les carrées ; une image en hauteur est toujours montrée entière, sur le fond neutre de la tuile (décision de Lucas). « Image entière » ne recadre rien. Même règle dans Ressources. Le mur de l'Accueil donne à chaque tuile le format de son image et ne recadre rien. Les couvertures de projet, les portraits et les miniatures restent recadrés : ce sont des repères, pas l'image.
 - Liste : une création par bloc, image et détails côte à côte, rail de miniatures à droite. Barre de création ouverte au-dessus de 1240 px ; à 1240 px et moins, elle est sur une ligne comme en grille, pour ne pas cacher la création relue.
 - Lancer une création efface la recherche et les filtres, pour qu'elle soit visible.
+
+**Films** : barre « nouveau film » en haut (idée en français, durée, arrêts), file d'attente si elle n'est pas vide, puis les films en cartes, filtrés par « Tous », « À toi », « Terminés » et une recherche.
+- Un film n'apparaît pas dans les projets de Générer, ni dans « Déplacer vers », tant qu'il ne contient aucune image de Générer : deux mots, deux endroits.
+- « Sans arrêt » dit toujours sa contrepartie : la première image réussie est prise, sans contrôle de qualité.
+
+**Un film** : bande haute (retour, nom, étapes, file, menu), contenu de l'étape, **barre du film** en bas.
+- Étapes : Storyboard, Images, Vidéos, Film. Une étape faite porte une coche, celle en cours un signe qui tourne, celle qui attend Lucas un point d'accent. Une étape sans contenu est grisée. La page suit le film quand il avance, sauf si une boîte est ouverte ou si une autre étape est relue.
+- Barre du film : toujours visible, à la place de la barre de création. Elle dit où on en est, ce qui est attendu, le temps restant (« environ »), et porte **la seule action principale** de l'écran. Pause et annulation sont à côté.
+
+| Situation | Titre de la barre | Action principale |
+|---|---|---|
+| en file | « En file », rang, attente estimée | aucune |
+| calcul | étape, n sur m, pas, temps écoulé | images : « Choisir » s'il en reste ; sinon aucune |
+| storyboard écrit | « Relis le storyboard » | « Valider et lancer les images » |
+| images prêtes, choix à faire | « n images à choisir » | « Choisir les images » |
+| images choisies | « Toutes les images sont choisies » | « Valider et lancer les vidéos » |
+| film monté | « Ton film est prêt » | « Télécharger » |
+| choix changés depuis | « Le film ne suit plus tes choix » | « Refaire le film » |
+| plan en échec | cause | « Réessayer » |
+| pause du film, de la file | « En pause » | « Reprendre », « Reprendre la file » |
+| carte prise ailleurs | phrase du serveur, « rien n'est perdu » | aucune : la file réessaie seule |
+| panne générale | phrase du serveur | « Relancer la file » |
+| annulé | « Film annulé » | « Reprendre » |
+
+- **Storyboard** : titre et idée, plans à gauche, fiches à droite (dessous à 1240 px et moins). Un plan montre d'abord le français : résumé, répliques, durée. Les textes anglais envoyés aux modèles sont repliés dessous. Corriger, réécrire et supprimer passent par une boîte.
+- **Dire avant d'écarter** : quand une correction écarte des prises, la même boîte montre la liste, plan par plan, et demande de confirmer. Les textes saisis restent si on revient en arrière. Rien n'est effacé, et la boîte le dit.
+- **Boîtes de correction** : seuls les champs touchés sont envoyés, les autres suivent ce qui change ailleurs. Si un champ touché a aussi changé ailleurs, la boîte le dit et demande un second « Enregistrer ». Un texte trop long pour sa limite est refusé avec la raison, jamais coupé.
+- **Images** : une rangée par plan, ses images côte à côte, la choisie entourée et cochée. Cliquer ouvre le comparateur.
+- **Comparateur** (plein écran) : la liste des plans avec ce qui reste à choisir, une grande image, les candidates dessous. Les images se remplacent au même endroit, sans fondu, pour voir les différences. Flèches gauche et droite : image. Haut et bas : plan. Chiffres : image directe. Entrée : choisir et passer au prochain plan sans choix. C : côte à côte. Échap : fermer. Le dernier choix fait n'approuve rien : le bouton de validation apparaît, sans prendre le focus. Le choix s'affiche et le plan suivant arrive sans attendre le serveur ; un refus ramène au plan, avec le message. Un double clic ne choisit qu'un plan.
+- **Vidéos** : une carte par plan, lecture sur place, prises dessous, refaire, choisir, détails. **Film** : lecteur, montages précédents. Lecteur : l'image et un seul bouton de lecture ; les commandes du navigateur arrivent à la lecture. Une vidéo refaite s'affiche dans sa carte dès qu'elle arrive, avec « Choisir cette vidéo » ; la page reste sur Vidéos.
+- **Détails d'une prise** : texte envoyé, graine, modèle, réglages, temps de calcul, durée, et pourquoi elle est écartée.
+- **File** : dans Films et, partout ailleurs, dans une boîte ouverte depuis la carte graphique ou un film. Monter, descendre, pause, annulation, au clavier aussi. Deux phrases fixes : un nouvel ordre vaut à la fin de l'étape en cours ; une pause laisse finir le calcul en cours. Une demande placée avant l'étape commencée d'une autre dit quand elle commencera (`holding`). Le focus suit la demande déplacée. Dans Générer, si la file est arrêtée, en pause ou si la carte est prise alors que des demandes attendent, un encart en haut de la grille donne la phrase du serveur, avec « Relancer la file » (panne) ou « Reprendre la file » (pause) ; les tuiles disent « File arrêtée », « File en pause » ou « Carte occupée, la file réessaie ». Une demande d'images porte le début de son texte, personnages cités par leur nom.
+- Tant qu'il n'y a ni voix ni musique, le film est dit « muet » là où les répliques se lisent et là où il se regarde.
 
 **Vue agrandie** : image (sa vignette en attendant l'original), puis détails, favori, téléchargement, menu. Actions : Varier (dé, nouvelle graine), Refaire avec la même graine (flèches en rond), Modifier (garde la graine), Réutiliser (graine au hasard). Ces mots et ces icônes sont les mêmes partout. Flèches gauche et droite pour changer d'image, y compris au-delà de la page chargée.
 
@@ -100,7 +135,7 @@ Toutes dans `web/src/styles/variables.css`, seule source. Une valeur absente s'y
 | Petits éléments (signes, boutons, miniatures) | `--z-12`, `16`, `20`, `28`, `32`, `36`, `40`, `48`, `64`, `96` ; `--control` 34 px (40 px sur téléphone) |
 | Largeurs des panneaux | `--pop-sm`, `--pop-md`, `--pop-lg` (choisies par `width` de `Popover`), `--dialog`, `--dialog-wide`, `--toast`, `--login`, `--drawer` ; `--account` 1040 px, largeur de la page Compte, pour que les lignes restent lisibles |
 | Hauteurs qui défilent | `--box-sm`, `--box-md`, `--pop-max` |
-| Mise en page | `--sidebar`, `--nav-mobile`, `--panel`, `--details`, `--rail`, `--bar`, `--bar-compact`, `--band`, `--top` (hauteur réelle de la bande haute), `--shelf`, `--shelf-tool`, `--resume-min`, `--resume-max`, `--card-min`, `--character-min` ; `--dock` et `--dock-open`, place laissée sous la page pour la barre de création |
+| Mise en page | `--sidebar`, `--nav-mobile`, `--panel`, `--details`, `--rail`, `--bar`, `--bar-compact`, `--band`, `--top` (hauteur réelle de la bande haute), `--shelf`, `--shelf-tool`, `--resume-min`, `--resume-max`, `--card-min`, `--character-min` ; `--dock` et `--dock-open`, place laissée sous la page pour la barre de création ou la barre du film ; `--compare-rail` 210 px, liste des plans du comparateur ; `--shot-meta` 250 px, texte d'un plan à côté de ses images |
 | Mouvement | `--speed` 170 ms, `--ease` ; `--turn` et `--breath`, attentes en boucle |
 | Ombre | `--shadow` |
 
@@ -137,6 +172,12 @@ Icônes : tailles données à Lucide, de 13 à 28 px selon le bouton.
 | `PasswordField` | `Access.tsx` | masqué, affiché, en erreur, Verr. Maj |
 | `Login` | `Login.tsx` | page ou par-dessus l'app ; vide, en cours, refusé, trop d'essais, serveur injoignable |
 | `CharacterDialog` | `CharacterDialog.tsx` | nouveau, modification, avec ou sans portrait |
+| `FilmsProvider`, `useFilms` | `films.tsx` | films et file tenus à jour en direct ; chargement, erreur |
+| `Queue`, `QueueDialog` | `Queue.tsx` | vide, en cours, en pause, carte occupée, panne générale, un ordre refusé car la file a changé |
+| `FilmBar` | `FilmBar.tsx` | les situations du tableau ci-dessus |
+| `Storyboard`, `ShotDialog`, `SheetDialog` | `Storyboard.tsx` | en écriture, écrit, plan en réécriture, avertissement, confirmation de ce qui est écarté |
+| `Picks`, `Compare` | `Picks.tsx` | place vide, en calcul, à choisir, choisie, en échec, écartée ; une par une ou côte à côte |
+| `Clips`, `FinalFilm`, `TakeDialog` | `Clips.tsx` | pas encore de vidéo, en calcul, prise choisie ou non, écartée, film périmé |
 
 ## États obligatoires d'un écran
 

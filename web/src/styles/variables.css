@@ -74,6 +74,8 @@
   --panel: 230px;
   --details: 340px;
   --rail: 46px;
+  --compare-rail: 210px;    /* plans du comparateur */
+  --shot-meta: 250px;       /* texte d'un plan, à côté de ses images */
   --bar: 850px;
   --bar-compact: 700px;
   --band: 60px; --top: var(--band);           /* bande haute de Générer, et sa hauteur réelle : deux rangées sur téléphone */

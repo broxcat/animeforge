@@ -39,13 +39,46 @@ def test_page_fermee(alone, open_page):
     expect(other.page.locator(".tile-open")).to_have_count(4, timeout=30000)
 
 
-@pytest.mark.parametrize("mode, text", [("comfy", "Le moteur d'images est arrêté"), ("vram", "La carte graphique est occupée"),
-                                        ("lost", "La carte graphique ne répond plus"), ("error", "n'a pas pu être créée")])
-def test_moteur_en_panne(alone, open_page, mode, text):
+def restart_queue(c, text, repair):
+    """Panne générale (AF-10) : rien n'échoue, la file s'arrête et le dit ; « Relancer la file » reprend tout."""
+    page = c.page
+    expect(page.locator(".pending", has_text="File arrêtée")).to_have_count(4, timeout=30000)
+    expect(page.locator(".pending.failed")).to_have_count(0)
+    page.locator("button[aria-label^='Carte graphique']").click()
+    page.get_by_role("button", name="Voir la file").click()
+    notice = page.get_by_role("dialog").get_by_role("alert")
+    expect(notice).to_contain_text(text)
+    repair()
+    notice.get_by_role("button", name="Relancer la file").click()
+    page.keyboard.press("Escape")
+    expect(page.locator(".tile-open")).to_have_count(4, timeout=30000)
+
+
+@pytest.mark.parametrize("mode, text", [("comfy", "Le moteur d'images est arrêté"), ("lost", "La carte graphique ne répond plus")])
+def test_panne_generale(alone, open_page, mode, text):
     c = open_page(alone)
     alone.mode(mode)
     launch(c)
-    expect(c.page.locator(".pending.failed", has_text=text)).to_have_count(4, timeout=15000)
+    restart_queue(c, text, lambda: alone.mode("fast"))
+
+
+def test_carte_occupee(alone, open_page):
+    """Un autre programme tient la carte : la file attend et repart seule, sans aucun clic."""
+    c = open_page(alone)
+    alone.occupy(24_000_000_000)
+    launch(c)
+    expect(c.page.locator(".pending", has_text="Carte occupée, la file réessaie").first).to_be_visible(timeout=15000)
+    c.page.wait_for_timeout(2500)
+    expect(c.page.locator(".pending.failed")).to_have_count(0)
+    alone.occupy(0)
+    expect(c.page.locator(".tile-open")).to_have_count(4, timeout=30000)
+
+
+def test_erreur_d_une_image(alone, open_page):
+    c = open_page(alone)
+    alone.mode("error")
+    launch(c)
+    expect(c.page.locator(".pending.failed", has_text="n'a pas pu être créée")).to_have_count(4, timeout=15000)
     alone.mode("fast")
     for _ in range(4):
         c.page.get_by_role("button", name="Réessayer").first.click()
@@ -59,9 +92,9 @@ def test_verrou_pris(alone, open_page):
         fcntl.flock(lock, fcntl.LOCK_EX)
         expect(c.page.locator(".gpu")).to_contain_text("Occupée")
         launch(c)
-        expect(c.page.locator(".pending.failed", has_text="lancé dans le terminal")).to_have_count(4)
-    c.page.get_by_role("button", name="Réessayer").first.click()
-    expect(c.page.locator(".tile-open")).to_have_count(1, timeout=30000)
+        expect(c.page.locator(".pending", has_text="Carte occupée, la file réessaie").first).to_be_visible(timeout=15000)
+        expect(c.page.locator(".pending.failed")).to_have_count(0)
+    expect(c.page.locator(".tile-open")).to_have_count(4, timeout=30000)
 
 
 def test_annuler(alone, open_page):

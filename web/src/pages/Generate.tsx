@@ -1,3 +1,5 @@
+import { QueueNotice } from "../components/Queue";
+import { useFilms } from "../films";
 import {
   Clapperboard, Ellipsis, Pin, PinOff, Funnel, Images, LayoutGrid, LayoutList, PanelLeft, Pencil, Plus, Search, SlidersVertical, Trash2, Upload, X, Download, Quote,
 } from "lucide-react";
@@ -24,6 +26,7 @@ export function Generate() {
   const [open, setOpen] = useState<string | null>(null);
   const q = useDeferredValue(search.trim());
   const list = useMedia({ project: project.id, q, sort: display.sort, ...filters });
+  const { queue } = useFilms();
   const actions = useMediaActions({ reused: () => setOpen(null), redone: () => { if (!open) window.scrollTo({ top: 0, behavior: smooth() }); } });
   const filtered = !!q || Object.values(filters).some(Boolean);
   const isList = display.view === "list";
@@ -48,6 +51,7 @@ export function Generate() {
       </div>
     </div>
     <div className="generate-body">
+      {(queue.error || queue.entries.length > 0) && <QueueNotice resume />}
       {list.error && !list.items.length ? <Failure text={list.error} retry={list.reload} /> : list.loading ? <Loading list={isList} className={cx("grid", display.size)} />
         : !list.items.length ? filtered ? <Empty icon={Search} title="Aucun résultat" text="Aucune image de ce projet ne correspond.">
           <button type="button" className="button" onClick={() => { setSearch(""); setFilters({}); }}>Tout afficher</button></Empty>
@@ -138,7 +142,7 @@ function ProjectPanel() {
     {dialog?.kind === "rename" && target && <NameDialog title="Renommer le projet" action="Renommer" initial={target.name} onClose={close} onSave={async (name) => {
       const made = await call("PATCH", `projects/${target.id}`, { name }); await reloadProjects(); return made; }} />}
     {dialog?.kind === "delete" && target && <Confirm title={`Supprimer « ${target.name} » ?`} action="Supprimer le projet" onClose={close}
-      text={`${target.count ? `Ses ${target.count} éléments sont effacés du disque` : "Le projet est effacé"}${target.shots ? ", ainsi que son film rendu dans le terminal" : ""}. Cette action est définitive.`}
+      text={`${target.count ? `Ses ${target.count} éléments sont effacés du disque` : "Le projet est effacé"}${target.film ? ", ainsi que son film et toutes ses prises" : target.shots ? ", ainsi que son film rendu dans le terminal" : ""}. Cette action est définitive.`}
       onConfirm={() => attempt(async () => { await call("DELETE", `projects/${target.id}`); if (target.id === project.id) setProject("defaut"); await reloadProjects(); })} />}
   </>;
 }

@@ -1,14 +1,17 @@
-import { Bell, CircleCheck, CircleUserRound, Cpu, Ellipsis, Folder, House, LogOut, Settings, TriangleAlert, WandSparkles, Workflow } from "lucide-react";
+import { Bell, CircleCheck, Clapperboard, Eye, ListOrdered, CircleUserRound, Cpu, Ellipsis, Folder, House, LogOut, Settings, TriangleAlert, WandSparkles, Workflow } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { go as size, seconds, thumbUrl, titleOf, type Media } from "../api";
+import { go as size, many, seconds, takeThumb, thumbUrl, titleOf, type Media } from "../api";
 import { go, usePath, type Path } from "../router";
 import { events } from "../api";
 import { CleanupSettings } from "./Cleanup";
-import { useMedia, useSaved, useStore } from "../store";
+import { label as filmLabel, nameOf, useFilms } from "../films";
+import { useBelow, useMedia, useSaved, useStore } from "../store";
+import { QueueDialog } from "./Queue";
 import { cx, Dialog, Menu, Popover, Segmented } from "./ui";
 
 const PAGES: { path: Path; label: string; icon: typeof House }[] = [
   { path: "/", label: "Accueil", icon: House }, { path: "/generer", label: "Générer", icon: WandSparkles },
+  { path: "/films", label: "Films", icon: Clapperboard },
   { path: "/canvas", label: "Canvas", icon: Workflow }, { path: "/ressources", label: "Ressources", icon: Folder },
 ];
 
@@ -16,6 +19,7 @@ export function Sidebar() {
   const path = usePath();
   const { signOut, certificate, cleanup } = useStore();
   const [settings, setSettings] = useState(false);
+  const phone = useBelow(760); // Canvas, « À venir », laisse sa place sur téléphone : il est dans le menu
   useEffect(() => { // « Voir », depuis l'alerte du nettoyage
     const open = () => setSettings(true);
     events.addEventListener("settings", open);
@@ -23,7 +27,7 @@ export function Sidebar() {
   }, []);
   return <nav className="sidebar" aria-label="Navigation">
     <a href="/" className="logo" aria-label="AnimeForge, accueil" onClick={(e) => { e.preventDefault(); go("/"); }}><img src="/logo.svg" alt="" width={30} height={30} /></a>
-    <div className="nav">{PAGES.map((p) => <a key={p.path} href={p.path} className="nav-item" aria-current={path === p.path ? "page" : undefined}
+    <div className="nav">{PAGES.filter((p) => !phone || p.path !== "/canvas").map((p) => <a key={p.path} href={p.path} className="nav-item" aria-current={path === p.path || p.path === "/films" && path.startsWith("/films/") ? "page" : undefined}
       onClick={(e) => { if (e.ctrlKey || e.metaKey) return; e.preventDefault(); go(p.path); }}>
       <p.icon size={21} strokeWidth={1.8} aria-hidden /><span>{p.label}</span></a>)}</div>
     <div className="nav-bottom">
@@ -34,6 +38,7 @@ export function Sidebar() {
         {(close) => <Menu label="Compte, réglages et déconnexion" close={close} items={[
           { id: "account", label: "Compte", icon: CircleUserRound, note: certificate?.error ? "Certificat à vérifier" : undefined, run: () => go("/compte") },
           { id: "settings", label: "Réglages", icon: Settings, note: cleanup?.suspended ? "Nettoyage arrêté par prudence" : undefined, run: () => setSettings(true) },
+          phone && { id: "canvas", label: "Canvas", icon: Workflow, note: "À venir", run: () => go("/canvas") },
           { id: "out", label: "Se déconnecter", icon: LogOut, run: signOut }]} />}
       </Popover>
     </div>
@@ -53,13 +58,21 @@ function Notifications() {
       .map((g) => ({ first: g.find((m) => m.status === "done") ?? g[0], count: g.length, failed: g.filter((m) => m.status === "failed"), at: Math.max(...g.map((m) => m.finished!)) }))
       .sort((a, b) => b.at - a.at).slice(0, 12);
   }, [items]);
-  const fresh = groups.filter((g) => g.at > seen).length;
+  const { films } = useFilms();
+  const news = useMemo(() => [
+    ...groups.map((g) => ({ id: g.first.batch, at: g.at, group: g, film: undefined })),
+    ...films.filter((f) => ["waiting", "done", "blocked"].includes(f.state)).map((f) => ({ id: f.id, at: f.since ?? f.updated, group: undefined, film: f })),
+  ].sort((a, b) => b.at - a.at).slice(0, 12), [groups, films]);
+  const fresh = news.filter((n) => n.at > seen).length;
   return <Popover side="right" className="nav-icon" label={fresh ? `Notifications, ${fresh} nouvelles` : "Notifications"} width="lg"
     button={<><Bell size={20} aria-hidden />{fresh > 0 && <b className="badge">{fresh}</b>}</>}>
-    {(close) => <Seen mark={() => setSeen(groups[0]?.at ?? seen)}>
+    {(close) => <Seen mark={() => setSeen(news[0]?.at ?? seen)}>
       <h3>Notifications</h3>
-      {!groups.length && <p className="muted">Rien pour l'instant. Tes créations terminées s'afficheront ici.</p>}
-      {groups.map((g) => <button key={g.first.batch} type="button" className="menu-item" onClick={() => { close(); setProject(g.first.project); go("/generer"); }}>
+      {!news.length && <p className="muted">Rien pour l'instant. Tes créations terminées et tes films à valider s'afficheront ici.</p>}
+      {news.map(({ id, film: f, group: g }) => f ? <button key={id} type="button" className="menu-item" onClick={() => { close(); go(`/films/${f.id}`); }}>
+        {f.state === "blocked" ? <TriangleAlert size={18} className="bad" aria-hidden /> : f.cover ?? f.film ? <img className="portrait" src={takeThumb((f.cover ?? f.film)!)} alt="" /> : <i className="portrait" aria-hidden><Clapperboard size={15} /></i>}
+        <span className="menu-text">{f.state === "done" ? f.stale ? "Film à refaire" : "Film terminé" : f.state === "blocked" ? "Film arrêté" : filmLabel(f).text}<small>{f.state === "blocked" ? f.error ?? nameOf(f) : nameOf(f)}</small></span>
+        {f.state === "done" && !f.stale ? <CircleCheck size={15} className="good" aria-hidden /> : f.state !== "blocked" && <Eye size={15} className="you" aria-hidden />}</button> : g && <button key={id} type="button" className="menu-item" onClick={() => { close(); setProject(g.first.project); go("/generer"); }}>
         {g.first.status === "done" ? <img className="portrait" src={thumbUrl(g.first.id)} alt="" /> : <TriangleAlert size={18} className="bad" aria-hidden />}
         <span className="menu-text">{g.failed.length ? `${g.failed.length} création${g.failed.length > 1 ? "s" : ""} en échec` : g.count > 1 ? `${g.count} images prêtes` : "Image prête"}
           <small>{g.failed[0]?.error ?? titleOf(g.first)}</small></span>
@@ -83,19 +96,25 @@ function GpuState() {
   const label = gpu.used === null ? "Absente" : gpuLabel(gpu);
   const part = gpu.used !== null && gpu.total ? Math.min(1, gpu.used / gpu.total) : 0;
   const model = studio.models.find((m) => m.available)!;
-  return <Popover side="right" className={cx("gpu", gpu.working && "busy")}
+  const { queue, films } = useFilms();
+  const [showing, setShowing] = useState(false);
+  const film = films.find((f) => f.state === "running");
+  return <><Popover side="right" className={cx("gpu", gpu.working && "busy")}
     label={`Carte graphique : ${label}${gpu.used === null ? "" : `, ${size(gpu.used)} utilisés`}`}
     button={<><svg viewBox="0 0 36 36" aria-hidden><circle cx="18" cy="18" r="15.5" /><circle cx="18" cy="18" r="15.5" pathLength={100} strokeDasharray={`${part * 100} 100`} /></svg>
       <Cpu size={15} aria-hidden /><span>{gpu.used === null ? "–" : size(gpu.used)}</span><small>{label}</small></>}>
-    {() => <div className="gpu-details"><h3>Carte graphique</h3>
+    {(close) => <div className="gpu-details"><h3>Carte graphique</h3>
       {gpu.used === null ? <p className="muted">La carte ne répond pas. Redémarre le container.</p> : <>
         <div className="progress"><i style={{ width: `${part * 100}%` }} /></div>
         <p><b>{size(gpu.used)}</b> utilisés sur {size(gpu.total!)}</p>
-        <p className="muted">{gpu.working ? "Une création est en cours." : gpu.external ? "Un rendu lancé dans le terminal utilise la carte."
-          : gpu.short ? "Un autre programme occupe la carte. Éteins le container Ollama avant de lancer une création."
+        <p className="muted">{gpu.working ? film ? `Film « ${nameOf(film)} » : ${filmLabel(film).text}.` : "Une création est en cours." : gpu.external ? "Un rendu lancé dans le terminal utilise la carte."
+          : gpu.short ? "Un autre programme occupe la carte. La file attend et réessaie seule. Pour aller plus vite, éteins le container Ollama."
           : gpu.loaded ? `${model.name} est prêt. Il est déchargé après 5 minutes sans demande.` : `Aucun modèle chargé. La prochaine création prendra environ ${seconds(model.load_seconds ?? 0)} de plus.`}</p></>}
+      <h3>File d'attente</h3>
+      <p>{queue.error ? "Arrêtée par une panne" : queue.paused ? "En pause" : queue.entries.length ? "" : "Rien en attente"}{queue.entries.length > 0 && `${queue.error || queue.paused ? ", " : ""}${many(queue.entries.length, "demande")}`}</p>
+      <button type="button" className="button small" onClick={() => { close(); setShowing(true); }}><ListOrdered size={14} aria-hidden />Voir la file</button>
     </div>}
-  </Popover>;
+  </Popover>{showing && <QueueDialog onClose={() => setShowing(false)} />}</>;
 }
 
 function SettingsDialog({ onClose }: { onClose: () => void }) {

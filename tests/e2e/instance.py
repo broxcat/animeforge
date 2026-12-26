@@ -10,6 +10,14 @@ Le fichier DOSSIER/mode décide de ce que fait le moteur, à chaque pas :
     hold           s'arrête au pas 5           comfy    ComfyUI arrêté
     vram           carte prise                 lost     carte perdue        error  erreur inconnue
     burn           chaque calcul monte à 111 °C, la carte refroidit pendant l'attente
+    flash          huit pas presque immédiats, pour les longs parcours
+Un mode peut ne viser qu'une étape, ou un plan : « hold:video », « error:image:p2 ». Ailleurs, le moteur va vite (flash).
+DOSSIER/calculs.jsonl : chaque chargement et chaque calcul des moteurs (Qwen4, Anima et AniSora simulés), écrit aussitôt.
+DOSSIER/externe : octets pris sur la carte par un programme extérieur.
+DOSSIER/tue : « moment étape plan » ; le serveur se tue (SIGKILL) à ce moment, une seule fois. Moments : load (étape
+seule, avant de charger), milieu (pas 5), apres (fichier écrit, pas encore enregistré), montage (sans étape ni plan).
+DOSSIER/plans : nombre de plans du prochain storyboard (3 sans ce fichier) ; « 10 long » remplit chaque texte au plus long.
+DOSSIER/identique : une réécriture de plan rend le même texte ; sinon l'action change.
 DOSSIER/chaleur : point chaud lu par la vraie protection thermique (50 °C sans ce fichier). Un petit processus d'essai
 tient la place de ComfyUI et peut être tué ; DOSSIER/coupes.txt le note. La pause vient après 2 s au lieu de 30,
 la reprise après 3 s de suite sous 70 °C au lieu de 30 (`ANIMEFORGE_E2E_COOL`, en secondes).
@@ -33,6 +41,7 @@ import sqlite3
 import ssl
 import subprocess
 import sys
+import threading
 import time
 from contextlib import closing, contextmanager, suppress
 from pathlib import Path
@@ -77,9 +86,11 @@ ERROR = ("Le moteur d'images est arrêté. Lance « sudo systemctl restart comfy
 RATIOS = ["16:9"] * 5 + ["9:16", "1:1", "4:3", "3:4", "21:9", "2:3"]
 
 
-def settings(folder: Path):
+def settings(folder: Path, **more):
     from animeforge.config import Settings
-    return Settings(projects_dir=folder / "projets", gpu_lock=folder / "gpu.lock",
+    if "busy_retry" in Settings.__dataclass_fields__:  # carte prise : nouvel essai toutes les 30 s en vrai
+        more["busy_retry"] = float(os.environ.get("ANIMEFORGE_E2E_RETRY", 1))
+    return Settings(**more, projects_dir=folder / "projets", gpu_lock=folder / "gpu.lock",
                     config_dir=folder / "acces", comfy_url="http://127.0.0.1:9",
                     idle_seconds=float(os.environ.get("ANIMEFORGE_E2E_IDLE", 300)))
 
@@ -87,8 +98,10 @@ def settings(folder: Path):
 def set_vram(folder: Path, used: int):
     device = folder / "device"
     device.mkdir(exist_ok=True)
-    (device / "mem_info_vram_total").write_text(str(TOTAL))
-    (device / "mem_info_vram_used").write_text(str(used))
+    for name, value in (("total", TOTAL), ("used", used)):  # jamais lu à moitié écrit : le serveur et l'essai écrivent tous deux
+        part = device / f"{name}.{os.getpid()}.{threading.get_ident()}"
+        part.write_text(str(value))
+        part.rename(device / f"mem_info_vram_{name}")
 
 
 def set_mode(folder: Path, mode: str):
@@ -171,7 +184,7 @@ class Journal:
         await self.app(scope, receive, noted if scope["type"] == "http" else send)
 
 
-def serve(config, engine, device: Path, port: int):
+def serve(config, engines, device: Path, port: int):
     """Comme `animeforge serve` (cli.serve_web), avec un moteur piloté."""
     import asyncio
     import logging
@@ -183,7 +196,7 @@ def serve(config, engine, device: Path, port: int):
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s %(message)s")
     certificates = Certificates(config.tls_dir, config.address, config.name)
     certificates.renew_if_due()
-    app = create_app(config, engine, Accounts(config.config_dir), device=device, certificates=certificates)
+    app = create_app(config, engines, Accounts(config.config_dir), device=device, certificates=certificates)
     app.add_middleware(Journal, path=device.parent / "requetes.txt")
     asyncio.run(server.run(app, certificates, "0.0.0.0", port, port - 363, config.names,
                            interval=float(os.environ.get("ANIMEFORGE_E2E_RENEW", 86400))))
@@ -299,77 +312,192 @@ class Heat:
         return {"junction": self.junction()}
 
 
-def engine(folder: Path):
+def armed(folder: Path, *wanted: str) -> bool:
+    """Vrai une seule fois, si DOSSIER/tue désigne ce moment."""
+    try:
+        found = (folder / "tue").read_text().split()
+    except OSError:
+        return False
+    if found != [w for w in wanted if w]:
+        return False
+    (folder / "tue").unlink()
+    return True
+
+
+def die():
+    os.kill(os.getpid(), signal.SIGKILL)
+
+
+def die_in_montage(folder: Path):
+    """Coupure pendant le montage du film : un fichier incomplet reste sur le disque."""
+    from animeforge import montage
+    real = montage.ffmpeg
+
+    def cut(*args):
+        if armed(folder, "montage"):
+            Path(args[-1]).write_bytes(b"incomplet")
+            die()
+        return real(*args)
+    montage.ffmpeg = cut
+
+
+def longer(text: str, count: str, size: str = "") -> str:
+    """La scène simulée étendue à `count` plans : p1, p2... Avec `long`, les textes approchent les limites du schéma."""
+    board = json.loads(text)
+    shots = [{**board["shots"][n % 3], "id": f"p{n + 1}"} for n in range(int(count))]
+    for number, shot in enumerate(shots, 1):
+        shot["summary"] = f"Plan {number}. {shot['summary']}"
+        if size:
+            shot["summary"] = (shot["summary"] + " " + "Le vent se lève sur la ville endormie et les tuiles brillent encore de pluie. " * 9)[:SUMMARY].rstrip()
+            shot["lines"] = [{**line, "text": (line["text"] + " Je ne pensais pas te revoir ici, si tard.")[:60]} for line in shot["lines"][:1]]
+            shot["action"] += ", " + "with the old tiled rooftops far behind and warm light on the edges of every roof, " * 2 + "at dusk"
+    if size:
+        board["characters"][0]["name"] = "Mika-Alexandrine de la Tour"
+        board["characters"][0]["role"] = ("Une lycéenne qui attendait son ami depuis des années sur le même toit, chaque soir. " * 3)[:195].rstrip()
+    return json.dumps({**board, "shots": shots}, ensure_ascii=False)
+
+
+SUMMARY = 300
+
+
+def engines(folder: Path):
+    """Qwen4, Anima et AniSora simulés, pilotés par les fichiers du dossier d'essai."""
     from animeforge import thermal
     from animeforge.comfy import ComfyDown
-    from animeforge.engines.base import Cancelled, GpuLost
-    from animeforge.engines.fake import FakeImage
+    from animeforge.engines.base import Cancelled, Engines, GpuLost
+    from animeforge.engines.fake import FakeCard, FakeImage, FakeLLM, FakeVideo, Scenario
     from animeforge.vram import VramShortage
 
     guard = thermal._guard = thermal.Guard(Heat(folder), thermal.Limits(hot_seconds=2, cool_seconds=COOL))
     heat = guard.sensors.file
 
-    class Piloted(FakeImage):
-        needed = 8_000_000_000
-        process = None
-
-        def run(self, job):
-            """Le calcul passe par la vraie protection, comme avec Comfy.unit."""
-            def aim():
-                if not self.process or self.process.poll() is not None:
-                    self.process = subprocess.Popen(["setpriv", "--pdeathsig", "KILL", "sleep", "3600"])
-                return lambda: self.process.pid if self.process.poll() is None else None
-
-            def restart(cancelled):
-                with open(folder / "coupes.txt", "a") as file:
-                    file.write(f"{self.process.wait(5)}\n")
-
-            def paused(cause, degrees):
-                if cause and self.mode() == "burn":
-                    heat.write_text("60")
-                job.paused(cause, degrees)
-            return guard.unit(lambda: super(Piloted, self).run(job), aim, restart, job.cancelled, paused)
-
-        def mode(self):
+    class Card(FakeCard):
+        @property
+        def external(self):
             try:
-                return (folder / "mode").read_text().strip()
-            except OSError:
-                return "fast"
+                return int((folder / "externe").read_text())
+            except (OSError, ValueError):
+                return 0
 
-        def fail(self):
-            problem = {"comfy": ComfyDown("arrêté"), "vram": VramShortage("prise"), "lost": GpuLost("perdue"),
-                       "error": RuntimeError("essai")}.get(self.mode())
-            if problem:
-                raise problem
+        @external.setter
+        def external(self, value):
+            pass
 
-        def load(self):
-            self.fail()
-            time.sleep(.4)
-            set_vram(folder, 7_400_000_000)
-            super().load()
+    scenario = Scenario(card=Card())
 
-        def unload(self):
-            set_vram(folder, 600_000_000)
-            super().unload()
+    def note(event: str, engine, job=None, **more):
+        line = {"event": event, "pid": os.getpid(), "model": engine.model, "used": scenario.card.usage().used, "external": scenario.card.external, **more}
+        if job:
+            line |= {"step": job.step, "shot": job.shot, "seed": job.seed, "prompt": job.prompt, "out": str(job.out or "")}
+        with suppress(OSError), open(folder / "calculs.jsonl", "a") as file:  # essai du disque plein
+            file.write(json.dumps(line, ensure_ascii=False) + "\n")
 
-        def produce(self, job):
-            for value in range(1, 9):
+    def piloted(base, step: str, held: int):
+        class Piloted(base):
+            needed = size = held
+            process = None
+
+            def run(self, job):
+                """Le calcul passe par la vraie protection, comme avec Comfy.unit."""
+                def aim():
+                    if not self.process or self.process.poll() is not None:
+                        self.process = subprocess.Popen(["setpriv", "--pdeathsig", "KILL", "sleep", "3600"])
+                    return lambda: self.process.pid if self.process.poll() is None else None
+
+                def restart(cancelled):
+                    with open(folder / "coupes.txt", "a") as file:
+                        file.write(f"{self.process.wait(5)}\n")
+
+                def paused(cause, degrees):
+                    if cause and self.mode(job) == "burn":
+                        heat.write_text("60")
+                    job.paused and job.paused(cause, degrees)
+                return guard.unit(lambda: super(Piloted, self).run(job), aim, restart, job.cancelled, paused)
+
+            def mode(self, job=None):
+                """Le mode voulu pour ce calcul ; « nom:étape:plan » ne vise que ceux-là."""
+                try:
+                    name, *target = (folder / "mode").read_text().strip().split(":")
+                except (OSError, ValueError):
+                    return "fast"
+                here = [job.step, job.shot] if job else [step]
+                return name if all(a == b for a, b in zip(target, here)) and len(target) <= len(here) else "flash"
+
+            def fail(self, job=None):
+                problem = {"comfy": ComfyDown("arrêté"), "vram": VramShortage("prise"), "lost": GpuLost("perdue"),
+                           "error": RuntimeError("essai")}.get(self.mode(job))
+                if problem:
+                    raise problem
+
+            def load(self):
+                armed(folder, "load", step) and die()
+                self.fail()
+                time.sleep(.4 if self.mode() != "flash" else .02)
+                before = scenario.card.usage()
+                super().load()
+                set_vram(folder, 600_000_000 + scenario.card.usage().used)
+                note("load", self, held_before=before.used - before.external)
+
+            def unload(self):
+                was = self.loaded
+                super().unload()
+                set_vram(folder, 600_000_000 + scenario.card.usage().used)
+                was and note("unload", self)
+
+            def produce(self, job):
+                note("start", self, job)
+                try:
+                    for value in range(1, 9):
+                        value == 5 and armed(folder, "milieu", job.step, job.shot) and die()
+                        self.wait(job, value)
+                        job.progress and job.progress(value, 8)
+                    result = super().produce(job)
+                except BaseException as error:
+                    note("stop", self, job, error=type(error).__name__)
+                    raise
+                note("end", self, job)
+                armed(folder, "apres", job.step, job.shot) and die()
+                return self.changed(job, result)
+
+            def wait(self, job, value):
                 while True:
-                    self.fail()
-                    if self.mode() == "burn" and value > 2:
+                    self.fail(job)
+                    mode = self.mode(job)
+                    if mode == "burn" and value > 2:
                         heat.write_text("111")
                     guard.check()
                     if self.process.poll() is not None:
                         raise ComfyDown("processus tué")
                     if job.cancelled and job.cancelled():
                         raise Cancelled("demande annulée")
-                    if not (self.mode() == "hold" and value > 5 or self.mode() == "burn" and value > 3):
+                    if not (mode == "hold" and value > 5 or mode == "burn" and value > 3):
                         break
                     time.sleep(.05)
-                time.sleep(.5 if self.mode() == "slow" else .05)
-                job.progress and job.progress(value, 8)
-            return super().produce(job)
-    return Piloted()
+                time.sleep({"slow": .5, "flash": .005}.get(mode, .05))
+
+            def changed(self, job, result):
+                if job.step == "storyboard" and (folder / "plans").exists():
+                    result.text = longer(result.text, *(folder / "plans").read_text().split())
+                if job.step == "shot" and not (folder / "identique").exists():
+                    result.text = json.dumps({**json.loads(result.text), "action": "one figure kneels on the roof ridge"},
+                                             ensure_ascii=False)
+                return result
+        Piloted.__name__ = f"essai-{step}"  # nom du modèle dans les journaux et les prises
+        return Piloted(scenario=scenario)
+    return Engines(llm=piloted(FakeLLM, "storyboard", 20_800_000_000), voice=None, image=piloted(FakeImage, "image", 6_800_000_000),
+                   video=piloted(FakeVideo, "video", 21_000_000_000), upscale=None, music=None, reclaim=reclaimer(folder))
+
+
+def reclaimer(folder: Path):
+    """DOSSIER/comfyui : adresse d'un faux ComfyUI, sur lequel tourne la vraie reprise de la carte. Sans ce fichier : rien."""
+    if not (folder / "comfyui").exists():
+        return lambda: None
+    from animeforge.comfy import Comfy
+    url = (folder / "comfyui").read_text().strip()
+    assert url.startswith("http://127.0.0.1:") and not url.endswith(":8188"), "jamais le vrai ComfyUI"
+    comfy = Comfy(url)
+    comfy._inside = True  # protégé par la garde d'essai : ne cherche pas le vrai service systemd
+    return comfy.reclaim
 
 
 class Instance:
@@ -394,6 +522,8 @@ class Instance:
 
     def start(self):
         self.folder.mkdir(parents=True, exist_ok=True)
+        with open(self.folder / "calculs.jsonl", "a") as journal:
+            journal.write('{"event": "boot"}\n')
         with open(self.folder / "serveur.txt", "a") as log:
             self.process = subprocess.Popen(self.command, stdout=log, stderr=subprocess.STDOUT)
         for _ in range(600):
@@ -442,6 +572,28 @@ class Instance:
 
     def mode(self, name: str):
         set_mode(self.folder, name)
+
+    def die(self, *moment: str):
+        """Arme une coupure brutale : die("milieu", "video", "p2"), die("load", "video"), die("montage")."""
+        (self.folder / "tue.part").write_text(" ".join(moment))
+        (self.folder / "tue.part").rename(self.folder / "tue")
+
+    def occupy(self, size: int):
+        """Un programme extérieur prend `size` octets sur la carte simulée ; 0 les rend."""
+        try:
+            before = int((self.folder / "externe").read_text())
+        except OSError:
+            before = 0
+        (self.folder / "externe.part").write_text(str(size))
+        (self.folder / "externe.part").rename(self.folder / "externe")
+        used = int((self.folder / "device/mem_info_vram_used").read_text())
+        set_vram(self.folder, min(TOTAL, max(0, used + size - before)))
+
+    def computed(self) -> list[dict]:
+        """Journal des moteurs, depuis le premier démarrage. Un démarrage du serveur y est noté `boot`."""
+        alive = self.process and self.process.poll() is None
+        path = (self.inside if alive else self.folder) / "calculs.jsonl"  # tué : plus d'espace de noms à lire
+        return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
 
     def heat(self, degrees: float):
         (self.folder / "chaleur.part").write_text(str(degrees))
@@ -524,9 +676,10 @@ def main():
             seed(folder)
     api.CLEANUP_EVERY = float(os.environ.get("ANIMEFORGE_E2E_CLEANUP", 60))
     die_at(folder)
+    die_in_montage(folder)
     if args.static:
         api.STATIC = args.static.resolve()
-    serve(config, engine(folder), folder / "device", args.port)
+    serve(config, engines(folder), folder / "device", args.port)
 
 
 if __name__ == "__main__":

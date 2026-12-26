@@ -33,11 +33,39 @@ ANIMEFORGE_E2E_PORT=8746 $T --basetemp=DOSSIER tests/e2e/test_pannes.py  # une p
 unshare -rn .venv/bin/python tests/e2e/hors_reseau.py                    # adresses hors du réseau local, dans un réseau privé jetable
 ```
 
+**Plus vite, sans sauter un test.** Environ 8 min au lieu de plus de 30 :
+
+```
+.venv/bin/python tests/e2e/lancer.py DOSSIER_JETABLE [--parts 6] [--port 8800] [--static DOSSIER] [fichier...]
+```
+
+Les gros fichiers sont découpés ; le total réussi est comparé au total collecté, et un test oublié ou sauté compte comme un échec. Le journal de chaque part est dans `DOSSIER_JETABLE/PART.log`. Une part prend trois ports HTTPS, et trois ports HTTP 363 plus bas.
+
+La suite rapide, en 30 s au lieu de plus de 2 min :
+
+```
+ls tests/test_*.py | xargs -P 6 -I{} sh -c 'n=$(basename {} .py); nice .venv/bin/pytest -q -p no:cacheprovider --basetemp=DOSSIER_JETABLE/$n {} > DOSSIER_JETABLE/$n.log 2>&1; echo "$? $n"'
+```
+
+- Le premier nombre de chaque ligne doit être 0. Un échec sous charge se relance seul avant de conclure.
+- Les mesures de temps (`durees.py`) restent seules, machine calme. La machine est partagée : pas plus de six à la fois.
+- Un nouveau fichier d'essais tient en une minute environ, et ne dépend d'aucun autre.
+- Interface en cours d'écriture : la compiler dans un dossier jetable (`vite build --outDir DOSSIER`), puis `ANIMEFORGE_E2E_STATIC=DOSSIER`. Jamais dans `src/animeforge/static` : le vrai site le sert.
+- Le dossier temporaire de la session est commun aux agents : travailler dans un sous-dossier à son nom.
+
 - L'adresse du certificat (192.168.0.128) doit être celle de la machine d'essai.
 - `DOSSIER_JETABLE/horloge` avance l'heure du serveur, en secondes : durée des sessions et des attentes.
 - `ANIMEFORGE_E2E_RENEW=2` : certificat vérifié toutes les 2 s au lieu de chaque jour.
 - Sans `ANIMEFORGE_E2E`, `.venv/bin/pytest` ignore ces tests.
 - `DOSSIER_JETABLE/mode` provoque les pannes : `fast`, `slow`, `hold`, `comfy`, `vram`, `lost`, `error`, `burn` (111 °C à chaque calcul).
+- Un mode peut viser une étape ou un plan : `hold:video`, `error:image:p2`. Ailleurs, le moteur va vite (`flash`).
+- `DOSSIER_JETABLE/calculs.jsonl` : chaque chargement et chaque calcul des moteurs, avec processus, graine, texte et VRAM. `films.faults` y cherche deux modèles ou deux processus à la fois, une VRAM non rendue, un calcul refait ; `test_films_outils.py` prouve qu'il les trouve.
+- `DOSSIER_JETABLE/plans` : nombre de plans du storyboard simulé (`5`, `10 long`) ; `long` porte les textes près des limites du schéma.
+- `ANIMEFORGE_E2E_FAUTIFS=DOSSIER` : une vidéo à la cadence irrégulière y est gardée ; le message donne les écarts, l'empreinte reçue et celle du disque.
+- `ANIMEFORGE_E2E_CAPTURES=DOSSIER` avec `test_films_longs.py` : une capture par état et par largeur, à regarder une par une.
+- `DOSSIER_JETABLE/externe` : octets pris par un programme extérieur. `ANIMEFORGE_E2E_RETRY=1` : nouvel essai après 1 s, au lieu de 30.
+- `DOSSIER_JETABLE/tue` : le serveur se tue net pendant un film, à l'étape écrite (`load video`, `milieu image p2`, `apres video p2`, `montage`).
+- `.venv/bin/python tests/e2e/terminal_essai.py DOSSIER_JETABLE resume PROJET` : la commande `animeforge`, avec les moteurs simulés de l'instance. Ne jamais lancer la vraie commande sur un film d'essai : service arrêté, elle chargerait les vrais modèles.
 - `DOSSIER_JETABLE/chaleur` : point chaud lu par la vraie protection thermique ; un faux processus peut être tué, `coupes.txt` le note.
 - `--static DOSSIER` ou `ANIMEFORGE_E2E_STATIC` : contrôler une autre version compilée de l'interface.
 - `ANIMEFORGE_E2E_IDLE=5` : modèle déchargé après 5 s sans demande, au lieu de 5 min.
@@ -126,6 +154,41 @@ unshare -rn .venv/bin/python tests/e2e/hors_reseau.py                    # adres
 
 - [ ] `.venv/bin/pytest` entièrement vert.
 - [ ] Un test pour chaque comportement et chaque panne ajoutés.
+
+## 9. Films (AF-10)
+
+Une case par exigence de Lucas. « Simulé » : moteurs et carte simulés, preuve rejouable. « Carte » : à voir aussi avec les vrais moteurs, dans un créneau de moteurs ; une réussite simulée ne la coche pas.
+
+| | Exigence | Preuve attendue |
+|---|---|---|
+| [ ] | Tous les plans d'une étape avant de changer de modèle | Simulé : trois chargements pour un film (`test_films_parcours.py`). Carte : `handovers` et journal du service |
+| [ ] | Un seul gros modèle à la fois, un seul processus qui calcule | Simulé : `films.faults` vide dans tous les essais. Carte : VRAM relevée pendant tout le film |
+| [ ] | VRAM rendue et mesurée entre deux modèles | Simulé : rien de tenu avant chaque chargement. Carte : `before`, `peak`, `after` de chaque passage, notés dans `docs/mesures.md` |
+| [ ] | Programme extérieur distingué de nos moteurs | Simulé : phrase d'attente, aucun échec, reprise seule (`test_films_pannes.py`). Carte : la phrase nomme le bon responsable ; aucun processus étranger arrêté |
+| [ ] | Protection thermique à chaque étape | Simulé : coupure pendant storyboard, image et vidéo, puis reprise. Carte : point chaud relevé pendant tout le film |
+| [ ] | Une seule file pour le site et le terminal | `test_films_terminal.py` : service en marche, arrêté, relancé pendant un calcul, terminal tué |
+| [ ] | Plusieurs projets, ordre modifiable, pause, annulation | `test_films_file.py` : ordre et pause gardés après un arrêt brutal ; annulation en moins de 5 s ; images de Générer et films mêlés |
+| [ ] | Arrêt après le storyboard, puis après les images | Rien ne se calcule sans accord ; 409 avec la liste des plans sans choix ; `resume` garde les arrêts, seul `--auto` les enlève |
+| [ ] | Corriger, ou refaire un plan seul | Prises écartées annoncées avant, jamais effacées ; empreintes des autres plans identiques ; seul le plan touché est calculé |
+| [ ] | Trois images par plan, à choisir | Neuf images pour trois plans, choix gardé après de nouvelles prises, comparateur au clavier (`test_films_ecran.py`) |
+| [ ] | Option « sans arrêt » | Film fini sans aucune demande ; choix marqués `auto`, jamais présentés comme un jugement |
+| [ ] | Chaque prise garde texte, graine, modèle, réglages et durée | Texte et graine comparés à ce que le moteur a reçu. Carte : même graine, même image |
+| [ ] | Film muet, 832x480, cadence constante | `ffprobe` : une seule piste, 16 images/s, écart constant, autant d'images que la somme des plans. Carte : film regardé en entier |
+| [ ] | Coupure pendant une image, une vidéo, entre deux étapes | `test_films_coupures.py` : douze moments, cinq coupures de suite ; nombre de calculs et empreintes comparés, même graine pour le calcul coupé |
+| [ ] | Un plan en échec n'arrête pas les autres | Les autres vont jusqu'à la vidéo, aucun film incomplet, reprise du seul plan manquant |
+| [ ] | Panne générale : la file s'arrête, rien n'échoue | ComfyUI arrêté, carte perdue, disque plein : phrase affichée, « Relancer la file » aboutit, ni perte ni doublon |
+| [ ] | Tout depuis le site, sans terminal | `test_films_site.py` à 1440, 1024 et 390 px, de l'idée au téléchargement. Carte : le même parcours, fait à la main |
+| [ ] | Dans le style de l'application | Captures de chaque état du tableau « Un film » de `docs/design.md`, à trois largeurs, regardées une par une |
+
+Aussi, propres aux films :
+- [ ] Deux onglets, `revision` périmée, dix approbations ou corrections simultanées, double clic : jamais un second lot de calculs (`test_films_securite.py`).
+- [ ] Lecture partielle (`Range`), identifiant faux ou chemin, HTML dans l'idée, le nom, un résumé et la consigne.
+- [ ] Parcours de Lucas en entier au navigateur, une boîte de correction ouverte pendant qu'un autre onglet corrige (`test_films_lucas.py`).
+- [ ] Films de 5, 6 et 10 plans, textes au maximum, chaque état à trois largeurs : débordement, contraste, focus (`test_films_longs.py`).
+- [ ] Nombreux films : 50 films de 10 plans, la page Films reste vive pendant un calcul.
+- [ ] Temps écrits à l'écran comparés à `docs/mesures.md`, chargement du modèle compris.
+- [ ] Suppression automatique : un film en file, en attente, annulé ou en échec garde toutes ses prises, pendant qu'une création témoin part (`test_films_base.py`).
+- [ ] Base d'AF-31 (`tests/e2e/base-af31.sql`, figée) : migrée sans perte, rouverte, et encore utilisable par la version précédente.
 
 ## Notes
 

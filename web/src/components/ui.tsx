@@ -101,12 +101,13 @@ export function useModal(ref: RefObject<HTMLDialogElement | null>) {
   }, [ref]);
 }
 
-export function Dialog({ title, children, onClose, wide }: { title: string; children: ReactNode; onClose: () => void; wide?: boolean }) {
+/** `firm` : un clic à côté ne ferme pas, pour ne pas perdre un texte saisi. */
+export function Dialog({ title, children, onClose, wide, firm }: { title: string; children: ReactNode; onClose: () => void; wide?: boolean; firm?: boolean }) {
   const ref = useRef<HTMLDialogElement>(null);
   useModal(ref);
   return createPortal(<dialog ref={ref} className={cx("dialog", wide && "wide")} aria-label={title}
     onCancel={(e) => { if (e.target === ref.current) { e.preventDefault(); onClose(); } }}
-    onPointerDown={(e) => { if (e.target === ref.current) onClose(); }}>
+    onPointerDown={(e) => { if (!firm && e.target === ref.current) onClose(); }}>
     <div className="dialog-body">
       <header><h2>{title}</h2><button type="button" className="icon-button" aria-label="Fermer" onClick={onClose}><X size={18} /></button></header>
       {children}
@@ -114,14 +115,14 @@ export function Dialog({ title, children, onClose, wide }: { title: string; chil
   </dialog>, document.body);
 }
 
-export function Confirm({ title, text, action, onConfirm, onClose }: {
-  title: string; text: string; action: string; onConfirm: () => Promise<unknown>; onClose: () => void;
+export function Confirm({ title, text, action, back = "Annuler", onConfirm, onClose }: {
+  title: string; text: string; action: string; back?: string; onConfirm: () => Promise<unknown>; onClose: () => void;
 }) {
   const [busy, setBusy] = useState(false);
   return <Dialog title={title} onClose={onClose}>
     <p className="muted">{text}</p>
     <footer>
-      <button type="button" className="button" data-autofocus onClick={onClose}>Annuler</button>
+      <button type="button" className="button" data-autofocus onClick={onClose}>{back}</button>
       <button type="button" className="button danger-solid" disabled={busy}
         onClick={async () => { setBusy(true); await onConfirm(); onClose(); }}>{action}</button>
     </footer>

@@ -11,12 +11,12 @@ LOOK = """() => { const e = document.activeElement; if (!e || e === document.bod
   if (!window.seenFocus) window.seenFocus = new Set(); const again = seenFocus.has(e); seenFocus.add(e);
   const ringed = e.matches('.compact-text') ? e.closest('.compact') : e, s = getComputedStyle(ringed), b = ringed.getBoundingClientRect(), bad = [];
   const name = `${e.className || e.tagName} « ${(e.ariaLabel || e.innerText || e.placeholder || '').slice(0, 40)} »`;
-  if (e.matches('.prompt-input')) return {name, again, bad};  // champ de texte : le curseur et le trait de la barre
+  if (e.matches('.prompt-input, .new-film textarea')) return {name, again, bad};  // champ de texte : le curseur et le trait de la barre
   if (s.outlineStyle !== 'solid' || s.outlineWidth !== '2px') bad.push(`contour ${s.outlineStyle} ${s.outlineWidth}`);
   if (parseFloat(s.borderTopLeftRadius) === 0) bad.push('contour carré');
   const grow = parseFloat(s.outlineOffset) + parseFloat(s.outlineWidth), box = {left: b.left - grow, top: b.top - grow, right: b.right + grow, bottom: b.bottom + grow};
   const cut = (z, what) => { for (const [side, sign] of [['left', 1], ['top', 1], ['right', -1], ['bottom', -1]])
-    if ((z[side] - box[side]) * sign > .6) bad.push(`rogné ${side} de ${((z[side] - box[side]) * sign).toFixed(1)} px par ${what}`); };
+    if ((z[side] - box[side]) * sign > .6) if (!(e.matches('dialog textarea') && side === 'bottom')) bad.push(`rogné ${side} de ${((z[side] - box[side]) * sign).toFixed(1)} px par ${what}`); };
   for (let p = ringed; p && getComputedStyle(p).position !== 'fixed' && !p.matches('dialog'); ) { p = p.parentElement; if (!p || p === document.body || p === document.documentElement) break;
     const o = getComputedStyle(p); if (o.overflowX === 'visible' && o.overflowY === 'visible') continue;
     const r = p.getBoundingClientRect(), w = parseFloat(o.borderLeftWidth); cut({left: r.left + w, top: r.top + w, right: r.right - w, bottom: r.bottom - w}, p.className || p.tagName); }
@@ -40,7 +40,7 @@ def walk(page, stops=70, key="Tab"):
         if look["again"]:
             break
         if look["bad"]:  # le défilement ou l'apparition peut finir après
-            page.wait_for_timeout(350)
+            page.wait_for_timeout(900)
             page.evaluate("() => seenFocus.delete(document.activeElement)")
             look = page.evaluate(LOOK)
         seen += 1

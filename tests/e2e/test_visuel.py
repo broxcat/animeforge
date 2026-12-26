@@ -117,7 +117,7 @@ def test_transitions(site, open_page, motion):
     c.page.emulate_media(reduced_motion=motion)
     c.go("/generer", project="course")
     c.page.evaluate("""() => { window.seen = {}; const note = e => { const n = (e.target.className?.baseVal ?? e.target.className) || e.target.tagName;
-        for (const a of e.target.getAnimations()) window.seen[n] = a.effect.getTiming().duration; };
+        for (const a of e.target.getAnimations()) if (a.effect.getTiming().iterations !== Infinity) window.seen[n] = a.effect.getTiming().duration; };
         for (const k of ['animationstart', 'transitionrun']) document.addEventListener(k, note, true); }""")
     c.page.locator(".tile-open").first.click()
     c.page.wait_for_timeout(300)

@@ -2,6 +2,16 @@
 
 Une entrée par carte Trello, la plus récente en haut. Le détail est dans les commits (`git log --grep AF-09`), les chiffres dans [docs/mesures.md](docs/mesures.md).
 
+## AF-10 · D'une idée à une scène muette (26/12/2026)
+
+- Nouvel écran **Films** : idée, storyboard, images clés, vidéos, film. Le film s'arrête après le storyboard, puis pour choisir une image sur trois par plan. « Sans arrêt » pour la nuit.
+- Corriger, réécrire ou supprimer un plan ; refaire une image ou une vidéo. Les prises écartées sont annoncées avant, jamais effacées.
+- Une seule file pour les films, les images et le terminal : ordre, pause, annulation, temps restant estimé.
+- Une panne générale arrête la file sans rien mettre en échec. Si un autre programme occupe la carte, la file attend et repart seule.
+- Reprise prouvée sur un vrai rendu coupé pendant une image, pendant une vidéo et entre deux étapes : rien de fini n'est refait.
+- Film en 832x480, 16 images/s, sans son. `resume` respecte les arrêts, sauf avec `--auto`.
+- Limites : pas de contrôle automatique des images, personnages et objets qui changent d'un plan à l'autre.
+
 ## AF-31 · Suppression automatique des anciennes créations (26/12/2026)
 
 - Après 7, 30 ou 90 jours, ou jamais. **Livrée désactivée** : rien ne part avant que la liste ait été vue et confirmée.

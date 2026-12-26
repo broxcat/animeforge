@@ -3,6 +3,7 @@
 import pytest
 from instance import COOL
 from playwright.sync_api import expect
+from test_pannes import restart_queue
 from test_visuel import CLIPPED
 
 PAUSE = "Pause, carte trop chaude"
@@ -99,20 +100,17 @@ def test_annuler_pendant_le_refroidissement(alone, open_page):
 
 
 def test_surchauffe_puis_reessayer(alone, open_page):
-    """Trois coupures de suite : tout s'arrête, la cause est écrite, « Réessayer » aboutit une fois la carte saine."""
+    """Trois coupures de suite : la file s'arrête, la cause est écrite, « Relancer la file » aboutit une fois la carte saine."""
     c = open_page(alone)
     alone.mode("burn")
     launch(c)
-    failed = c.page.locator(".pending.failed", has_text="La carte graphique surchauffe")
-    expect(failed).to_have_count(4, timeout=30000)
-    expect(failed.first).to_contain_text("Vérifie son refroidissement")
-    assert len(cuts(alone)) == 2 and c.page.evaluate(CLIPPED) == []  # la troisième n'est pas suivie d'une relance
-    alone.mode("fast")
-    alone.heat(50)
-    for _ in range(4):
-        c.page.get_by_role("button", name="Réessayer").first.click()
-        c.page.wait_for_timeout(300)
-    expect(c.page.locator(".tile-open")).to_have_count(4, timeout=30000)
+
+    def repair():
+        assert len(cuts(alone)) == 2 and c.page.evaluate(CLIPPED) == []  # la troisième n'est pas suivie d'une relance
+        expect(c.page.get_by_role("dialog").get_by_role("alert")).to_contain_text("Vérifie son refroidissement")
+        alone.mode("fast")
+        alone.heat(50)
+    restart_queue(c, "La carte graphique surchauffe", repair)
 
 
 def test_annuler_pendant_la_pause(alone, open_page):
@@ -169,18 +167,15 @@ def test_pause_lisible(alone, open_page, width, options):
 
 
 def test_capteurs_illisibles(alone, open_page):
-    """Température illisible : arrêt par sécurité, cause écrite, « Réessayer » aboutit quand les capteurs répondent."""
+    """Température illisible : arrêt par sécurité, cause écrite, « Relancer la file » aboutit quand les capteurs répondent."""
     c = open_page(alone, "390")
     alone.mode("hold")
     launch(c)
     expect(c.page.get_by_text("Dessin 5/8")).to_be_visible(timeout=15000)
     alone.heat("muet")
-    failed = c.page.locator(".pending.failed", has_text="température de la carte graphique est illisible")
-    expect(failed).to_have_count(4, timeout=15000)
-    assert c.page.evaluate(CLIPPED) == []
-    alone.mode("fast")
-    alone.heat(50)
-    for _ in range(4):
-        c.page.get_by_role("button", name="Réessayer").first.click()
-        c.page.wait_for_timeout(300)
-    expect(c.page.locator(".tile-open")).to_have_count(4, timeout=30000)
+
+    def repair():
+        assert c.page.evaluate(CLIPPED) == []
+        alone.mode("fast")
+        alone.heat(50)
+    restart_queue(c, "température de la carte graphique est illisible", repair)

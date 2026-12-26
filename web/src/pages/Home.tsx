@@ -11,13 +11,13 @@ const toCharacters = () => { sessionStorage.setItem("animeforge.tab", "character
 const TOOLS: { id: string; title: string; text: string; run?: () => void }[] = [
   { id: "image", title: "Image", text: "Une scène à partir d'un texte", run: () => { window.scrollTo({ top: 0, behavior: smooth() }); focusBar(); } },
   { id: "personnages", title: "Personnages", text: "Les citer avec @, même description", run: toCharacters },
+  { id: "storyboard", title: "Film", text: "Une idée, des plans, une scène", run: () => go("/films") },
   { id: "video", title: "Vidéo", text: "Donner vie à une image clé" },
   { id: "mouvement", title: "Transfert de mouvement", text: "Un geste filmé, un héros animé" },
   { id: "dialogue", title: "Dialogue", text: "Des voix et des lèvres en accord" },
   { id: "bruitages", title: "Bruitages", text: "Des sons calés sur l'action" },
   { id: "agrandissement", title: "Agrandissement", text: "Passer un plan en 1080p" },
   { id: "style", title: "Changement de style", text: "Le même plan, un autre trait" },
-  { id: "storyboard", title: "Storyboard", text: "Une idée découpée en plans" },
 ];
 
 export function Home() {

@@ -5,7 +5,8 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { call, download, emit, fileUrl, received, seconds, thumbUrl, titleOf, type Media } from "../api";
+import { call, download, emit, fileUrl, many, received, seconds, thumbUrl, titleOf, type Media } from "../api";
+import { useFilms } from "../films";
 import { useStore, type MediaList } from "../store";
 import { KeepBadge, KeepLine, useKeep } from "./Cleanup";
 import { CharacterDialog } from "./CharacterDialog";
@@ -115,15 +116,26 @@ function Failed({ m, actions }: { m: Media; actions: MediaActions }) {
   </div>;
 }
 
+/** Ce que vit une création en attente : la file est commune avec les films. */
+function useTurn(m: Media) {
+  const { queue } = useFilms();
+  if (queue.error) return "File arrêtée";
+  if (queue.paused) return "File en pause";
+  if (queue.waiting) return "Carte occupée, la file réessaie";
+  const before = queue.entries.findIndex((e) => e.batch === m.batch);
+  return before > 0 ? `${many(before, "demande")} avant` : "Son tour arrive";
+}
+
 /** Ce qui occupe la place d'une création tant qu'elle n'est pas finie. */
 export function Pending({ m, actions }: { m: Media; actions: MediaActions }) {
+  const turn = useTurn(m);
   if (m.status === "failed") return <Failed m={m} actions={actions} />;
   const live = m.status === "running" ? m.live : undefined;
   const percent = live?.max ? Math.round(100 * live.value / live.max) : 0;
   return <div className={cx("pending", live && "running")}>
     <div className="pending-text">{live ? <LoaderCircle size={16} className="spin" aria-hidden /> : <Clock size={16} aria-hidden />}
       <b title={live?.step}>{live ? live.step : "En attente"}{live && live.max > 0 && live.value < live.max ? ` ${live.value}/${live.max}` : ""}</b>
-      <span>{live ? <Elapsed m={m} /> : "Son tour arrive"}</span></div>
+      <span>{live ? <Elapsed m={m} /> : turn}</span></div>
     {live && <div className="progress" role="progressbar" aria-label="Progression" aria-valuenow={percent} aria-valuemin={0} aria-valuemax={100}><i style={{ width: `${percent}%` }} /></div>}
     <button type="button" className="button small" disabled={live?.step === "Annulation"} onClick={() => actions.cancel(m)}>Annuler</button>
   </div>;

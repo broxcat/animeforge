@@ -29,12 +29,12 @@ export function keepOwner(username: string) {
 }
 /** Déconnexion volontaire. Les autres onglets l'apprennent par la disparition du compte. */
 export function forgetDrafts() {
-  try { localStorage.removeItem("animeforge.draft"); localStorage.removeItem(OWNER); } catch { /* stockage refusé */ }
+  try { localStorage.removeItem("animeforge.draft"); localStorage.removeItem("animeforge.film-draft"); localStorage.removeItem(OWNER); } catch { /* stockage refusé */ }
 }
 export const isSignOut = (e: StorageEvent) => (e.key === OWNER || e.key === null) && e.newValue === null;
 
-/** Vrai sous une largeur. Les limites sont celles d'app.css : 1240 et 1000 px. */
-export function useBelow(width: 1240 | 1000) {
+/** Vrai sous une largeur. Les limites sont celles d'app.css : 1240, 1000 et 760 px. */
+export function useBelow(width: 1240 | 1000 | 760) {
   const query = useMemo(() => matchMedia(`(max-width: ${width}px)`), [width]);
   const listen = useCallback((update: () => void) => { query.addEventListener("change", update); return () => query.removeEventListener("change", update); }, [query]);
   return useSyncExternalStore(listen, () => query.matches);
@@ -94,7 +94,8 @@ export function StoreProvider({ children, loading, failed, lapsed, onSignedOut }
     }
   }, [notify]);
 
-  const reloadProjects = useCallback(async () => setProjects(await call<Project[]>("GET", "projects")), []);
+  // Un film sans image de Générer n'a sa place que dans Films.
+  const reloadProjects = useCallback(async () => setProjects((await call<Project[]>("GET", "projects")).filter((p) => !p.film || p.count > 0)), []);
   const reloadCharacters = useCallback(async () => setCharacters(await call<Character[]>("GET", "characters")), []);
   const load = useCallback(async () => {
     try {
@@ -136,6 +137,7 @@ export function StoreProvider({ children, loading, failed, lapsed, onSignedOut }
       });
       on("removed", ({ ids }) => { emit("removed", ids); later(); });
       on("projects", later);
+      for (const name of ["queue", "film", "film_live", "shot", "storyboard", "film_removed"]) on(name, (data) => emit(name, data)); // films.tsx
       on("characters", () => reloadCharacters().catch(() => {}));
       // Coupure : session finie, ou serveur injoignable ? On le demande avant de l'annoncer.
       source.onerror = async () => {
