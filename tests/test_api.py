@@ -650,12 +650,14 @@ class Warm(Engine):
 
 
 def step_of(client, ident, start):
-    for _ in range(500):
-        live = client.get(f"/api/media/{ident}").json()["live"]
-        if live["step"].startswith(start):
-            return live
+    """Attend que la création en soit à cette étape. En attente dans la file, elle n'a pas encore de `live`."""
+    end = time.monotonic() + 30
+    while time.monotonic() < end:
+        item = client.get(f"/api/media/{ident}").json()
+        if item.get("live", {}).get("step", "").startswith(start):
+            return item["live"]
         time.sleep(0.01)
-    raise AssertionError(live)
+    raise AssertionError(item)
 
 
 @pytest.mark.parametrize("cause, value", [("pause", 3), ("coupure", 0)])

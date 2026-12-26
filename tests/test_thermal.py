@@ -210,11 +210,16 @@ def test_unreadable_sensors_cut_and_are_never_retried(heat, victim, monkeypatch)
 
 
 def test_stuck_reading_is_seen_by_the_client(heat, victim):
-    guard, process, gate = heat.guard, victim(), threading.Event()
+    guard, process, gate, stuck = heat.guard, victim(), threading.Event(), threading.Event()
+
+    def reading():
+        stuck.set()
+        gate.wait(20)
+        return 50.0
+
     with guard.watching(lambda: process.pid):
-        until(lambda: guard.seen > guard.idle)
-        heat.junction = lambda: gate.wait(20) and 50.0
-        time.sleep(0.05)
+        heat.junction = reading
+        assert stuck.wait(10)  # le relevé est arrêté dans la lecture : il ne peut plus rajeunir `seen`
         guard.seen -= 60
         with pytest.raises(TemperatureUnknown, match="ne répond plus"):
             guard.check()
