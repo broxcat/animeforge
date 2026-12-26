@@ -96,6 +96,15 @@ def wait(client, ident, *status):
     raise AssertionError(item)
 
 
+def stopped(client) -> str:
+    """La phrase de la file arrêtée par une panne générale."""
+    for _ in range(500):
+        if error := client.get("/api/queue").json()["error"]:
+            return error
+        time.sleep(0.01)
+    raise AssertionError(client.get("/api/queue").json())
+
+
 def picture(kind="PNG", size=(40, 30), **options) -> bytes:
     out = io.BytesIO()
     Image.new("RGB", size, "red").save(out, kind, **options)
@@ -238,24 +247,57 @@ def test_model_is_unloaded_after_a_while(settings, engine, tmp_path, account):
 
 
 @pytest.mark.parametrize("error, text", [
-    (VramShortage("x"), "Éteins le container Ollama"), (ComfyDown("x"), "systemctl restart comfyui")])
+    (VramShortage("x", False), "manque de place"), (ComfyDown("x"), "systemctl restart comfyui")])
 def test_general_failure_stops_the_queue_and_says_what_to_do(client, engine, error, text):
     engine.error = error
     idents = ask(client, count=3)
+    assert text in stopped(client)
     for ident in idents:
-        assert text in wait(client, ident, "failed")["error"]
+        wait(client, ident, "queued")  # rien n'est perdu ; l'erreur s'affiche juste avant le retour en attente
     engine.error = None
-    assert client.post(f"/api/media/{idents[0]}/retry").status_code == 200
-    wait(client, idents[0], "done")
-    assert client.get(f"/api/media/{idents[1]}").json()["status"] == "failed"
+    assert client.patch("/api/queue", json={"paused": False}).json()["error"] is None
+    for ident in idents:
+        wait(client, ident, "done")
 
 
-def test_creation_whose_end_was_not_saved_can_be_retried(client, app, monkeypatch):
+def test_card_taken_by_another_program_is_waited_for_not_failed(client, engine, settings):
+    object.__setattr__(settings, "busy_retry", 0.05)
+    engine.error = VramShortage("x")
+    [ident] = ask(client)
+    for _ in range(500):
+        if client.get("/api/queue").json()["waiting"]:
+            break
+        time.sleep(0.01)
+    assert "occupée par un autre programme" in client.get("/api/queue").json()["waiting"]
+    assert client.get(f"/api/media/{ident}").json()["status"] in ("queued", "running")
+    engine.error = None
+    wait(client, ident, "done")
+    assert client.get("/api/queue").json()["waiting"] is None
+
+
+def test_creation_whose_end_was_not_saved_is_done_again_after_resume(client, app, monkeypatch):
+    studio, broken = app.state.studio, [True]
+    update = studio.update
+
+    def failing(idents, **values):
+        if values.get("status") == "done" and broken:
+            broken.pop()
+            raise sqlite3.OperationalError("database or disk is full")
+        return update(idents, **values)
+
+    monkeypatch.setattr(studio, "update", failing)
+    ident, = ask(client)
+    assert "disque des projets est plein" in stopped(client)
+    assert client.patch("/api/queue", json={"paused": False}).status_code == 200
+    wait(client, ident, "done")
+
+
+def test_creation_whose_state_cannot_be_written_at_all_can_be_retried(client, app, monkeypatch):
     studio, broken = app.state.studio, [True, True]
     update = studio.update
 
     def failing(idents, **values):
-        if values.get("status") in ("done", "failed") and broken:
+        if values.get("status") in ("done", "queued") and broken:
             broken.pop()
             raise sqlite3.OperationalError("database or disk is full")
         return update(idents, **values)
@@ -263,6 +305,8 @@ def test_creation_whose_end_was_not_saved_can_be_retried(client, app, monkeypatc
     monkeypatch.setattr(studio, "update", failing)
     monkeypatch.setattr(studio.stopping, "wait", lambda seconds: False)
     ident, = ask(client)
+    stopped(client)
+    client.patch("/api/queue", json={"paused": False})
     assert "espace disque" in wait(client, ident, "failed")["error"]
     assert client.post(f"/api/media/{ident}/retry").status_code == 200
     wait(client, ident, "done")
@@ -275,15 +319,25 @@ def test_full_card_is_shown_before_any_request(client, engine, tmp_path):
     assert client.get("/api/studio").json()["gpu"]["short"] is True
 
 
-def test_terminal_render_blocks_creations(client, settings):
+def test_terminal_render_makes_creations_wait(client, settings):
+    object.__setattr__(settings, "busy_retry", 0.05)
     with GpuArbiter(settings.gpu_lock):
-        assert "Attends sa fin" in wait(client, ask(client)[0], "failed")["error"]
+        [ident] = ask(client)
+        for _ in range(500):
+            if client.get("/api/queue").json()["waiting"]:
+                break
+            time.sleep(0.01)
+        assert "Un autre rendu AnimeForge" in client.get("/api/queue").json()["waiting"]
+    wait(client, ident, "done")
 
 
 def test_real_connector_reports_a_stopped_comfyui(settings, account):
-    with browser(create_app(replace(settings, comfy_url="http://127.0.0.1:9"))) as client:
+    changed = replace(settings, comfy_url="http://127.0.0.1:9", reclaim_retry=0.01)  # la file insiste, puis avance
+    with browser(create_app(changed)) as client:
         client.post("/api/session", json=LOGIN)
-        assert "moteur d'images est arrêté" in wait(client, ask(client)[0], "failed")["error"]
+        [ident] = ask(client)
+        assert "moteur d'images est arrêté" in stopped(client)
+        assert client.get(f"/api/media/{ident}").json()["status"] == "queued"
 
 
 @pytest.mark.parametrize("bad", [
@@ -374,7 +428,7 @@ def test_every_writing_route_says_the_disk_is_full(client, engine, settings, mon
 
 
 def test_retry_says_the_disk_is_full(client, engine, monkeypatch):
-    engine.error = ComfyDown("x")
+    engine.error = RuntimeError("x")
     [ident] = ask(client)
     wait(client, ident, "failed")
     fill_database(monkeypatch)
@@ -707,5 +761,6 @@ def test_creation_can_be_cancelled_while_the_card_cools(settings, account):
 
 def test_overheating_stops_the_queue_with_its_own_words(client, engine):
     engine.error = Overheated("La carte graphique surchauffe : vérifie son refroidissement.")
-    for ident in ask(client, count=2):
-        assert wait(client, ident, "failed")["error"] == str(engine.error)
+    idents = ask(client, count=2)
+    assert stopped(client) == str(engine.error)
+    assert all(client.get(f"/api/media/{i}").json()["status"] == "queued" for i in idents)

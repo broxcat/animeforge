@@ -96,6 +96,50 @@ CREATE TABLE IF NOT EXISTS deletions (          -- journal, jamais vidé
     files TEXT NOT NULL,                        -- JSON : [dossiers, nom, identité du fichier]
     state TEXT NOT NULL, reason TEXT
 );
+-- Films (AF-10). Aucune clé étrangère, pour la même raison que ci-dessus.
+CREATE TABLE IF NOT EXISTS films (
+    project TEXT PRIMARY KEY,                   -- un film est un projet
+    idea TEXT NOT NULL,
+    length TEXT NOT NULL,                       -- short ou normal
+    auto INTEGER NOT NULL DEFAULT 0,            -- « sans arrêt »
+    approved INTEGER NOT NULL DEFAULT 0,        -- 0 : rien, 1 : storyboard, 2 : images
+    rebuild INTEGER NOT NULL DEFAULT 0,         -- film à remonter
+    revision INTEGER NOT NULL DEFAULT 0,        -- change à chaque modification du storyboard
+    paused INTEGER NOT NULL DEFAULT 0,
+    cancelled INTEGER NOT NULL DEFAULT 0,
+    created REAL NOT NULL,
+    updated REAL NOT NULL,
+    phase TEXT NOT NULL DEFAULT '',             -- « étape/état » vu au dernier passage, depuis `since`
+    since REAL NOT NULL DEFAULT 0,
+    dirty INTEGER NOT NULL DEFAULT 1            -- modifié depuis ce passage
+);
+CREATE TABLE IF NOT EXISTS tasks (              -- un calcul demandé ; la ligne part quand sa prise est enregistrée
+    id INTEGER PRIMARY KEY,
+    project TEXT NOT NULL,
+    kind TEXT NOT NULL,                         -- storyboard, shot, image, video, film
+    shot TEXT NOT NULL DEFAULT '',
+    params TEXT NOT NULL DEFAULT '{}',
+    status TEXT NOT NULL DEFAULT 'queued',      -- queued, running, failed
+    error TEXT
+);
+CREATE TABLE IF NOT EXISTS queue (              -- ordre commun des films et des images de la page Générer
+    id INTEGER PRIMARY KEY,
+    kind TEXT NOT NULL,                         -- film (ref : projet) ou images (ref : lot)
+    ref TEXT NOT NULL,
+    position INTEGER NOT NULL,
+    UNIQUE (kind, ref)
+);
+CREATE TABLE IF NOT EXISTS queue_state (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    paused INTEGER NOT NULL DEFAULT 0,
+    error TEXT,                                 -- panne générale : la file est arrêtée
+    waiting TEXT,                               -- carte prise : la file réessaie
+    holder INTEGER,                             -- demande dont l'étape est commencée
+    stage TEXT
+);
+CREATE TABLE IF NOT EXISTS storyboards (        -- storyboards remplacés, gardés
+    project TEXT NOT NULL, revision INTEGER NOT NULL, text TEXT NOT NULL, PRIMARY KEY (project, revision)
+);
 """
 
 # Après l'ajout des colonnes. Ce qui protège ou relâche un élément annule son annonce, qui que ce soit qui écrive,
@@ -121,20 +165,24 @@ BEGIN DELETE FROM announcements WHERE kind = 'takes' AND item = NEW.id; END;
 class Database:
     def __init__(self, path: Path):
         path.parent.mkdir(parents=True, exist_ok=True)
-        self.conn = sqlite3.connect(path, isolation_level=None)
+        self.conn = sqlite3.connect(path, isolation_level=None, timeout=30)
         self.conn.row_factory = sqlite3.Row
         self.conn.execute("PRAGMA foreign_keys = ON")
         self.conn.executescript(SCHEMA)
         # Bases créées avant l'ajout de ces colonnes.
         for table, name, kind in (("takes", "cause", "TEXT"), ("takes", "source", "INTEGER REFERENCES takes(id)"),
                                   ("projects", "name", "TEXT"), ("media", "keep", "INTEGER NOT NULL DEFAULT 0"),
-                                  ("projects", "keep", "INTEGER NOT NULL DEFAULT 0")):
+                                  ("projects", "keep", "INTEGER NOT NULL DEFAULT 0"),
+                                  ("takes", "settings", "TEXT"), ("takes", "duration", "REAL"),
+                                  ("takes", "chosen", "TEXT"), ("takes", "discarded", "TEXT")):
             if name not in {row["name"] for row in self.conn.execute(f"PRAGMA table_info({table})")}:
                 self.conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {kind}")
         self.conn.executescript(TRIGGERS)
         # Lu d'abord : ouvrir la base ne doit pas demander à écrire.
         if not self.conn.execute("SELECT 1 FROM cleanup").fetchone():
             self.conn.execute("INSERT OR IGNORE INTO cleanup (id) VALUES (1)")
+        if not self.conn.execute("SELECT 1 FROM queue_state").fetchone():
+            self.conn.execute("INSERT OR IGNORE INTO queue_state (id) VALUES (1)")
 
     def close(self):
         self.conn.close()
@@ -179,6 +227,18 @@ class Database:
 
     def clear_failures(self, project: str):
         self.conn.execute("DELETE FROM failures WHERE project = ?", (project,))
+
+    @contextmanager
+    def reading(self):
+        """Plusieurs lectures du même instant : un calcul fini entre deux ne se voit pas à moitié."""
+        if self.conn.in_transaction:
+            yield
+            return
+        self.conn.execute("BEGIN")
+        try:
+            yield
+        finally:
+            self.conn.execute("COMMIT")
 
     @contextmanager
     def transaction(self):

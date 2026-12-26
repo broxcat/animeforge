@@ -3,7 +3,7 @@
 État au 26/12/2026. Deux chemins existent :
 
 - **L'interface web** crée de vraies images avec Anima.
-- **La chaîne du film** écrit de vrais storyboards avec Qwen4, mais la suite (voix, images, vidéos, musique) utilise encore des moteurs simulés. Anima et AniSora marchent par leurs connecteurs et des scripts ; les brancher sur la chaîne est la carte AF-10.
+- **La chaîne du film** (AF-10) va d'une idée à une scène muette avec Qwen4, Anima et AniSora, depuis le site ou le terminal. La chaîne complète, avec voix, contrôle, agrandissement et musique, n'existe qu'en simulé (`demo`).
 
 Les modèles de voix, de musique et de finition sont téléchargés, mais n'ont jamais été exécutés. Ceux de retouche (Qwen-Image-Edit-2511) et de bruitages (MMAudio) sont choisis, mais pas téléchargés. Versions, réglages et licences : [moteurs.md](moteurs.md).
 
@@ -19,17 +19,20 @@ Trait plein : en service. Pointillé : prévu, pas encore branché.
 flowchart TD
     N[Navigateur] -->|HTTPS 8443| W[animeforge-web<br/>FastAPI et React]
     T[Terminal] --> C[animeforge<br/>ligne de commande]
-    W --> F[File d'images<br/>studio.py]
-    C --> P[Chaîne du film<br/>pipeline.py]
+    W --> F[File commune<br/>studio.py, filmqueue.py]
+    C --> F
+    F --> R[Calculs d'un film<br/>filmrun.py]
     F --> G{{gpu.py<br/>un seul gros modèle à la fois}}
-    P --> G
+    R --> G
+    C --> P[Chaîne simulée, demo<br/>pipeline.py]
     G -->|images| U[ComfyUI<br/>127.0.0.1:8188]
     G -->|storyboard| L[llama-server<br/>127.0.0.1:8190]
     U --> A[Anima]
-    U -.-> V[AniSora]
+    U --> V[AniSora]
     L --> Q[Qwen4]
     P --> S[Moteurs simulés<br/>voix, images, vidéo, musique]
     P --> M[FFmpeg<br/>montage]
+    R --> M
     H[thermal.py<br/>protection thermique] -->|pause ou coupe| U
     H -->|pause ou coupe| L
     W --> D[(SQLite et fichiers<br/>/srv/projects)]
@@ -43,7 +46,23 @@ flowchart TD
 - GPU gfx1100, 24 Go de VRAM. `/dev/kfd` et `/dev/dri/renderD128` s'ouvrent en lecture et écriture ; ils appartiennent au groupe `render` (GID 993).
 - Place libre le 26/12/2026, tous les modèles téléchargés : 99 Go sur `/srv/models`, 56 Go sur `/srv/projects`, 98 Go sur la racine.
 
-## Chaîne de rendu
+## Film muet (AF-10)
+
+Un film est un projet. Quatre étapes : storyboard, images clés, vidéos, film.
+
+- **Deux arrêts** : après le storyboard, puis après les images clés. Rien ne continue sans accord. « Sans arrêt » les saute et prend la première image réussie de chaque plan, sans juger sa qualité : le contrôle automatique viendra avec AF-12.
+- **File commune** (`filmqueue.py`) : films et images de la page Générer, un seul ordre, une pause, un calcul à la fois. La demande commencée finit son étape avant qu'une autre prenne son tour : tous les plans d'une étape passent avant de changer de modèle. Le service du site calcule ; le terminal ajoute ses demandes, et ne calcule lui-même que si le service est arrêté.
+- **Prises** (`films.py`) : texte, graine, modèle, réglages lus dans le workflow envoyé, temps de calcul et durée du clip. Une prise est écartée, jamais effacée.
+- **Corrections** : le code compare les textes envoyés aux modèles avant et après, et n'écarte que les prises qui en dépendent, après les avoir annoncées. Chaque modification porte le numéro de version du storyboard : deux onglets ne s'écrasent pas.
+- **Durée d'un plan** : la plus longue entre celle voulue et celle estimée des répliques, 5 s au plus. Les répliques sont gardées pour AF-11.
+- **Reprise** : une demande est effacée dans la même transaction que l'enregistrement de sa prise. Un calcul coupé garde sa graine et redonne le même fichier ; un essai après échec en change.
+- **Pannes** : un plan en échec n'arrête pas les autres. Une panne générale arrête la file sans rien mettre en échec. Si un programme extérieur occupe la carte, la file attend et réessaie toutes les 30 s.
+- **Montage** : FFmpeg colle les vidéos choisies, en 832x480 à 16 images/s, sans son.
+
+## Chaîne complète (simulée)
+
+C'est ce que suit `demo`, et ce que rejoindra le film muet avec AF-11, AF-12 et AF-13.
+
 
 1. **Storyboard** : le LLM écrit un JSON contraint par un schéma.
 2. **Voix** : une réplique par fichier. Leur durée fixe celle des plans.
@@ -130,16 +149,17 @@ Chaque rôle a une interface Python (charger, produire, décharger) et deux vers
 ## Gestion de la VRAM
 
 - `gpu.py` décide seul quel moteur est en place ; AniSora change ensuite lui-même de modèle entre ses phases. Il décharge le moteur en place avant d'en charger un autre ; si le déchargement échoue, rien d'autre n'est chargé.
-- Un rendu garde un verrou de fichier (`flock`) du début à la fin. Il vaut pour toute la machine : un second rendu est refusé avant d'avoir rien écrit. Le noyau libère le verrou si le processus est tué.
+- Le processus qui calcule garde un verrou de fichier (`flock`). Il vaut pour toute la machine : un second film attend son tour dans la file. Le noyau libère le verrou si le processus est tué.
+- `vram.usage()` sépare nos moteurs (ComfyUI et llama-server, reconnus à leur processus) d'un programme extérieur. `gpu.py` mesure la VRAM à chaque passage d'un moteur au suivant, et refuse le chargement si l'un des nôtres garde plus de 1,5 Go.
 - `vram.py` lit les compteurs du pilote, qui couvrent toute la carte, autres containers compris. `require_vram` refuse un modèle avant son chargement et donne la VRAM libre et la VRAM nécessaire.
 - Si un autre programme prend la carte ensuite, amdgpu ne signale rien : il repousse le modèle en RAM, et tout ralentit. `check_spill` le détecte après le chargement et avant chaque requête.
 - Dans les deux cas, le rendu s'arrête comme pour une panne générale, et `resume` le reprend. AnimeForge n'arrête jamais un processus qu'il n'a pas lancé.
 - `llama-server` est lancé à la demande, puis arrêté. ComfyUI reste actif, mais ses modèles doivent être déchargés avant de passer la main.
 - Les deux modèles de la vidéo sont chargés l'un après l'autre, avec un déchargement vérifié entre les deux (AF-07).
-- La RAM compte aussi : le cache des fichiers entre dans la limite de 52 Go du container. Quand il la remplit (relecture des SHA-256, gros GGUF), un chargement prend des minutes au lieu de secondes, et ComfyUI ne répond plus. `drop_file_cache` retire ce cache avant chaque chargement d'AniSora ; à étendre aux autres moteurs (AF-10).
+- La RAM compte aussi : le cache des fichiers entre dans la limite de 52 Go du container. Quand il la remplit (relecture des SHA-256, gros GGUF), un chargement prend des minutes au lieu de secondes, et ComfyUI ne répond plus. `drop_file_cache` retire ce cache avant chaque chargement d'AniSora ; aussi avant celui de Qwen4, qui y gagne une quinzaine de secondes. Pas pour Anima, qui y perdrait.
 - Le service de ComfyUI fixe deux seuils de malloc pour rendre la RAM après un déchargement complet. Sans eux, elle s'accumule et le pilote finit par suspendre les calculs. Anima se charge 3 s moins vite.
 - **Protection thermique** (`thermal.py`, seuils de Lucas) : pendant tout calcul, un fil lit le point chaud 10 fois par seconde. À 109 °C sur 3 relevés de suite, il tue le processus qui calcule, ComfyUI ou llama-server ; après 30 s à 106 °C, il fait attendre le calcul suivant. Reprise après 30 s de suite sous 70 °C (choix de Lucas, 26/12/2026) : le point chaud retombe en une seconde alors que le radiateur est encore chaud. Un relevé à 70 °C ou plus, ou un capteur muet, remet le compte à zéro. L'image, la vidéo ou la requête coupée est refaite avec la même graine. Trois coupures de suite, ou des capteurs muets pendant 3 s, sont une panne générale. `Comfy.run` et `LlamaServer` passent toujours par elle : la file web, la chaîne et les scripts n'ont rien à faire. C'est le seul cas où AnimeForge tue ComfyUI, que systemd relance aussitôt. Épreuves : `scripts/check-thermal.py`.
-- `require_vram` est appelé avant chaque chargement d'Anima, d'AniSora et de Qwen4. À faire (AF-10) : surveiller aussi le débordement en RAM de ComfyUI ; `check_spill` ne couvre que `llama-server`.
+- `require_vram` est appelé avant chaque chargement d'Anima, d'AniSora et de Qwen4. Le débordement en RAM est surveillé pour `llama-server` et pour ComfyUI.
 
 ## Storyboard (AF-09)
 
@@ -183,8 +203,8 @@ Une ligne de commande et une interface web (AF-27). ComfyUI et llama-server éco
 - Toutes les couleurs, tailles et durées sont dans `web/src/styles/variables.css`. Les vignettes de l'Accueil ont été dessinées par Anima.
 - Lot A : connexion, Accueil, Générer en mode image, projets, Ressources, personnages. Vidéo, Timeline (lot B), Canvas et Agent (lot C) sont annoncés « À venir » ; le Canvas ouvre une page qui le dit. Le Canvas a sa place dans `web/src/lots`.
 - **Service** : `animeforge-web`, sous `forge`. HTTPS sur le port 8443 ; le port 8080 ne fait que rediriger. Sans compte ou sans certificat, il s'arrête avec le code 78 et systemd ne le relance pas.
-- **File** (`studio.py`) : la table `media` contient créations, imports et file d'attente. Un seul fil traite une image à la fois. La graine est fixée à la demande : après un arrêt, l'image reprise est la même. AF-10 pourra y ajouter ses étapes.
-- **GPU** : la file passe par `gpu.py` et garde son verrou tant qu'Anima est chargé, 5 minutes au plus après la dernière demande. Pendant ce temps, un rendu lancé dans le terminal est refusé ; l'inverse est vrai aussi. Une panne générale met toute la file en échec, avec une phrase qui dit quoi faire ; « Réessayer » relance.
+- **File** (`studio.py`) : la table `media` contient créations et imports ; ses demandes passent dans la file commune, avec les films. La graine est fixée à la demande : après un arrêt, l'image reprise est la même.
+- **GPU** : la file garde le verrou de la carte tant qu'un modèle est chargé, 5 minutes au plus après la dernière demande.
 - **Avancement** : ComfyUI donne les pas de calcul par WebSocket, le serveur les envoie aux pages par SSE.
 - **Fichiers** : tous dans `media/`, nommés par identifiant. Changer de projet ne déplace aucun fichier. Le navigateur n'envoie que des identifiants.
 - **Personnages** : @ insère un identifiant ; le serveur le remplace par la description, mot pour mot. Le texte complet est gardé avec l'image : la refaire ne dépend pas d'une fiche modifiée depuis. AF-15 enrichira ces fiches.
@@ -209,6 +229,6 @@ Livrée désactivée. `cleanup.py` supprime les créations du site et les prises
 
 - VRAM prise par un autre container (Ollama, constaté le 25/12/2026) : détectée, mais pas empêchée. Le rendu s'arrête, il faut libérer la carte puis lancer `resume`.
 - Vitesse et mémoire de la vidéo sur ROCm : mesurées par AF-08.
-- VRAM mal rendue entre ComfyUI et llama.cpp : llama-server la rend toute (AF-04) ; le passage de Qwen4 à Anima est mesuré (AF-09), le passage inverse ne l'est pas (AF-10).
+- VRAM mal rendue entre ComfyUI et llama.cpp : llama-server la rend toute (AF-04) ; le passage de Qwen4 à Anima est mesuré (AF-09), le retour d'AniSora à Qwen4 aussi (AF-10).
 - Constance des personnages : pas acquise. Visage, âge et taille changent d'un plan à l'autre (AF-09) ; à valider par AF-18.
 - Place disque : garder 30 Go libres sur `/srv/models` (AF-05).

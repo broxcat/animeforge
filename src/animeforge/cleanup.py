@@ -97,9 +97,10 @@ class Item:
 def references(db: sqlite3.Connection) -> set[tuple[str, str]]:
     """Le seul endroit où ajouter ce qui utilise un élément, sous la forme (« media » ou « takes », identifiant).
 
-    Aujourd'hui : rien. Les voix devront y déclarer ce qu'elles utiliseront.
+    Les films : en file, en attente d'un accord, en échec, annulé ou fini, leurs prises restent.
+    Les voix devront y déclarer ce qu'elles utiliseront.
     """
-    return set()
+    return {("takes", r["project"]) for r in rows(db, "films")}
 
 
 # --- fichiers : jamais un lien suivi, jamais un dossier effacé

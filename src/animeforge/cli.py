@@ -1,4 +1,4 @@
-"""Commande `animeforge`. Le rendu de films est encore simulé ; l'interface web utilise Anima."""
+"""Commande `animeforge`. Les films passent par la même file que le site ; `demo` reste entièrement simulée."""
 
 import argparse
 import getpass
@@ -8,13 +8,15 @@ import time
 import warnings
 from contextlib import closing
 
+from animeforge import films, terminal
 from animeforge.config import Settings
 from animeforge.db import Database
-from animeforge.engines.fake import fake_engines
-from animeforge.engines.qwen4 import Qwen4Engine
+from animeforge.engines.fake import Scenario, fake_engines
+from animeforge.engines.real import real_engines
+from animeforge.films import Refused
 from animeforge.gpu import GpuBusy
 from animeforge.pipeline import SHOT_STEPS, Pipeline, PipelineError
-from animeforge.storyboard import Storyboard
+from animeforge.storyboard import Storyboard, split_shot
 
 NOT_READY = 78  # EX_CONFIG : systemd ne relance pas en boucle
 
@@ -42,19 +44,24 @@ def build_parser() -> argparse.ArgumentParser:
     split = commands.add_parser("split", help="mettre la deuxième réplique d'un plan dans un nouveau plan")
     split.add_argument("project")
     split.add_argument("shot")
-    resume = commands.add_parser("resume", help="reprendre un rendu coupé")
+    resume = commands.add_parser("resume", help="reprendre un film : ce qui manque, en respectant les accords")
     resume.add_argument("project")
+    resume.add_argument("--auto", action="store_true", help="sans arrêt : aucun accord demandé jusqu'au film")
+    resume.add_argument("--simulate", action="store_true", help="modèles simulés, service arrêté")
     redo = commands.add_parser("redo", help="refaire un seul plan")
     redo.add_argument("project")
     redo.add_argument("shot")
     redo.add_argument("--from", dest="first", choices=SHOT_STEPS[:3], default="image")
+    redo.add_argument("--auto", action="store_true", help="sans arrêt : la première image réussie est retenue")
+    redo.add_argument("--simulate", action="store_true", help="modèles simulés, service arrêté")
     status = commands.add_parser("status", help="lister les projets, ou les prises d'un projet")
     status.add_argument("project", nargs="?")
     serve = commands.add_parser("serve", help="lancer l'interface web en HTTPS sur le réseau local")
     serve.add_argument("--host", default="0.0.0.0")
     serve.add_argument("--https-port", type=int, default=Settings.https_port)
     serve.add_argument("--http-port", type=int, default=Settings.http_port, help="ne fait que rediriger vers HTTPS")
-    serve.add_argument("--simulate", action="store_true", help="moteur d'images simulé, sans GPU")
+    serve.add_argument("--simulate", action="store_true", help="tous les modèles simulés, sans GPU")
+    serve.add_argument("--simulate-seconds", type=float, default=2, help="durée de chaque calcul simulé")
     account = commands.add_parser("account", help="le compte de l'interface web")
     actions = account.add_subparsers(dest="action", required=True)
     for name, text in (("create", "créer le compte"), ("password", "changer le mot de passe (demande l'ancien)"),
@@ -114,16 +121,107 @@ def show_storyboard(board: Storyboard):
             print("  Bruitages :", ", ".join(s.sounds))
 
 
-def write_storyboard(pipeline: Pipeline, idea: str, simulate: bool):
+def write_storyboard(pipeline: Pipeline, idea: str):
+    """Modèle simulé, sans file ni GPU."""
     started = time.monotonic()
     try:
         ident, board = pipeline.write(idea)
     finally:
         print(f"{len(pipeline.drafts)} essai(s) refusé(s), {time.monotonic() - started:.0f} s.")
+    with pipeline.db.transaction():
+        films.register(pipeline.db, ident, idea.strip())
     show_storyboard(board)
-    model = "Modèle simulé : la scène ne dépend pas de ton idée. " if simulate else ""
-    print(f"\n{model}Storyboard enregistré : projet {ident}. Attention : « animeforge resume {ident} » ne produit "
-          "pour l'instant qu'un film factice (voix, images et vidéos simulées).")
+    print(f"\nModèle simulé : la scène ne dépend pas de ton idée. Storyboard enregistré : projet {ident}.")
+
+
+def write_film(settings: Settings, idea: str) -> int:
+    """Le film est mis dans la file ; on attend son storyboard, puis il attend l'accord."""
+    idea = Pipeline._idea(idea)
+    started = time.monotonic()
+    ident = terminal.write(settings, lambda db: films.create(db, idea, "normal", False))
+    print(f"Projet {ident}", flush=True)
+    film = terminal.follow(settings, real_engines(settings), ident, lambda text: print(text, flush=True))
+    with closing(Database(settings.db_path)) as db:
+        board = films.board_of(db, ident)
+    if board is None:
+        print(film["error"] or film["queue_error"] or "Le storyboard n'est pas écrit : la file est en pause.",
+              f"Pour réessayer : animeforge resume {ident}", file=sys.stderr)
+        return 1
+    show_storyboard(board)
+    print(f"\n{time.monotonic() - started:.0f} s. Storyboard enregistré : projet {ident}. Il attend ton accord : "
+          f"valide dans le site, ou « animeforge resume {ident} --auto ».")
+    return 0
+
+
+def engines_for(settings: Settings, simulate: bool):
+    if not simulate:
+        return real_engines(settings)
+    engines = fake_engines()
+    if terminal.service_runs(settings, engines):
+        raise Refused("--simulate est impossible quand le service tourne : arrête-le, ou retire l'option.")
+    return engines
+
+
+def resume_project(settings: Settings, pipeline: Pipeline, args) -> int:
+    ident = args.project
+    if not terminal.is_film(settings, ident):
+        done = pipeline.db.takes(ident, "film")
+        if done:  # ancien rendu simulé, déjà fini : rien à relancer
+            print("Film :", settings.projects_dir / ident / done[-1]["path"])
+            return 0
+        project = pipeline.db.project(ident)
+        if project is None:
+            raise PipelineError(f"projet inconnu : {ident}")
+        with pipeline.db.transaction():
+            films.register(pipeline.db, ident, project["idea"])
+    return terminal.resume(settings, engines_for(settings, args.simulate), ident, args.auto)
+
+
+def redo_shot(settings: Settings, args) -> int:
+    if args.first == "voice":
+        raise Refused("Les films sont muets : les voix viendront avec AF-11.")
+    if not terminal.is_film(settings, args.project):
+        raise PipelineError(f"{args.project} n'est pas un film : ses plans ne se refont pas.")
+    return terminal.redo(settings, engines_for(settings, args.simulate), args.project, args.shot, args.first,
+                         args.auto)
+
+
+def edit_film(settings: Settings, args) -> int:
+    """shorten et split sur un film : les prises qui en dépendent sont écartées."""
+    ident, shot_id = args.project, args.shot
+    notes: list[str] = []
+
+    def change(db):
+        board = films.board_of(db, ident)
+        shot = board and board.shot(shot_id)
+        if shot is None:
+            raise Refused(f"plan inconnu : {shot_id}.")
+        if args.command == "shorten":
+            text = args.text.strip()
+            if not 1 <= args.number <= len(shot.lines) or not text:
+                raise Refused(f"Le plan {shot_id} a {len(shot.lines)} réplique(s), et le nouveau texte ne doit pas "
+                              "être vide.")
+            lines = [line.model_dump() for line in shot.lines]
+            lines[args.number - 1]["text"] = text
+            build = films.edit_shot(shot_id, {"lines": lines, "duration": max(2.0, min(shot.duration, 5.0))})
+        else:
+            if len(shot.lines) != 2:
+                raise Refused(f"Le plan {shot_id} n'a pas deux répliques : il n'y a rien à découper.")
+            used = {s.id for s in board.shots} | {t["shot"] for t in films.takes_of(db, ident)}
+            new_id = next(c for n in range(2, 1000) if (c := f"{shot_id[:36]}-{n}") not in used)
+            notes.append(f"Nouveau plan {new_id} après {shot_id}. À relire : leur résumé et leur action, identiques.")
+
+            def build(new):
+                index = next(i for i, s in enumerate(new.shots) if s.id == shot_id)
+                new.shots[index:index + 1] = split_shot(new.shots[index], new_id)
+                return new
+        notes.extend(films.correct(db, ident, films.row(db, ident)["revision"], True, build))
+
+    terminal.write(settings, change)
+    for note in notes:
+        print(note)
+    print(f"Plan {shot_id} corrigé. Lis : animeforge read {ident}. Puis : animeforge resume {ident}")
+    return 0
 
 
 def ask(prompt: str) -> str:
@@ -312,8 +410,8 @@ def serve_web(settings: Settings, args) -> int:
         print(f"Aucun certificat utilisable : le service ne démarre pas. Lance : {COMMAND} cert create",
               file=sys.stderr)
         return NOT_READY
-    engine = fake_engines().image if args.simulate else None
-    app = create_app(settings, engine, accounts, certificates=certificates)
+    engines = fake_engines(scenario=Scenario(seconds=args.simulate_seconds)) if args.simulate else None
+    app = create_app(settings, engines, accounts, certificates=certificates)
     try:
         asyncio.run(server.run(app, certificates, args.host, args.https_port, args.http_port, settings.names))
     except OSError as error:
@@ -343,33 +441,37 @@ def main(argv: list[str] | None = None) -> int:
               f"ou {COMMAND} account password.", file=sys.stderr)
         return 1
     try:
+        if args.command == "write" and not args.simulate:
+            return write_film(settings, args.idea)
         with closing(Database(settings.db_path)) as db:
-            engines = fake_engines(score=demo_score)
-            if args.command == "write" and not args.simulate:
-                engines.llm = Qwen4Engine(settings)
-            pipeline = Pipeline(settings, db, engines, lambda text: print(text, flush=True))
+            pipeline = Pipeline(settings, db, fake_engines(score=demo_score), lambda text: print(text, flush=True))
             if args.command == "write":
-                write_storyboard(pipeline, args.idea, args.simulate)
+                write_storyboard(pipeline, args.idea)
             elif args.command == "read":
                 show_storyboard(pipeline.storyboard(args.project))
+            elif args.command in ("shorten", "split") and terminal.is_film(settings, args.project):
+                return edit_film(settings, args)
             elif args.command == "shorten":
                 for note in pipeline.shorten(args.project, args.shot, args.number, args.text):
                     print(note)
-                print(f"Plan {args.shot} corrigé. Termine avec : animeforge resume {args.project}")
+                print(f"Plan {args.shot} corrigé.")
             elif args.command == "split":
                 ident, notes = pipeline.split(args.project, args.shot)
                 print(f"Nouveau plan {ident} après {args.shot}. À relire :")
                 for note in notes:
                     print(" -", note)
-                print(f"Lis : animeforge read {args.project}. Puis : animeforge resume {args.project}")
+                print(f"Lis : animeforge read {args.project}.")
             elif args.command == "status":
                 show_status(db, args.project)
             elif args.command == "demo":
                 print("Film :", pipeline.render(args.idea)[1])
             elif args.command == "resume":
-                print("Film :", pipeline.resume(args.project))
+                return resume_project(settings, pipeline, args)
             else:
-                print("Film :", pipeline.redo(args.project, args.shot, args.first))
+                return redo_shot(settings, args)
+    except Refused as error:
+        print("Erreur :", error, file=sys.stderr)
+        return 1
     except GpuBusy as error:
         print(error, file=sys.stderr)
         return 2

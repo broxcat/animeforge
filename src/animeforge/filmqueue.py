@@ -1,0 +1,129 @@
+"""File commune aux films et aux images de la page Générer : un ordre, une pause, un calcul à la fois.
+
+Les entrées se déduisent des demandes (`tasks` et `media`) ; seul leur ordre est propre à la file. La demande
+commencée finit son étape (`holder`, `stage`) avant qu'une autre prenne son tour. Fonctions appelées dans une
+transaction.
+"""
+
+from animeforge import catalog, films
+from animeforge.db import Database
+
+
+def sync(db: Database):
+    """Ajoute à la fin ce qui attend et n'a pas de place, retire ce qui n'a plus rien à calculer."""
+    wanted = [("film", r["project"]) for r in db.conn.execute(
+        "SELECT t.project, MIN(f.updated) FROM tasks t JOIN films f ON f.project = t.project "
+        "WHERE t.status != 'failed' AND f.cancelled = 0 GROUP BY t.project ORDER BY 2, 1")]
+    wanted += [("images", r["batch"]) for r in db.conn.execute(
+        "SELECT batch, MIN(created), MIN(seq) FROM media WHERE status IN ('queued', 'running') GROUP BY batch "
+        "ORDER BY 2, 3")]
+    present = {(r["kind"], r["ref"]): r["id"] for r in db.conn.execute("SELECT * FROM queue")}
+    for key, ident in present.items():
+        if key not in wanted:
+            db.conn.execute("DELETE FROM queue WHERE id = ?", (ident,))
+    last = db.conn.execute("SELECT COALESCE(MAX(position), 0) FROM queue").fetchone()[0]
+    for kind, ref in wanted:
+        if (kind, ref) not in present:
+            last += 1
+            db.conn.execute("INSERT INTO queue (kind, ref, position) VALUES (?, ?, ?)", (kind, ref, last))
+    films.stamp(db)
+
+
+def entries(db: Database) -> list:
+    return db.conn.execute("SELECT * FROM queue ORDER BY position, id").fetchall()
+
+
+def state(db: Database):
+    return db.conn.execute("SELECT * FROM queue_state WHERE id = 1").fetchone()
+
+
+def set_state(db: Database, **values):
+    db.conn.execute(f"UPDATE queue_state SET {', '.join(f'{k} = ?' for k in values)} WHERE id = 1",
+                    [*values.values()])
+
+
+def paused(db: Database, entry) -> bool:
+    if entry["kind"] != "film":
+        return False
+    return bool(db.conn.execute("SELECT paused FROM films WHERE project = ?", (entry["ref"],)).fetchone()["paused"])
+
+
+def item(db: Database, entry, stage: str | None = None):
+    """(étape, ligne) du prochain calcul de cette demande, ou None. `stage` limite à cette étape."""
+    if entry["kind"] == "images":
+        found = db.conn.execute("SELECT * FROM media WHERE batch = ? AND status = 'queued' ORDER BY created, seq DESC "
+                                "LIMIT 1", (entry["ref"],)).fetchone()
+        return ("images", found) if found else None
+    board = films.board_of(db, entry["ref"])
+    order = [s.id for s in board.shots] if board else []
+    waiting = [t for t in films.tasks_of(db, entry["ref"])
+               if t["status"] == "queued" and (stage is None or t["kind"] == stage)]
+    if not waiting:
+        return None
+    task = min(waiting, key=lambda t: (films.KIND_ORDER[t["kind"]],
+                                       order.index(t["shot"]) if t["shot"] in order else -1, t["id"]))
+    return task["kind"], task
+
+
+def pick(db: Database):
+    """Prochain calcul : (sorte de demande, ligne), ou None si la file est en pause, arrêtée ou vide."""
+    sync(db)
+    now = state(db)
+    if now["paused"] or now["error"]:
+        return None
+    ordered = entries(db)
+    holder = next((e for e in ordered if e["id"] == now["holder"]), None)
+    choices = [(holder, now["stage"])] if holder else []
+    for entry, stage in [*choices, *((e, None) for e in ordered)]:
+        if not paused(db, entry) and (found := item(db, entry, stage)):
+            set_state(db, holder=entry["id"], stage=found[0])
+            return entry["kind"], found[1]
+    return None
+
+
+def reorder(db: Database, idents: list[str]):
+    sync(db)
+    current = [str(e["id"]) for e in entries(db)]
+    if sorted(current) != sorted(idents):
+        raise films.Refused("La file a changé entre-temps. Recharge la page.", 409)
+    for position, ident in enumerate(idents, 1):
+        db.conn.execute("UPDATE queue SET position = ? WHERE id = ?", (position, int(ident)))
+
+
+def public(db: Database, summary=None) -> dict:
+    with db.reading():
+        return _public(db, summary)
+
+
+def _public(db: Database, summary) -> dict:
+    """Sans écrire : une entrée pas encore placée apparaît au prochain calcul ou à la prochaine demande."""
+    now, found, before, holding = state(db), [], 0, None
+    for entry in entries(db):
+        if entry["kind"] == "film":
+            try:
+                film = (summary or films.summary)(db, entry["ref"])
+            except films.Refused:
+                continue
+            seconds = (film["estimate"] or {}).get("next_stop", 0)
+            shown = {"film": film["id"], "batch": None, "name": film["name"], "paused": film["paused"],
+                     "running": film["state"] == "running"}
+        else:
+            rows = db.conn.execute("SELECT * FROM media WHERE batch = ? AND status IN ('queued', 'running')",
+                                   (entry["ref"],)).fetchall()
+            if not rows:
+                continue
+            seconds = round(sum(catalog.model(r["model"])["seconds"].get(r["resolution"], 0) for r in rows
+                                if catalog.model(r["model"])))
+            shown = {"film": None, "batch": entry["ref"], "name": rows[0]["prompt"][:80], "paused": False,
+                     "running": any(r["status"] == "running" for r in rows)}
+        shown = {"id": str(entry["id"]), "kind": entry["kind"], **shown, "estimate": seconds, "starts_in": before}
+        if not (shown["paused"] or now["paused"]):
+            before += seconds
+        found.append(shown)
+        if entry["id"] == now["holder"] and not shown["paused"]:
+            left = [t for t in films.tasks_of(db, entry["ref"]) if t["kind"] == now["stage"] and t["status"] != "failed"
+                    ] if entry["kind"] == "film" else rows
+            if left:
+                holding = {"id": shown["id"], "stage": now["stage"], "left": len(left), "seconds": seconds}
+    return {"paused": bool(now["paused"]), "waiting": now["waiting"], "error": now["error"], "holding": holding,
+            "entries": found}

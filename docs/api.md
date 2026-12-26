@@ -54,11 +54,11 @@ Dans cet ordre, les contrôles passent avant le 404 : une adresse inconnue sous 
 
 **Média** : `id`, `project`, `origin` (`creation`, `import`), `kind` (`image`), `status` (`queued`, `running`, `done`, `failed`), `batch` (images demandées ensemble), `title`, `prompt`, `model`, `ratio`, `resolution`, `width`, `height`, `seed`, `ext`, `favorite`, `keep`, `delete_at`, `error`, `seconds`, `created`, `finished`. En cours de calcul, il a aussi `live` : `step`, `value`, `max`, `elapsed`.
 
-**Projet** : `id`, `name`, `default`, `count` (médias), `cover` (identifiant du dernier média terminé), `updated`, `shots` (plans du storyboard), `keep`.
+**Projet** : `id`, `name`, `default`, `count` (médias), `cover` (identifiant du dernier média terminé), `updated`, `shots` (plans du storyboard), `keep`, `film` (AF-10 : vrai si le projet est un film).
 
 **Personnage** : `id`, `name`, `description`, `portrait` (identifiant d'un média ou `null`), et `created` sauf dans la réponse à une modification. Dans un texte, il est cité par `@[Nom](perso:identifiant)` ; le serveur le remplace par sa description, mot pour mot.
 
-**Carte graphique** : `used` et `total` en Go (`null` si elle ne répond pas), `loaded` (modèle chargé), `working` (création en cours), `external` (rendu lancé dans le terminal), `short` (un autre programme occupe la carte).
+**Carte graphique** : `used` et `total` en Go (`null` si elle ne répond pas), `loaded` (modèle chargé), `working` (image ou film en cours de calcul), `external` (rendu lancé dans le terminal), `short` (un autre programme occupe la carte).
 
 ## Routes
 
@@ -109,15 +109,128 @@ Un élément absent rend 404. Toute autre adresse sous `/api` rend 404 « Adress
 
 Un commentaire part après 10 s de silence. Le flux se ferme en 3 s au plus si la session ne vaut plus rien, ou si la page ne lit plus. Après une reconnexion, la page relit tout : les événements manqués ne sont pas renvoyés.
 
-Pages de l'interface servies sans session : `/`, `/connexion`, `/generer`, `/canvas`, `/ressources`, `/compte`, ainsi que leurs fichiers (scripts, styles, polices). Interface non compilée : 503.
+Pages de l'interface servies sans session (AF-10 ajoute `/films` et `/films/{id}`) : `/`, `/connexion`, `/generer`, `/canvas`, `/ressources`, `/compte`, ainsi que leurs fichiers (scripts, styles, polices). Interface non compilée : 503.
+
+## Films (AF-10)
+
+Un film est un projet : même identifiant. Étapes : storyboard, images clés, vidéos, film. Muet, 832x480, 16 images/s constantes. Voix, musique et 1080p viendront avec AF-11 et AF-13.
+
+### Parcours
+
+| `stage` | Ce qui se calcule | Ensuite, avec `auto` faux | Avec `auto` vrai (« sans arrêt ») |
+|---|---|---|---|
+| `storyboard` | Qwen4 écrit le storyboard | arrêt : corriger, puis approuver | enchaîne |
+| `images` | 3 images clés par plan (1248x720) | arrêt : choisir une image par plan, puis approuver | retient la première image réussie de chaque plan, puis enchaîne |
+| `videos` | 1 vidéo par plan, depuis l'image retenue | enchaîne (pas d'arrêt) | enchaîne |
+| `film` | plans retenus bout à bout | `state` = `done` | idem |
+
+- **Aucun contrôle automatique avant AF-12** : ni note, ni refus. Les images sont jugées par toi.
+- **Choix** : chaque prise porte `chosen` : `"user"`, `"auto"` ou `null`. En « sans arrêt », c'est la première image réussie, `"auto"` : ce n'est pas un jugement de qualité. La première vidéo réussie d'un plan est retenue d'office (`"auto"`). Un choix automatique ne remplace jamais un choix déjà fait : refaire un plan ajoute une prise, à toi de la choisir.
+- **Une prise n'est jamais effacée**, seulement écartée : `discarded` dit pourquoi (phrase), et elle ne peut plus être choisie. Seule la suppression du projet entier efface.
+- **Plan en échec** (deux essais) : les autres continuent. Le plan porte `error`. Aucun film incomplet n'est monté : `state` = `blocked` quand il ne reste rien à calculer et qu'un plan manque.
+- **Graine** : elle suit le numéro de prise. Un calcul en échec consomme son numéro, et un second essai ou une reprise change de graine : une erreur liée à la graine ne se répète pas. Un calcul coupé (arrêt, panne générale) est refait avec la même.
+
+### Objets
+
+**Film** (résumé) : `id`, `name`, `idea`, `length` (`short`, `normal`), `auto`, `stage`, `state`, `paused`, `revision` (change à chaque modification du storyboard), `created`, `updated`, `shots` (nombre), `progress` `{done, total}` (calculs de l'étape en cours), `estimate`, `live`, `error` (phrase ou `null`), `film` (identifiant de la prise du film, ou `null`), `stale` (vrai si les choix ont changé depuis le montage), `cover` (identifiant de la prise dont la vignette représente le film : le film, sinon la première image choisie, sinon la première image réussie, ou `null`), `since` (secondes Unix de l'entrée dans le couple `stage` + `state` actuel ; renommer ou choisir une prise sans en changer ne le bouge pas).
+
+- `state` : `queued` (attend son tour), `running`, `waiting` (attend ton accord), `blocked` (quelque chose a échoué, voir `error`), `done`, `cancelled`. `paused` est indépendant.
+- `live` : `null`, ou `{kind, shot, number, step, value, max, elapsed}` ; `step` comme pour les images (« Chargement du modèle », « Pause, carte trop chaude (92 °C) »...). `kind` : `storyboard`, `shot` (réécriture d'un plan), `image`, `video`, `film`.
+- `estimate` : `{next_stop, total, starts_in, measured}`, en secondes, ou `null` s'il n'y a rien à calculer. **C'est une estimation, à afficher comme telle.** `next_stop` : calcul restant du film jusqu'à son prochain arrêt (pour un film `waiting` : ce que lancera « approuver », jusqu'à l'arrêt suivant) ; `total` : jusqu'au film fini, sans compter le temps où il attend ton accord ; `starts_in` : calcul des demandes placées avant. Calculée avec les temps mesurés (`catalog.py`) et la durée des plans, puis recalée sur les temps réels du projet (`measured` vrai).
+
+**Film détaillé** (`GET /api/films/{id}`) : le résumé, plus `title`, `characters`, `places`, `objects` (vides tant que le storyboard n'est pas écrit), `plans`, liste des plans, et `montages`, les prises `kind: film`, plus anciennes d'abord.
+
+**Plan** : `id`, `summary`, `framing`, `action`, `movements` (liste), `camera`, `keeps`, `characters`, `objects`, `place`, `lines` (`{character, text}`), `duration` (secondes), `error`, `rewriting` (booléen), `pending` `{images, videos}` (calculs demandés et pas finis, celui en cours compris), `images` et `videos` (prises, les plus anciennes d'abord, écartées comprises). Les répliques s'affichent ; le film est muet. Durée d'un plan : la plus longue entre `duration` et celle estimée des répliques, 5 s au plus.
+
+Identifiants : plan, personnage, décor et objet suivent `^[a-z0-9][a-z0-9_-]{0,39}$` (le `_` est permis) ; prise et entrée de file : des chiffres.
+
+**Prise de film** : `id` (nombre), `kind` (`image`, `video`, `film`), `shot` (vide pour le film), `number`, `prompt`, `seed`, `model`, `settings` (réglages réellement employés, clés en anglais), `seconds` (temps de calcul), `duration` (durée du clip ou du film, `null` pour une image), `source` (image d'une vidéo), `created`, `chosen`, `discarded`.
+
+### Routes
+
+| Méthode et adresse | Demande | Réponse |
+|---|---|---|
+| `POST /api/films` | `idea` (1 à 1000 caractères) ; facultatifs : `name` (80 caractères au plus), `length` (`normal`), `auto` (faux) | 201, film ; mis en file |
+| `GET /api/films` | | liste, les plus récents d'abord |
+| `GET /api/films/{id}` | | film détaillé ; 404 |
+| `PATCH /api/films/{id}` | `name`, `auto`, `paused` (chacun facultatif) | film. `auto` passé à vrai sur un film qui attend le fait avancer |
+| `POST /api/films/{id}/approve` | `stage` (l'étape approuvée : `storyboard` ou `images`), `revision` | film remis en file. 409 si le film n'en est pas là, ou si un plan qui a des images n'en a pas de choisie (`missing` : identifiants des plans) |
+| `POST /api/films/{id}/cancel` | | film `cancelled` : le calcul en cours est arrêté, les prises finies sont gardées |
+| `POST /api/films/{id}/resume` | | relance un film annulé ou `blocked` (seuls les calculs qui manquent) et lève sa pause |
+| `POST /api/films/{id}/assemble` | | refait le film avec les prises choisies ; 409 s'il manque un plan |
+| `POST /api/films/{id}/shots/{shot}/takes` | `kind` (`image`, `video`), `count` (1 à 4 images, 1 vidéo) | film ; prises en file, nouvelles graines. 409 pour une vidéo sans image choisie |
+| `POST /api/takes/{id}/choose` | | plan. Choisir une vidéo choisit aussi son image. Choisir une autre image reprend sa vidéo si elle existe, sinon le film revient à l'étape `images`, à approuver. 409 pour une prise écartée |
+| `GET /api/takes/{id}/file` | `download=1` pour télécharger | PNG ou MP4 ; requêtes `Range` acceptées (lecture et avance dans la vidéo). Vaut pour le film : `id` = `film` |
+| `GET /api/takes/{id}/thumb` | | vignette WebP (vidéo : celle de son image ; film : celle du premier plan) |
+
+La suppression d'un film passe par `DELETE /api/projects/{id}` : 409 tant qu'un de ses calculs est en cours (annuler d'abord).
+
+### Corriger le storyboard
+
+| Méthode et adresse | Demande |
+|---|---|
+| `PATCH /api/films/{id}/shots/{shot}` | au choix : `summary`, `framing`, `action`, `movements`, `camera`, `keeps`, `characters` (2 au plus), `objects` (3 au plus), `place`, `lines` (2 au plus), `duration` (2 à 5) |
+| `DELETE /api/films/{id}/shots/{shot}` | supprime le plan ; 409 pour le dernier |
+| `POST /api/films/{id}/shots/{shot}/rewrite` | « refaire ce plan » : Qwen4 le réécrit seul ; `instruction` facultative (français, 500 caractères au plus). Les autres plans ne changent pas |
+| `PUT /api/films/{id}/characters/{cid}` | fiche : `name`, `role`, `voice`, `kind`, `species`, `age`, `hair`, `eyes`, `outfit`, `mark`, `extra`. La description est reconstruite par le serveur. Pour un storyboard ancien sans fiche : `description` |
+| `PUT /api/films/{id}/places/{pid}`, `.../objects/{oid}` | `description` |
+| `POST /api/films/{id}/storyboard/rewrite` | réécrit tout ; facultatifs : `idea`, `length`. L'ancien storyboard reste affiché tant que le nouveau n'est pas écrit |
+
+Toutes demandent `revision` (dans le corps, ou en paramètre pour `DELETE`) et rendent le film détaillé, avec `warnings` (phrases, par exemple des répliques trop longues pour 5 s).
+
+- **Dire avant d'écarter** : si la correction écarte des prises, la première réponse est **409** `{detail, affected: {plans: [{id, images, videos}], film}, revision}` et rien ne change. Renvoyer la même demande avec `confirm: true`. Pour une réécriture par Qwen4, `affected` annonce le maximum ; seules les prises dont le texte envoyé au modèle change vraiment sont écartées.
+- **Ce qui dépend de quoi** : le texte de l'image (cadrage, action, fiches, objets, décor) écarte images et vidéos ; mouvements, caméra, « ce qui ne change pas » et durée écartent les vidéos seules ; résumé, nom, rôle, voix : rien.
+- **Après une correction qui écarte**, le film revient à l'étape correspondante (`storyboard` si des images manquent, `images` si seules des vidéos manquent) et s'arrête : approuver ne calcule que ce qui manque. En « sans arrêt », le recalcul part tout seul.
+- **409** aussi si `revision` est périmée (« Le storyboard a changé ailleurs. Recharge la page. »), ou si le calcul en cours porte sur un plan touché (mettre en pause ou attendre).
+- Les règles imposées à Qwen4 ne s'appliquent pas aux corrections faites à la main.
+- `GET /api/studio` gagne `film` : `{lengths: {short: [4, 6], normal: [6, 10]}, framings, cameras, takes_per_image: 3, max_seconds: 5, max_movements: 3, kinds}` (`kinds` : valeurs de `kind` d'une fiche). « court » : 4 à 6 plans, 12 à 30 s ; « normal » : 6 à 10 plans, 20 à 45 s.
+
+### File commune
+
+Une seule file pour les films et les images de la page Générer, pour le site et le terminal. Seul le service calcule.
+
+| Méthode et adresse | Demande | Réponse |
+|---|---|---|
+| `GET /api/queue` | | `{paused, waiting, error, holding, entries}` |
+| `PATCH /api/queue` | `paused` | file. `false` relance aussi après une panne générale |
+| `PUT /api/queue/order` | `ids` : toutes les entrées, dans le nouvel ordre | file ; 409 si la file a changé entre-temps |
+
+- Une entrée : `{id, kind, film, batch, name, running, paused, estimate, starts_in}`, dans l'ordre. `id` : chaîne de chiffres. `kind` vaut `film` (`film` = identifiant) ou `images` (`batch`). `estimate` : toujours un nombre, les secondes de calcul jusqu'à sa sortie de la file (prochain arrêt ou fin) ; `starts_in` : celles des demandes placées avant. Un film qui attend ton accord sort de la file ; approuvé, il revient à la fin.
+- Annuler une entrée `images` : `cancel` sur chaque média du lot (`GET /api/media?status=active`, champ `batch`) ; pas de route par lot.
+- `holding` : `null`, ou `{id, stage, left, seconds}` : la demande dont l'étape est commencée (`stage` : `storyboard`, `shot`, `image`, `video`, `film`, `images`), le nombre de calculs qui lui restent dans cette étape et leur durée estimée. **Une entrée placée avant elle ne commencera qu'à la fin de cette étape** : à dire à l'écran (mettre ce film en pause passe tout de suite à la suivante, après le calcul en cours).
+- **Un calcul à la fois**, une prise par calcul. La demande commencée finit son étape avant qu'une autre prenne son tour (tous les plans d'une étape avant de changer de modèle) : un changement d'ordre vaut à la fin de l'étape en cours.
+- **Pause** (globale ou d'un film) : le calcul en cours finit (une vidéo de 5 s : environ 7 minutes, 9 pour la première), puis rien de nouveau ; en pause globale le modèle est déchargé. Pause et ordre survivent à un redémarrage. **Annuler** arrête le calcul en cours.
+- **Arrêt du service, même brutal** : rien de fini n'est perdu ni refait ; le calcul coupé recommence avec la même graine. Au démarrage, avant tout (même file vide, en pause ou arrêtée), un calcul resté dans ComfyUI est arrêté ; seulement s'il vient d'AnimeForge.
+- **Carte prise par un autre programme** : rien n'échoue. `waiting` porte la phrase (« La carte graphique est occupée par un autre programme. La file attend et réessaie. ») et la file réessaie toutes les 30 s.
+- **Panne générale** (ComfyUI arrêté, carte perdue, surchauffe, disque plein, modèle qui ne se charge pas) : la file s'arrête, `error` dit quoi faire, rien n'est mis en échec ; `PATCH /api/queue {"paused": false}` reprend.
+
+### Événements ajoutés
+
+| Nom | Données | Quand |
+|---|---|---|
+| `queue` | la file | à la connexion, puis à chaque changement |
+| `film` | le résumé d'un film, tel quel | créé, ou un de ses champs change (`live` y vaut toujours `null`) |
+| `film_live` | `{id, live}` | chaque pas de calcul |
+| `shot` | `{film, plan}` | prise ajoutée, choisie ou écartée, erreur d'un plan |
+| `storyboard` | `{film, revision}` | storyboard écrit ou modifié : relire `GET /api/films/{id}` |
+| `film_removed` | `{id}` | film supprimé |
+
+### Terminal
+
+- `write` crée le film, attend le storyboard et l'affiche ; le film attend ensuite l'accord (site, ou `resume`). `write --simulate` reste direct, sans la file.
+- `resume PROJET` relance ce qui manque (annulation, pause du film, échecs, file arrêtée par une panne) et **respecte les arrêts** : s'il attend un accord, il le dit et s'arrête. Seul `resume PROJET --auto` passe en « sans arrêt ». `redo PROJET PLAN --from image|video [--auto]` écarte les prises du plan et les refait ; `--from voice` attend AF-11. `shorten` et `split` corrigent le storyboard avec les mêmes dépendances. Un ancien rendu simulé déjà monté n'est pas relancé.
+- `--simulate` (`resume`, `redo`) : modèles simulés, refusé quand le service tourne. `serve --simulate [--simulate-seconds 2]` simule toute la chaîne d'un film.
+- Service arrêté : le terminal fait tourner la même file lui-même, dans son ordre, jusqu'à ce que sa demande s'arrête. Un seul processus à la fois (verrou).
+- `demo` reste la chaîne complète simulée (voix et musique comprises), hors file.
 
 ## File d'attente
 
-- La file est la table `media`. Une création à la fois, dans l'ordre des demandes. La graine est fixée dès la demande.
+**Depuis AF-10**, les images entrent dans la [file commune](#file-commune) : ordre modifiable, pause, carte prise = attente, et une panne générale arrête la file sans rien mettre en échec : les demandes restent en attente.
+
+- Les créations sont dans la table `media`, leur ordre dans la [file commune](#file-commune). Une création à la fois ; la graine est fixée dès la demande.
 - Après un arrêt du service, une création en cours repasse en attente et donnera la même image.
 - Carte trop chaude : la création reste `running` et `live.step` vaut « Pause, carte trop chaude (92 °C) » tant que la carte est à 70 °C ou plus (le seuil de reprise), puis « Pause, la carte refroidit (55 °C) » une fois dessous : la reprise attend 30 s de suite sous ce seuil. Le nombre suit la température, et le début « Pause, » ne change pas. `live.value` et `live.max` reviennent à 0 si le calcul a été coupé : il sera refait avec la même graine. L'annulation reste possible. L'attente peut durer jusqu'à une heure et ne compte pas dans `seconds`. Coupée trois fois de suite, ou sans refroidissement tenu au bout d'une heure, la création échoue avec une phrase qui le dit : panne générale.
-- Une panne générale (carte prise, ComfyUI arrêté, disque plein, surchauffe) met aussi en échec les demandes en attente. « Réessayer » les relance avec la même graine.
-- Anima est déchargé après 5 minutes sans demande. Tant qu'il est chargé, un rendu lancé dans le terminal est refusé.
+- Anima est déchargé après 5 minutes sans demande.
 
 ## Suppression automatique (AF-31)
 
@@ -162,6 +275,8 @@ Pages de l'interface servies sans session : `/`, `/connexion`, `/generer`, `/can
 
 **Sur chaque média** : `keep` (booléen, « À garder ») et `delete_at` (secondes Unix, ou `null` : élément protégé, suppression désactivée ou suspendue, import, ou création en attente ou en cours). La date est au plus tôt : elle recule si le service est arrêté. Sur chaque projet : `keep` (garde les prises du terminal).
 
+AF-10 : les prises d'un film non terminé (en file, en attente d'un accord, en échec ou annulé) sont toujours gardées, avec leurs vignettes.
+
 **Journal** : `{seq, at, kind, id, project, title, created, size, days, files, state, reason}`. `state` : `deleted`, `refused` (élément gardé en base, `reason` dit pourquoi), `pending` (effacement commencé, sera fini) ou `error`. `files` : chemins relatifs au dossier des projets, pour lecture seulement.
 
 **Événement `cleanup`** (SSE) : mêmes données que `GET /api/cleanup`, à la connexion puis à chaque changement de réglage, d'état ou après des suppressions. À sa réception, relire la liste des médias : les `delete_at` ont pu changer. Les médias supprimés arrivent aussi par `removed`.
@@ -170,4 +285,4 @@ Commande terminal, en lecture seule : `animeforge cleanup preview [--days 7|30|9
 
 ## Pas encore dans l'API
 
-Vidéo, Timeline, Canvas, Agent, image de référence, lancement d'un film. Les rendus du terminal sont seulement lisibles, par `GET /api/projects/{id}`.
+Vidéo seule, Timeline, Canvas, Agent, image de référence, voix et musique d'un film.

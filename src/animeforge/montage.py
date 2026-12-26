@@ -30,3 +30,14 @@ def assemble(clips: list[Path], voices: list[tuple[Path, float]], music: Path,
                    f"apad=whole_dur={seconds},atrim=0:{seconds}[a]")
     ffmpeg(*inputs, "-filter_complex", ";".join(filters), "-map", "[v]", "-map", "[a]",
            *X264, "-c:a", "aac", "-movflags", "+faststart", out)
+
+
+def join(clips: list[Path], out: Path, width: int, height: int, fps: int):
+    """Plans bout à bout, sans son, à cadence constante."""
+    inputs, filters = [], []
+    for i, path in enumerate(clips):
+        inputs += ["-i", path]
+        filters.append(f"[{i}:v]scale={width}:{height},setsar=1,fps={fps},setpts=PTS-STARTPTS[v{i}]")
+    filters.append("".join(f"[v{i}]" for i in range(len(clips))) + f"concat=n={len(clips)}:v=1:a=0[v]")
+    ffmpeg(*inputs, "-filter_complex", ";".join(filters), "-map", "[v]", "-an", "-r", fps,
+           *X264, "-crf", "16", "-movflags", "+faststart", out)

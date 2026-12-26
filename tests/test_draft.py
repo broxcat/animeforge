@@ -4,6 +4,7 @@ import hashlib
 import json
 import sqlite3
 from contextlib import closing
+from dataclasses import replace
 from functools import partial
 
 import pytest
@@ -12,11 +13,12 @@ from animeforge.cli import main
 from animeforge.config import Settings
 from animeforge.db import Database
 from animeforge.engines.base import TRUNCATED, Result
-from animeforge.engines.fake import demo_storyboard
+from animeforge.engines.fake import demo_storyboard, fake_engines
 from animeforge.engines.qwen4 import Qwen4Engine
 from animeforge.pipeline import PipelineError
 from animeforge.storyboard import (INSTRUCTIONS, Draft, DraftError, ShortDraft, Storyboard, build_prompt, video_prompt)
 from animeforge.storyboard import parse_draft as parse_scene
+from animeforge.vram import Usage
 
 parse_draft = partial(parse_scene, model=ShortDraft)  # la scène factice a 3 plans
 
@@ -391,7 +393,7 @@ def test_commands(settings, monkeypatch, capsys):
     monkeypatch.setenv("ANIMEFORGE_GPU_LOCK", str(settings.gpu_lock))
     assert main(["write", "--simulate", "idée"]) == 0
     out = capsys.readouterr().out
-    assert "0 essai(s) refusé(s)" in out and "film factice" in out and "Réplique 1, Mika" in out
+    assert "0 essai(s) refusé(s)" in out and "Modèle simulé" in out and "Réplique 1, Mika" in out
     ident = out.split("projet ")[-1].split(".")[0]
     assert main(["read", ident]) == 0
     assert main(["split", ident, "p2"]) == 0
@@ -423,6 +425,7 @@ def test_write_command_uses_qwen4_and_always_unloads_it(settings, monkeypatch, c
 
     class Model(Qwen4Engine):
         draft = ShortDraft
+        size = 0
 
         def load(self):
             events.append("load")
@@ -430,21 +433,28 @@ def test_write_command_uses_qwen4_and_always_unloads_it(settings, monkeypatch, c
         def unload(self):
             events.append("unload")
 
+        def usage(self):
+            return Usage(1, 0, "", {}, 0)
+
         def run(self, job):
             events.append("run")
             if isinstance(answer, Exception):
                 raise answer
             return Result(text=answer)
 
+    def engines(settings):
+        return replace(fake_engines(), llm=Model(settings))
+
     monkeypatch.setenv("ANIMEFORGE_PROJECTS", str(settings.projects_dir))
     monkeypatch.setenv("ANIMEFORGE_GPU_LOCK", str(settings.gpu_lock))
-    monkeypatch.setattr("animeforge.cli.Qwen4Engine", Model)
+    monkeypatch.setattr("animeforge.cli.real_engines", engines)
     assert main(["write", "idée"]) == code
     assert "run" in events and events[-1] == "unload" and events.count("load") == events.count("unload")
     with closing(Database(Settings().db_path)) as db:
-        assert len(db.projects()) == (code == 0)
+        [project] = [p for p in db.projects() if p["id"] != "defaut"]  # le film reste, avec ou sans storyboard : « resume » le relance
+        assert bool(project["storyboard"]) == (code == 0)
     if isinstance(answer, Exception):
-        assert "Qwen4 coupé" in capsys.readouterr().err
+        assert "Qwen4 n'a pas écrit" in capsys.readouterr().err
 
 
 # Objets de l'histoire.

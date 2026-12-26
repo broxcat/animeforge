@@ -17,12 +17,12 @@ from pathlib import Path
 from animeforge import thermal
 from animeforge.config import Settings
 from animeforge.db import Database
-from animeforge.engines.base import IMAGE, MOTION, TRUNCATED, Engines, GpuLost, Job
+from animeforge.engines.base import IMAGE, MOTION, TRUNCATED, Engines, Job, Outage
 from animeforge.gpu import GpuArbiter
 from animeforge.montage import assemble
 from animeforge.storyboard import (FPS, INSTRUCTIONS, MAX_SECONDS, VOICE_MARGIN, Draft, DraftError, Line, Shot,
                                    ShotTooLong, Storyboard, build_prompt, parse_draft, shot_frames, shot_seconds,
-                                   speech_seconds, video_prompt)
+                                   speech_seconds, split_shot, video_prompt)
 
 MAX_IDEA = 1000  # caractères
 TRUNCATED_ERROR = "Réponse coupée par la limite avant la fin. Écris des textes plus courts."
@@ -46,8 +46,8 @@ class StepFailed(PipelineError):
 
 
 def is_general(error: Exception) -> bool:
-    """GPU perdu ou disque plein. FFmpeg et ComfyUI ne donnent le disque plein que dans leur texte."""
-    return (isinstance(error, (GpuLost, sqlite3.Error))
+    """Panne d'un moteur (`Outage`) ou disque plein. FFmpeg et ComfyUI ne donnent le disque plein que dans leur texte."""
+    return (isinstance(error, (Outage, sqlite3.Error))
             or getattr(error, "errno", None) in (errno.ENOSPC, errno.EDQUOT, errno.EROFS)
             or "No space left on device" in str(error))
 
@@ -156,14 +156,9 @@ class Pipeline:
                 raise PipelineError(f"le plan {shot_id} n'a pas deux répliques : utilise shorten {ident} {shot_id} "
                                     "1 \"texte plus court\"")
             new_id = self._new_shot_id(ident, board, shot_id)
-            half = (len(shot.movements) + 1) // 2 if len(shot.movements) > 1 else len(shot.movements)
-            second = shot.model_copy(update={
-                "id": new_id, "lines": shot.lines[1:],
-                "movements": shot.movements[half:] or list(shot.movements),
-                "duration": shot_seconds(shot.lines[1:], 2)}, deep=True)
-            shot.movements = shot.movements[:half]
-            shot.lines, shot.duration = shot.lines[:1], shot_seconds(shot.lines[:1], 2)
-            board.shots.insert(board.shots.index(shot) + 1, second)
+            index = board.shots.index(shot)
+            shot, second = split_shot(shot, new_id)
+            board.shots[index:index + 1] = [shot, second]
             board = Storyboard.model_validate(board.model_dump())
             with self.db.transaction():
                 self.db.set_storyboard(ident, board.model_dump_json())

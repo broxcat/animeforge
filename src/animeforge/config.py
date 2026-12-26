@@ -24,7 +24,9 @@ class Settings:
     comfy_url: str = "http://127.0.0.1:8188"
     https_port: int = 8443
     http_port: int = 8080  # ne fait que rediriger vers HTTPS
+    reclaim_retry: float = 2  # au démarrage, ComfyUI muet : délai avant de réessayer
     idle_seconds: float = 300  # sans demande, Anima est déchargé
+    busy_retry: float = 30  # carte prise par un autre programme : délai avant de réessayer
     import_bytes: int = 20_000_000
     import_pixels: int = 50_000_000
     width: int = 832
@@ -49,6 +51,11 @@ class Settings:
     @property
     def db_path(self) -> Path:
         return self.projects_dir / "animeforge.db"
+
+    @property
+    def queue_lock(self) -> Path:
+        """Tenu par le seul processus qui calcule la file : le service, ou le terminal s'il est arrêté."""
+        return self.projects_dir / "file.lock"
 
     @property
     def media_dir(self) -> Path:

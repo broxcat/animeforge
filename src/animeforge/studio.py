@@ -1,10 +1,12 @@
-"""Bibliothèque et file d'attente de l'interface : une création à la fois, dans l'ordre des demandes.
+"""Bibliothèque de l'interface, et le fil qui calcule la file commune : un calcul à la fois.
 
-La file est la table `media` : une ligne `queued` attend, `running` est en cours. Après un arrêt, une ligne
-`running` repasse en attente ; sa graine est déjà choisie, l'image sera donc la même.
+La file (filmqueue) mêle les images de la page Générer (table `media`) et les calculs des films (table `tasks`).
+Après un arrêt, ce qui était `running` repasse en attente ; sa graine est déjà choisie, le résultat sera donc le même.
+Un seul processus calcule : celui qui tient `file.lock`, le service, ou le terminal quand le service est arrêté.
 """
 
 import errno
+import fcntl
 import logging
 import re
 import secrets
@@ -13,32 +15,26 @@ import threading
 import time
 from contextlib import closing
 
-from animeforge import catalog, pictures, thermal
+from animeforge import catalog, filmqueue, films, pictures, thermal
 from animeforge.comfy import ComfyDown
 from animeforge.config import Settings
 from animeforge.db import Database
-from animeforge.engines.base import Cancelled, Engine, GpuLost, Job, Overheated
+from animeforge.engines.base import Cancelled, Engine, Engines, GpuLost, Job, Overheated
+from animeforge.filmrun import LoadFailed, Runner, TaskFailed
+from animeforge.films import Refused, new_id
 from animeforge.gpu import GpuArbiter, GpuBusy
+from animeforge.llama import LlamaDown
+from animeforge.pipeline import is_general
+from animeforge.storyboard import DraftError
 from animeforge.vram import VramShortage, gb, read_vram
 
 log = logging.getLogger("animeforge")
 DEFAULT_PROJECT = "defaut"
+RECLAIM_TRIES = 5  # au démarrage, puis la file avance : chaque chargement de modèle reprend aussi la carte
 DISK_FULL = "Le disque des projets est plein. Supprime des créations, puis réessaie."
 MENTION = re.compile(r"@\[([^\]\n]*)\]\(perso:([0-9a-f]{12})\)")
 FIELDS = ("id", "project", "origin", "kind", "status", "batch", "title", "prompt", "model", "ratio", "resolution",
           "width", "height", "seed", "ext", "favorite", "error", "seconds", "created", "finished")
-
-
-class Refused(ValueError):
-    """Demande impossible ; le texte est montré tel quel dans l'interface."""
-
-    def __init__(self, text: str, code: int = 422):
-        super().__init__(text)
-        self.code = code
-
-
-def new_id() -> str:
-    return secrets.token_hex(6)
 
 
 def disk_full(error: Exception) -> bool:
@@ -47,48 +43,82 @@ def disk_full(error: Exception) -> bool:
             or (isinstance(error, sqlite3.Error) and "disk is full" in text))
 
 
-def explain(error: Exception) -> tuple[str, bool]:
-    """Phrase qui dit quoi faire, et vrai si la panne toucherait aussi les demandes suivantes."""
-    if isinstance(error, VramShortage):
+WAITING_CARD = "La carte graphique est occupée par un autre programme. La file attend et réessaie."
+WAITING_RENDER = "Un autre rendu AnimeForge utilise la carte graphique. La file attend et réessaie."
+FAILED = {"image": "L'image n'a pas pu être créée", "video": "La vidéo n'a pas pu être créée",
+          "storyboard": "Qwen4 n'a pas écrit un storyboard valable", "shot": "Qwen4 n'a pas réécrit ce plan",
+          "film": "Le film n'a pas pu être monté"}
+
+
+def waits(error: Exception) -> str | None:
+    """La phrase d'attente si la carte est prise par un autre : rien n'échoue, la file réessaiera."""
+    if isinstance(error, VramShortage) and error.external:
         try:
-            detail = f" ({gb(read_vram().free)} libres)"
+            return WAITING_CARD.replace(". ", f" ({gb(read_vram().free)} libres). ", 1)
         except GpuLost:
-            detail = ""
-        return (f"La carte graphique est occupée par un autre programme{detail}. "
-                "Éteins le container Ollama, puis réessaie."), True
+            return WAITING_CARD
     if isinstance(error, GpuBusy):
-        return ("Un rendu AnimeForge lancé dans le terminal utilise la carte graphique. "
-                "Attends sa fin, puis réessaie."), True
+        return WAITING_RENDER
+    return None
+
+
+def explain(error: Exception, kind: str = "image") -> tuple[str, bool]:
+    """Phrase qui dit quoi faire, et vrai si la panne est générale : la file s'arrête."""
+    if isinstance(error, LoadFailed):
+        text, general = explain(error.__cause__, kind)
+        if not general:
+            text = ("Le modèle ne se charge pas. Lance « journalctl -u animeforge-web » dans le container, "
+                    "corrige la cause, puis clique sur « Relancer la file ».")
+        return text, True
+    if isinstance(error, VramShortage):
+        return (f"La carte graphique manque de place ({error}). Redémarre le service avec « sudo systemctl restart "
+                "animeforge-web », puis clique sur « Relancer la file »."), True
     if isinstance(error, ComfyDown):
         return ("Le moteur d'images est arrêté. Lance « sudo systemctl restart comfyui » dans le container, "
-                "puis réessaie."), True
+                "puis clique sur « Relancer la file »."), True
+    if isinstance(error, LlamaDown):
+        return ("Qwen4 ne démarre pas. Lance « journalctl -u animeforge-web » dans le container, puis clique sur "
+                "« Relancer la file »."), True
     if isinstance(error, Overheated):
         return str(error), True  # déjà rédigé pour l'utilisateur
     if isinstance(error, GpuLost):
-        return "La carte graphique ne répond plus. Redémarre le container, puis réessaie.", True
+        return "La carte graphique ne répond plus. Redémarre le container, puis clique sur « Relancer la file ».", True
     if disk_full(error):
         return DISK_FULL, True
     if isinstance(error, sqlite3.Error):
-        return "La base des projets est illisible. Vérifie l'espace disque, puis réessaie.", True
-    if "out of memory" in str(error).lower():
+        return "La base des projets est illisible. Vérifie l'espace disque, puis clique sur « Relancer la file ».", True
+    if is_general(error):
+        return f"Panne générale ({error}). Corrige la cause, puis clique sur « Relancer la file ».", True
+    cause = error.__cause__ if isinstance(error, TaskFailed) and error.__cause__ else error
+    if "out of memory" in str(cause).lower():
         return "La carte graphique a manqué de mémoire. Choisis 480p, ou réessaie.", False
-    return ("L'image n'a pas pu être créée. Réessaie ; si l'erreur revient, lance « journalctl -u animeforge-web » "
+    if isinstance(cause, DraftError):
+        return f"{FAILED[kind]} : {str(cause).splitlines()[0]} Clique sur « Réessayer », ou change l'idée.", False
+    return (f"{FAILED[kind]}. Réessaie ; si l'erreur revient, lance « journalctl -u animeforge-web » "
             "dans le container."), False
 
 
 class Studio:
-    def __init__(self, settings: Settings, engine: Engine, publish=lambda kind, data: None):
-        self.settings, self.engine, self.publish = settings, engine, publish
+    def __init__(self, settings: Settings, engines: Engine | Engines, publish=lambda kind, data: None):
+        if isinstance(engines, Engine):  # la seule page Générer
+            engines = Engines(llm=None, voice=None, image=engines, video=None, upscale=None, music=None)
+        self.settings, self.engines, self.engine, self.publish = settings, engines, engines.image, publish
         self.arbiter: GpuArbiter | None = None  # présent tant que le verrou est pris et le modèle chargé
         self.lock = threading.RLock()  # protège l'état ci-dessous et les changements de statut
         self.wake = threading.Event()
         self.stopping = threading.Event()
-        self.current: str | None = None
+        self.current: str | None = None  # image de la page Générer en cours
+        self.task = None  # calcul de film en cours
         self.cancel = threading.Event()
         self.live: dict = {}
         self.resumed: str | None = None
+        self.retry_at = 0.0  # carte prise : pas avant
+        self.fault: str | None = None  # file arrêtée, quand la base n'a pas pu l'écrire (disque plein)
         self.cleaner = None  # suppression automatique, qui ajoute `keep` et `delete_at` à chaque média
         self.thread: threading.Thread | None = None
+        self.reclaim_left = RECLAIM_TRIES  # zéro : le calcul d'un AnimeForge tué net est repris, ou abandonné
+        self.reclaim_at = 0.0
+        self._queue_file = None
 
     # --- vie du service
 
@@ -97,10 +127,38 @@ class Studio:
         with self.db() as db:
             db.conn.execute("INSERT OR IGNORE INTO projects (id, idea, name) VALUES (?, '', ?)",
                             (DEFAULT_PROJECT, "Mes créations"))
-            db.conn.execute("UPDATE media SET status = 'queued' WHERE status = 'running'")
+
+    def own_queue(self) -> bool:
+        """Prend la file si aucun autre processus ne la calcule, et reprend ce qu'un arrêt avait coupé."""
+        if self._queue_file:
+            return True
+        file = open(self.settings.queue_lock, "a")
+        try:
+            fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            file.close()
+            return False
+        try:
+            with self.db() as db, db.transaction():
+                db.conn.execute("UPDATE media SET status = 'queued' WHERE status = 'running'")
+                db.conn.execute("UPDATE tasks SET status = 'queued' WHERE status = 'running'")
+                filmqueue.set_state(db, waiting=None)
+                films.forget_orphans(db)
+                filmqueue.sync(db)
+        except BaseException:
+            file.close()
+            raise
+        self._queue_file = file
+        return True
+
+    def leave_queue(self):
+        if self._queue_file:
+            self._queue_file.close()
+            self._queue_file = None
 
     def start(self):
         self.prepare()
+        self.own_queue()
         self.thread = threading.Thread(target=self._loop, name="file", daemon=True)
         self.thread.start()
 
@@ -109,6 +167,13 @@ class Studio:
         self.wake.set()
         if self.thread:
             self.thread.join(60)
+        if not (self.thread and self.thread.is_alive()):
+            self.leave_queue()
+
+    def kick(self):
+        """Après une reprise demandée : réessayer tout de suite."""
+        self.retry_at, self.fault = 0.0, None
+        self.wake.set()
 
     def db(self):
         return closing(Database(self.settings.db_path))
@@ -180,11 +245,16 @@ class Studio:
         seed = row["seed"] if same_seed else secrets.randbelow(2**32)
         return self._enqueue([{**{key: row[key] for key in keep}, "seed": seed}])
 
+    def _sync_queue(self):
+        with self.db() as db, db.transaction():
+            filmqueue.sync(db)
+
     def _enqueue(self, wanted: list[dict]) -> list[dict]:
         batch, now = new_id(), time.time()
         rows = [{**values, "id": new_id(), "origin": "creation", "status": "queued", "batch": batch, "created": now}
                 for values in wanted]
         self._insert(rows[::-1])  # la première demandée sera aussi la première affichée
+        self._sync_queue()
         items = self.public_all([self.get(row["id"]) for row in rows])
         self.publish("media", {"items": items})
         self.wake.set()
@@ -225,6 +295,7 @@ class Studio:
             if self.get(ident)["status"] != "failed":
                 raise Refused("Cette création n'est pas en échec.", 409)
             db.conn.execute("UPDATE media SET status = 'queued', error = NULL WHERE id = ?", (ident,))
+        self._sync_queue()
         self._changed(ident)
         self.wake.set()
         return self.public(self.get(ident))
@@ -238,6 +309,8 @@ class Studio:
             elif row["status"] == "queued":
                 self._forget([row])
                 return
+            elif row["status"] == "running":
+                raise Refused("Le terminal calcule cette image : attends sa fin.", 409)
             else:
                 raise Refused("Cette création est déjà terminée.", 409)
         self._changed(ident)
@@ -265,6 +338,7 @@ class Studio:
             self._unlink(rows)
             self._erase(idents)
         self._unlink(rows)
+        self._sync_queue()
         self.publish("removed", {"ids": idents})
 
     def _erase(self, idents: list[str]):
@@ -304,20 +378,76 @@ class Studio:
         while not self.stopping.is_set():
             try:
                 self.wake.clear()
-                row = self._take()
-                if row is not None:
-                    self._work(row)
+                if not self.own_queue():  # le terminal calcule : attendre qu'il ait fini
+                    self.wake.wait(1)
+                    continue
+                if self.step():
                     idle_since = time.monotonic()
                     continue
-                left = self.settings.idle_seconds - (time.monotonic() - idle_since) if self.arbiter else None
-                if left is not None and left <= 0:
-                    self._release()
+                if self.arbiter and (self.halted() or time.monotonic() - idle_since >= self.settings.idle_seconds
+                                     or self.arbiter.current is not self.engine):
+                    self._release()  # Qwen4 et AniSora rendent la carte dès qu'il n'y a plus rien à calculer
                     continue
-                self.wake.wait(left)
-            except Exception:
+                left = self.settings.idle_seconds - (time.monotonic() - idle_since) if self.arbiter else 1
+                self.wake.wait(min(1, max(0.01, left)))
+            except Exception as error:
                 log.exception("erreur dans la file")
+                if disk_full(error):
+                    self._halt(DISK_FULL)
                 self.stopping.wait(2)
         self._release()
+
+    def halted(self) -> bool:
+        with self.db() as db:
+            state = filmqueue.state(db)
+        return bool(self.fault or state["paused"] or state["error"] or state["waiting"])
+
+    def step(self) -> bool:
+        """Fait un calcul, s'il y en a un à faire."""
+        if not self._reclaimed():
+            return False
+        with self.lock:
+            if self.fault:  # à écrire dès que la place revient ; rien ne se calcule d'ici là
+                try:
+                    with self.db() as db:
+                        filmqueue.set_state(db, error=self.fault)
+                    self.fault = None
+                except (OSError, sqlite3.Error):
+                    pass
+                return False
+        if time.monotonic() < self.retry_at:
+            return False
+        found = self._take()
+        if found is None:
+            return False
+        kind, row = found
+        (self._work if kind == "images" else self._compute)(row)
+        return True
+
+    def _reclaimed(self) -> bool:
+        """Avant tout, même file vide, en pause ou arrêtée : arrêter le calcul laissé dans ComfyUI par un AnimeForge
+        tué net, que plus rien ne surveille (protection thermique). Faux tant que la file doit attendre."""
+        if not self.reclaim_left or self.arbiter:  # un chargement de modèle l'a déjà fait
+            return True
+        if time.monotonic() < self.reclaim_at:
+            return False
+        try:
+            with GpuArbiter(self.settings.gpu_lock):
+                self.engines.reclaim()
+        except GpuBusy:
+            return True  # un autre AnimeForge tient la carte : ne rien faire, revoir au tour suivant
+        except Overheated as error:  # température trop haute ou illisible : on insiste, et la file le dit
+            log.error("reprise de la carte : %s", error)
+            self._set_queue(error=explain(error)[0])
+            self.reclaim_at = time.monotonic() + self.settings.busy_retry
+            return False
+        except Exception:
+            self.reclaim_left -= 1
+            log.warning("reprise de la carte impossible, %d essai(s) restant(s)", self.reclaim_left, exc_info=True)
+            self.reclaim_at = time.monotonic() + self.settings.reclaim_retry
+            return not self.reclaim_left
+        self.reclaim_left = 0
+        return True
 
     def _take(self):
         with self.lock, self.db() as db:
@@ -327,32 +457,46 @@ class Studio:
                 self.update(lost, status="failed", finished=time.time(),
                             error="L'état de cette création n'a pas pu être enregistré. "
                                   "Vérifie l'espace disque, puis réessaie.")
-            row = db.conn.execute("SELECT * FROM media WHERE status = 'queued' "
-                                  "ORDER BY created, seq DESC LIMIT 1").fetchone()
-            if row is None:
-                return None
-            db.conn.execute("UPDATE media SET status = 'running' WHERE id = ?", (row["id"],))
-            self.current = row["id"]
+            with db.transaction():
+                db.conn.execute("UPDATE tasks SET status = 'queued' WHERE status = 'running'")
+                found = filmqueue.pick(db)
+                if found is None:
+                    return None
+                kind, row = found
+                table = "media" if kind == "images" else "tasks"
+                db.conn.execute(f"UPDATE {table} SET status = 'running' WHERE id = ?", (row["id"],))
+                if kind != "images":
+                    films.touch(db, row["project"])
+                    films.stamp(db)
             self.cancel.clear()
             self.resumed = None  # étape affichée avant une pause
             self.live = {"step": "Préparation" if self.loaded else "Chargement du modèle",
                          "value": 0, "max": 0, "started": time.monotonic()}
-        self._changed(row["id"])
-        return row
+            if kind == "images":
+                self.current = row["id"]
+            else:
+                self.task = row
+                self.live.update(kind=row["kind"], shot=row["shot"], number=None)
+        if kind == "images":
+            self._changed(row["id"])
+        else:
+            self._film_live()
+        return found
 
     def _work(self, row):
         ident, started = row["id"], time.monotonic()
         part = self.settings.media_dir / f"{ident}.part.png"
         rested = thermal.guard().stopped  # secondes d'attente de la carte, à ne pas compter
         try:
-            self._engine().run(Job("image", row["full_prompt"], row["seed"], part,
-                                   params={"width": row["width"], "height": row["height"]}, progress=self._progress,
-                                   paused=self._paused,
-                                   cancelled=lambda: self.cancel.is_set() or self.stopping.is_set()))
+            self._use(self.engine).run(
+                Job("image", row["full_prompt"], row["seed"], part,
+                    params={"width": row["width"], "height": row["height"]}, progress=self._progress,
+                    paused=self._paused, cancelled=lambda: self.cancel.is_set() or self.stopping.is_set()))
             if self.cancel.is_set():
                 raise Cancelled("demande annulée")
             pictures.write_thumb(part, self.path(row, thumb=True))
             part.replace(self.path(row))
+            self._set_queue(waiting=None)
             self._finish(ident, status="done", seconds=round(time.monotonic() - started - (thermal.guard().stopped - rested), 2),
                          finished=time.time())
         except Cancelled:
@@ -364,22 +508,124 @@ class Studio:
                     self.update([ident], status="queued")
         except Exception as error:
             log.exception("création %s en échec", ident)
-            text, general = explain(error)
             self._release()  # la prochaine demande rechargera le moteur et recontrôlera la VRAM
-            self._finish(ident, status="failed", error=text, finished=time.time())
-            if general:
-                self._fail_waiting(text)
+            text, general = explain(error)
+            if waiting := waits(error):
+                self._wait(waiting)
+                self._finish(ident, status="queued")
+            elif general:  # d'abord en attente, puis l'arrêt annoncé : jamais « arrêtée » avec un calcul en cours
+                try:
+                    self._finish(ident, status="queued")
+                finally:
+                    self._set_queue(error=text)
+            else:
+                self._finish(ident, status="failed", error=text, finished=time.time())
         finally:
             part.unlink(missing_ok=True)
             with self.lock:
                 self.current = None
+            self._sync_queue()
 
-    def _engine(self) -> Engine:
+    def _compute(self, task):
+        runner = Runner(self.settings, self.engines, self._use, self._release,
+                        {"progress": self._progress, "paused": self._paused, "cancelled": self._film_cancelled(task)},
+                        self._begin)
+        status, error_text, stop = None, None, None
+        try:
+            runner.run(task)
+            self._set_queue(waiting=None)
+        except Cancelled:
+            status = "queued"  # annulation ou arrêt : la demande reste, elle reprendra à l'identique
+        except TaskFailed as error:
+            log.error("film %s, %s %s en échec", task["project"], task["kind"], task["shot"], exc_info=error)
+            self._release()
+            text, general = explain(error, task["kind"])
+            if general:
+                status, stop = "queued", text
+            else:
+                error_text = text
+        except Exception as error:
+            log.exception("film %s, %s %s interrompu", task["project"], task["kind"], task["shot"])
+            self._release()
+            status = "queued"
+            if waiting := waits(error):
+                self._wait(waiting)
+            else:
+                stop = explain(error, task["kind"])[0]
+        finally:
+            with self.lock:
+                self.task, self.live = None, {}
+            try:
+                with self.db() as db, db.transaction():
+                    if error_text:
+                        films.fail_task(db, task["project"], task["id"], error_text)
+                    elif status:
+                        db.conn.execute("UPDATE tasks SET status = 'queued' WHERE id = ?", (task["id"],))
+                        films.touch(db, task["project"])
+                    filmqueue.sync(db)
+            finally:  # l'arrêt ne s'annonce qu'une fois le calcul remis en attente
+                if stop:
+                    self._set_queue(error=stop)
+            self.publish("film_live", {"id": task["project"], "live": None})
+
+    def _film_cancelled(self, task):
+        """Annulé par une page, ou par la base si c'est le terminal qui calcule."""
+        looked = [0.0]
+
+        def cancelled() -> bool:
+            if self.stopping.is_set() or self.cancel.is_set():
+                return True
+            if time.monotonic() - looked[0] < 0.5:
+                return False
+            looked[0] = time.monotonic()
+            with self.db() as db:
+                found = db.conn.execute("SELECT cancelled FROM films WHERE project = ?", (task["project"],)).fetchone()
+            if found is None or found["cancelled"]:
+                self.cancel.set()
+            return self.cancel.is_set()
+        return cancelled
+
+    def cancel_film(self, ident: str):
+        with self.lock:
+            if self.task and self.task["project"] == ident:
+                self.cancel.set()
+        self.wake.set()
+
+    def _set_queue(self, **values):
+        try:
+            with self.db() as db:
+                filmqueue.set_state(db, **values)
+        except (OSError, sqlite3.Error) as error:
+            if not disk_full(error):
+                raise
+            if values.get("error"):
+                self._halt(values["error"])
+
+    def _halt(self, phrase: str):
+        """Arrête la file depuis la mémoire, et le dit aux pages : la base ne peut pas encore l'écrire."""
+        if self.fault:
+            return
+        self.fault = phrase
+        try:
+            with self.db() as db:
+                self.publish("queue", self.queue_view(db))
+        except (OSError, sqlite3.Error):
+            log.exception("file illisible")
+
+    def queue_view(self, db: Database) -> dict:
+        found = filmqueue.public(db)
+        return {**found, "error": found["error"] or self.fault}
+
+    def _wait(self, phrase: str):
+        self.retry_at = time.monotonic() + self.settings.busy_retry
+        self._set_queue(waiting=phrase)
+
+    def _use(self, engine: Engine) -> Engine:
         if self.arbiter is None:
             arbiter = GpuArbiter(self.settings.gpu_lock)
             arbiter.__enter__()
             self.arbiter = arbiter
-        return self.arbiter.use(self.engine)
+        return self.arbiter.use(engine)
 
     def _release(self):
         arbiter, self.arbiter = self.arbiter, None
@@ -389,18 +635,38 @@ class Studio:
             except Exception:
                 log.exception("déchargement impossible")
 
+    def film_live(self, ident: str) -> dict | None:
+        with self.lock:
+            if not self.task or self.task["project"] != ident or not self.live:
+                return None
+            found = {k: v for k, v in self.live.items() if k != "started"}
+            found["elapsed"] = round(time.monotonic() - self.live["started"], 1)
+            return found
+
+    def _film_live(self):
+        with self.lock:
+            ident = self.task and self.task["project"]
+        if ident:
+            self.publish("film_live", {"id": ident, "live": self.film_live(ident)})
+
+    def _begin(self, number: int):
+        with self.lock:
+            self.live["number"] = number
+        self._film_live()
+
     def _progress(self, value: int, maximum: int):
         with self.lock:
-            if self.current is None or self.cancel.is_set():
+            if (self.current is None and self.task is None) or self.cancel.is_set():
                 return
-            self.live.update(step="Dessin" if value < maximum else "Finition", value=value, max=maximum)
+            step = "Dessin" if self.task is None or self.task["kind"] == "image" else "Calcul"
+            self.live.update(step=step if value < maximum else "Finition", value=value, max=maximum)
             ident = self.current
-        self._changed(ident)
+        self._changed(ident) if ident else self._film_live()
 
     def _paused(self, cause: str | None, degrees: float):
         """Appelé sans cesse pendant que la carte refroidit, puis avec None à la reprise."""
         with self.lock:
-            if self.current is None or self.cancel.is_set():
+            if (self.current is None and self.task is None) or self.cancel.is_set():
                 return  # « Annulation » reste affiché
             if cause:
                 self.resumed = self.resumed or self.live["step"]
@@ -414,15 +680,9 @@ class Studio:
                 return
             self.live["step"] = step
             ident = self.current
-        self._changed(ident)
+        self._changed(ident) if ident else self._film_live()
 
     def _finish(self, ident: str, **values):
         with self.lock:
             self.current = None
             self.update([ident], **values)
-
-    def _fail_waiting(self, text: str):
-        with self.lock, self.db() as db:
-            idents = [r["id"] for r in db.conn.execute("SELECT id FROM media WHERE status = 'queued'")]
-            if idents:
-                self.update(idents, status="failed", error=text, finished=time.time())

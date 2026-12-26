@@ -20,6 +20,15 @@ MODELS = [
 ]
 
 
+# Temps des films, en secondes (docs/mesures.md). Vidéo : par nombre d'images du plan ; les autres durées sont
+# calculées au prorata. Sert à l'estimation du temps restant, recalée ensuite sur les temps réels du projet.
+STORYBOARD_SECONDS = 60
+IMAGE_SECONDS = 3.6  # 1248x720
+IMAGE_LOAD_SECONDS = 17
+VIDEO_SECONDS = {33: 114, 65: 285, 81: 439}  # 832x480, images : secondes (modèles déjà chargés)
+VIDEO_LOAD_SECONDS = 80
+
+
 def model(ident: str) -> dict | None:
     return next((m for m in MODELS if m["id"] == ident and m["available"]), None)
 

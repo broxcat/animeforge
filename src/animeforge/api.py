@@ -22,21 +22,22 @@ from pydantic import BaseModel, Field, StringConstraints
 from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
 
-from animeforge import catalog, cleanup, pictures
+from animeforge import catalog, cleanup, filmapi, films, pictures
 from animeforge.accounts import REMEMBER_SECONDS, AccountError, Accounts, TooMany, WrongPassword
 from animeforge.auth import COOKIE, Guard, cookie_token
 from animeforge.certs import Certificates
 from animeforge.config import Settings
 from animeforge.db import Database
-from animeforge.engines.base import Engine, GpuLost
+from animeforge.engines.base import Engine, Engines, GpuLost
 from animeforge.gpu import lock_taken
 from animeforge.studio import DEFAULT_PROJECT, DISK_FULL, Refused, Studio, disk_full, new_id
 from animeforge.vram import DEVICE, read_vram
 
 STATIC = Path(__file__).parent / "static"
-PAGES = ("/", "/connexion", "/generer", "/canvas", "/ressources", "/compte")
+PAGES = ("/", "/connexion", "/generer", "/canvas", "/ressources", "/compte", "/films", "/films/{ident}")
 PAGE_SIZE = 60
 CLEANUP_EVERY = 60
+ANNOUNCE_EVERY = 0.3
 ZIP_KEPT_SECONDS = 600  # un ZIP préparé et jamais demandé
 # Les seuls fichiers que le ménage efface : le ZIP prêt, et celui que mkstemp est en train d'écrire.
 ARCHIVE_NAME = re.compile(r"zip-[0-9a-f]{32}\.zip|zip-[a-z0-9_]{8}\.zip\.part")
@@ -137,21 +138,23 @@ def text(body: dict, key: str) -> str:
     return value if isinstance(value, str) else ""
 
 
-def create_app(settings: Settings | None = None, engine: Engine | None = None, accounts: Accounts | None = None,
+def create_app(settings: Settings | None = None, engine: Engine | Engines | None = None, accounts: Accounts | None = None,
                device: Path = DEVICE, certificates: Certificates | None = None,
                clock: cleanup.Clock | None = None) -> FastAPI:
     settings = settings or Settings()
     if engine is None:
-        from animeforge.comfy import Comfy
-        from animeforge.engines.anima import AnimaEngine
-        engine = AnimaEngine(Comfy(settings.comfy_url))
+        from animeforge.engines.real import real_engines
+        engine = real_engines(settings)
     accounts, hub = accounts or Accounts(settings.config_dir), Hub()
     certificates = certificates or Certificates(settings.tls_dir, settings.address, settings.name)
     studio = Studio(settings, engine, hub.publish)
+    engine = studio.engine  # celui de la page Générer
+    announcer = filmapi.Announcer(settings, hub.publish)
     cleaner = studio.cleaner = cleanup.Cleaner(settings, studio, hub.publish, clock)
 
     def gpu_state() -> dict:
-        state = {"loaded": studio.loaded, "working": studio.current is not None, "external": False, "short": False}
+        working = studio.current is not None or studio.task is not None
+        state = {"loaded": studio.loaded, "working": working, "external": False, "short": False}
         try:
             vram = read_vram(device)
             state.update(used=round(vram.used / 1e9, 1), total=round(vram.total / 1e9, 1))
@@ -173,6 +176,14 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None, a
                     last = state
             await asyncio.sleep(1.5)
 
+    async def watch_films():
+        while True:
+            try:
+                await run_in_threadpool(announcer.tick)
+            except (OSError, sqlite3.Error):  # disque plein, base occupée : au prochain tour
+                logging.getLogger("animeforge").exception("changements des films illisibles")
+            await asyncio.sleep(ANNOUNCE_EVERY)
+
     async def watch_age():
         while True:
             await run_in_threadpool(cleaner.tick)  # ne lève rien
@@ -181,25 +192,29 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None, a
     @asynccontextmanager
     async def lifespan(app):
         hub.loop = asyncio.get_running_loop()
+        announcer.closed = False
         await run_in_threadpool(studio.start)
         forget_archives()
         watcher = asyncio.create_task(watch_gpu())
         sweeper = asyncio.create_task(watch_age())
+        teller = asyncio.create_task(watch_films())
         yield
         watcher.cancel()
         sweeper.cancel()
+        teller.cancel()
         await run_in_threadpool(studio.stop)
+        announcer.close()
 
     app = FastAPI(title="AnimeForge", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None,
                   telemetry={"auto_configure": False})  # rien ne sort de la machine
     app.state.studio, app.state.hub, app.state.certificates = studio, hub, certificates
-    app.state.cleaner = cleaner
+    app.state.cleaner, app.state.announcer = cleaner, announcer
     app.add_middleware(Guard, accounts=accounts, names=settings.names, open_paths={("POST", "/api/session")},
                        upload_path="/api/imports", upload_limit=settings.import_bytes)
 
     @app.exception_handler(Refused)
     async def refused(request, error):
-        return JSONResponse({"detail": str(error)}, error.code)
+        return JSONResponse({"detail": str(error), **error.extra}, error.code)
 
     @app.exception_handler(cleanup.NeedsConfirmation)
     async def needs_confirmation(request, error):
@@ -313,7 +328,11 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None, a
 
     @app.get("/api/studio")
     def studio_state():
-        return {**catalog.public(), "gpu": gpu_state(), "import_bytes": settings.import_bytes}
+        return {**catalog.public(), "gpu": gpu_state(), "import_bytes": settings.import_bytes, "film": films.options()}
+
+    def queue_state():
+        with database() as db:
+            return studio.queue_view(db)
 
     @app.get("/api/events")
     async def events(request: Request):
@@ -326,6 +345,10 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None, a
                 yield sse("hello", {})
                 yield sse("certificate", await run_in_threadpool(certificates.state))
                 yield sse("gpu", await run_in_threadpool(gpu_state))
+                try:
+                    yield sse("queue", await run_in_threadpool(queue_state))
+                except (OSError, sqlite3.Error):
+                    logging.getLogger("animeforge").exception("file illisible")
                 try:
                     yield sse("cleanup", await run_in_threadpool(cleaner.state))
                 except (OSError, sqlite3.Error):  # le reste du flux marche sans cet état
@@ -357,7 +380,7 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None, a
     # --- projets
 
     PROJECTS = """
-        SELECT p.id, p.keep, COALESCE(NULLIF(p.name, ''), p.idea) AS name, p.storyboard, p.id = :default AS is_default,
+        SELECT p.id, p.keep, EXISTS (SELECT 1 FROM films f WHERE f.project = p.id) AS film, COALESCE(NULLIF(p.name, ''), p.idea) AS name, p.storyboard, p.id = :default AS is_default,
                (SELECT COUNT(*) FROM media m WHERE m.project = p.id) AS count,
                (SELECT m.id FROM media m WHERE m.project = p.id AND m.status = 'done'
                 ORDER BY m.seq DESC LIMIT 1) AS cover,
@@ -373,7 +396,8 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None, a
             except (ValueError, KeyError, TypeError):
                 pass
         return {"id": row["id"], "name": row["name"], "default": bool(row["is_default"]), "count": row["count"],
-                "cover": row["cover"], "updated": row["updated"], "shots": shots, "keep": bool(row["keep"])}
+                "cover": row["cover"], "updated": row["updated"], "shots": shots, "keep": bool(row["keep"]),
+                "film": bool(row["film"])}
 
     def one_project(ident: str) -> dict:
         with database() as db:
@@ -423,10 +447,16 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None, a
             # Un rendu lancé dans le terminal peut écrire dans ce projet.
             if rendered and studio.arbiter is None and lock_taken(settings.gpu_lock):
                 raise Refused("Un rendu est en cours dans le terminal. Attends sa fin, puis réessaie.", 409)
+            busy = "Un calcul de ce film est en cours. Annule le film, puis réessaie."
+            if any(t["status"] == "running" for t in films.tasks_of(db, ident)):
+                raise Refused(busy, 409)
             if media:
                 studio.delete(media)
             db.conn.execute("BEGIN IMMEDIATE")
             with db.conn:
+                if any(t["status"] == "running" for t in films.tasks_of(db, ident)):
+                    raise Refused(busy, 409)
+                films.forget(db, ident)
                 if db.conn.execute("SELECT 1 FROM media WHERE project = ?", (ident,)).fetchone():
                     raise Refused("Une création vient d'être ajoutée à ce projet. Réessaie.", 409)
                 db.conn.execute("UPDATE takes SET source = NULL WHERE project = ?", (ident,))
@@ -673,6 +703,8 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None, a
     @app.get("/api/cleanup/log")
     def cleanup_log(limit: int = Query(PAGE_SIZE, ge=1, le=200), after: int | None = Query(None, ge=0, lt=2**62)):
         return cleaner.journal(limit, after)
+
+    filmapi.add_routes(app, settings, studio, hub.publish)
 
     @app.api_route("/api/{path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"])
     def unknown(path: str):

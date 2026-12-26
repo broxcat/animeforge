@@ -11,6 +11,7 @@ enregistré : mêmes champs, les nouveaux facultatifs, pour relire les projets p
 import json
 import math
 import re
+from types import SimpleNamespace
 from typing import Annotated, ClassVar, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError, model_validator
@@ -218,6 +219,16 @@ class ShortDraft(Draft):
 
     seconds: ClassVar[None] = None
     shots: list[DraftShot] = Field(min_length=3, max_length=10)
+
+
+class BriefDraft(Draft):
+    """Film court : 4 à 6 plans."""
+
+    seconds: ClassVar[tuple[int, int] | None] = (12, 30)
+    shots: list[DraftShot] = Field(min_length=4, max_length=6)
+
+
+LENGTHS = {"short": (BriefDraft, "12 à 30", "4 à 6"), "normal": (Draft, "25 à 40", "6 à 10")}
 
 
 INSTRUCTIONS = """Tu es réalisateur d'anime. À partir d'une idée, tu écris le storyboard d'une courte scène de 25 à 40
@@ -697,3 +708,60 @@ def shot_frames(shot: Shot, voice_seconds: float) -> int:
             f"maximum {MAX_SECONDS:.0f} s"
         )
     return 4 * math.ceil((math.ceil(seconds * FPS) - 1) / 4) + 1
+
+
+# --- films (AF-10) : longueur demandée, et un plan réécrit seul
+
+def instructions(length: str) -> str:
+    _, seconds, shots = LENGTHS[length]
+    return INSTRUCTIONS.replace("de 25 à 40\nsecondes", f"de {seconds}\nsecondes").replace(
+        "HISTOIRE. 6 à 10 plans", f"HISTOIRE. {shots} plans")
+
+
+SHOT_INSTRUCTIONS = """
+
+Cette fois, tu n'écris pas la scène : tu réécris UN SEUL plan d'un storyboard existant. Réponds par un seul objet JSON,
+celui de ce plan, avec le même identifiant. Les personnages, les décors et les objets existent déjà : cite seulement
+leurs identifiants. Le plan doit s'enchaîner avec ceux qui l'entourent."""
+
+
+def shot_request(idea: str, board: Storyboard, shot_id: str, instruction: str = "") -> str:
+    scene = board.model_dump(include={"title": True, "places": True, "objects": True, "shots": True})
+    scene["characters"] = [{"id": c.id, "name": c.name, "role": c.role} for c in board.characters]
+    asked = f"\nConsigne : {instruction}" if instruction else ""
+    return (f"Idée : {idea}\nStoryboard actuel :\n{json.dumps(scene, ensure_ascii=False)}\n\n"
+            f"Réécris seulement le plan « {shot_id} ».{asked}")
+
+
+def parse_shot(text: str, board: Storyboard, shot_id: str) -> Shot:
+    """Le plan réécrit, soumis aux mêmes règles que le reste. Les autres plans ne sont pas jugés."""
+    try:
+        data = json.loads(text)
+        written = DraftShot.model_validate({**data, "id": shot_id} if isinstance(data, dict) else data)
+    except ValidationError as error:
+        raise DraftError("\n".join(
+            f"{_where({}, e['loc'])} : " + MESSAGES.get(e["type"], e["msg"]).format(**e.get("ctx", {})) + "."
+            for e in error.errors()[:MAX_ERRORS])) from None
+    except (ValueError, RecursionError):
+        raise DraftError("JSON illisible : réponds par le seul objet JSON du plan.") from None
+    shots = [written if s.id == shot_id else s for s in board.shots]
+    seen = SimpleNamespace(title=board.title, music=board.music, characters=board.characters, places=board.places,
+                           objects=board.objects, shots=shots, seconds=None,
+                           model_dump_json=written.model_dump_json)
+    errors = [e for e in rules(seen) if e.startswith((f"plan {shot_id}", "écriture non latine"))]
+    if errors:
+        raise DraftError("\n".join(errors[:MAX_ERRORS]))
+    return Shot.model_validate({**written.model_dump(), "duration": shot_seconds(written.lines, written.duration),
+                                "characters": list(dict.fromkeys(written.characters)),
+                                "objects": list(dict.fromkeys(written.objects))})
+
+
+def split_shot(shot: Shot, new_id: str) -> tuple[Shot, Shot]:
+    """La deuxième réplique part dans un nouveau plan ; les mouvements sont partagés."""
+    half = (len(shot.movements) + 1) // 2 if len(shot.movements) > 1 else len(shot.movements)
+    second = shot.model_copy(update={
+        "id": new_id, "lines": shot.lines[1:], "movements": shot.movements[half:] or list(shot.movements),
+        "duration": shot_seconds(shot.lines[1:], 2)}, deep=True)
+    first = shot.model_copy(update={"movements": shot.movements[:half], "lines": shot.lines[:1],
+                                    "duration": shot_seconds(shot.lines[:1], 2)}, deep=True)
+    return first, second

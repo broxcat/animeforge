@@ -36,20 +36,38 @@ journalctl -u comfyui -n 50
 
 ## Dans l'interface : créations
 
+Une panne générale (carte perdue, ComfyUI arrêté, disque plein, surchauffe) arrête la file sans rien mettre en échec : les demandes restent en attente jusqu'à « Relancer la file ».
+
 | Message | Cause | Solution |
 |---|---|---|
-| « La carte graphique est occupée par un autre programme… Éteins le container Ollama, puis réessaie. » | pas assez de mémoire libre sur la carte | arrêter l'autre programme, puis « Réessayer » |
-| « Un rendu AnimeForge lancé dans le terminal utilise la carte graphique. Attends sa fin, puis réessaie. » | un rendu tient la carte | attendre sa fin |
-| « Le moteur d'images est arrêté. Lance « sudo systemctl restart comfyui » dans le container, puis réessaie. » | ComfyUI ne répond pas | la commande du message |
-| « La carte graphique ne répond plus. Redémarre le container, puis réessaie. » ou « La carte ne répond pas. Redémarre le container. » | le pilote ne répond pas | redémarrer le container ; si cela revient, redémarrer l'hôte (non essayé) |
+| « La carte graphique est occupée par un autre programme (… libres). La file attend et réessaie. » | pas assez de mémoire libre sur la carte | arrêter l'autre programme (container Ollama, par exemple) ; la file repart seule, sans rien à relancer |
+| « Un autre rendu AnimeForge utilise la carte graphique. La file attend et réessaie. » | `demo` ou un script de mesure tient la carte | attendre : la file repart seule |
+| « La carte graphique manque de place (…). Redémarre le service… » | un modèle d'AnimeForge ne rend pas la carte, ou n'y tient pas | `sudo systemctl restart animeforge-web`, puis « Relancer la file » |
+| « Le modèle ne se charge pas… » ou « Qwen4 ne démarre pas… » | modèle ou moteur en panne | `journalctl -u animeforge-web`, corriger, puis « Relancer la file » |
+| « Le moteur d'images est arrêté. Lance « sudo systemctl restart comfyui » dans le container, puis clique sur « Relancer la file ». » | ComfyUI ne répond pas | la commande du message |
+| « La carte graphique ne répond plus. Redémarre le container, puis clique sur « Relancer la file ». » ou « La carte ne répond pas. Redémarre le container. » | le pilote ne répond pas | redémarrer le container ; si cela revient, redémarrer l'hôte (non essayé) |
 | « La carte graphique a manqué de mémoire. Choisis 480p, ou réessaie. » | image trop grande pour la place libre | 480p, ou libérer la carte |
-| « L'image n'a pas pu être créée. Réessaie ; si l'erreur revient, lance « journalctl -u animeforge-web » dans le container. » | autre échec du moteur | lire le journal |
+| « L'image n'a pas pu être créée… », « La vidéo n'a pas pu être créée… », « Le film n'a pas pu être monté… », « Qwen4 n'a pas écrit un storyboard valable… » | deux essais (trois pour le storyboard) ont échoué | lire le journal, puis relancer le plan ou le film |
 | « L'état de cette création n'a pas pu être enregistré. Vérifie l'espace disque, puis réessaie. » | écriture de la base impossible | `df -h /srv/projects`, puis « Réessayer » |
-| « La base des projets est illisible. Vérifie l'espace disque, puis réessaie. » | base occupée ou abîmée | vérifier le disque ; base abîmée : [restaurer](sauvegarde.md) |
+| « La base des projets est illisible. Vérifie l'espace disque, puis clique sur « Relancer la file ». » | base occupée ou abîmée | vérifier le disque ; base abîmée : [restaurer](sauvegarde.md) |
 | « Le disque des projets est plein. Supprime des créations, puis réessaie. » | `/srv/projects` plein | supprimer des créations |
 | « Le disque du container est plein. Libère de la place, puis réessaie. » | disque système plein (compte, sessions) | `df -h /`, libérer de la place |
 | « Erreur du serveur. Réessaie ; si elle revient, lance « journalctl -u animeforge-web » dans le container. » | panne imprévue | lire le journal |
 | « Demande refusée. Vérifie les champs, puis réessaie. » | champ hors des limites | corriger ([API](api.md)) |
+
+## Dans l'interface : films
+
+| Message | Cause | Solution |
+|---|---|---|
+| « Cette correction écarte des prises. Confirme pour continuer. » | des images ou des vidéos ne correspondraient plus au texte | confirmer, ou annuler la correction |
+| « Le storyboard a changé ailleurs. Recharge la page. » | corrigé depuis un autre appareil ou le terminal | recharger |
+| « Le film n'en est plus à cette étape. Recharge la page. » | déjà validé (« Valider et lancer les images » ou « … les vidéos ») | recharger |
+| « Choisis une image pour : … » | un plan n'a pas d'image retenue | choisir, puis « Valider et lancer les vidéos » |
+| « Le plan … est en cours de calcul… » ou « Un calcul de ce film est en cours… » | correction pendant le calcul | attendre, ou mettre le film en pause |
+| « Plan …, image : … » (ou vidéo, storyboard) | ce calcul a échoué | relancer le plan, ou « Réessayer » (film bloqué) ; « Reprendre » pour un film annulé ou en pause |
+| « Le plan … n'a pas d'image choisie ou pas de vidéo… » | plan incomplet : aucun film n'est monté | refaire ses prises, ou supprimer le plan |
+| « La file a changé entre-temps. Recharge la page. » | ordre modifié ailleurs | recharger |
+| « Un calcul de ce film est en cours. Annule le film, puis réessaie. » | suppression pendant le calcul | annuler, puis supprimer |
 
 ## Dans l'interface : fichiers et projets
 
@@ -118,12 +136,16 @@ Code de sortie 78 : compte ou certificat manquant ou illisible. systemd ne relan
 
 | Message | Cause | Solution |
 |---|---|---|
-| « Un rendu est déjà en cours sur cette machine. » | autre rendu, ou interface qui a Anima en mémoire | attendre ; l'interface libère la carte après 5 minutes sans demande |
+| « Le film attend ton accord sur … : valide dans le site, ou relance avec … --auto » | arrêt prévu | valider dans le site, ou `animeforge resume PROJET --auto` |
+| « Le service calcule : j'en suis l'avancement… » | le service tient la file | rien à faire ; Ctrl+C n'arrête que le suivi |
+| « La file est arrêtée : … » | panne générale | corriger la cause, puis `animeforge resume PROJET` |
+| « La file est en pause… » ou « Ce film est en pause… » | pause demandée | reprendre dans le site |
+| « --simulate est impossible quand le service tourne… » | le service calcule avec les vrais modèles | retirer l'option, ou arrêter le service |
+| « Les films sont muets : les voix viendront avec AF-11. » | `redo --from voice` | `--from image` ou `video` |
+| « Un rendu est déjà en cours sur cette machine. » | `demo` pendant que la carte sert | attendre |
 | « Erreur : impossible d'enregistrer (…). Vérifie la place libre… » | disque plein ou base illisible | `df -h /srv/projects`, puis relancer |
-| « panne générale… » | carte, disque, base ou moteur | corriger la cause, puis `animeforge resume PROJET` |
-| « film non monté, à relancer avec resume : … » | des plans ont échoué | lire la liste, puis `resume` |
-| « répliques trop longues, plans à découper : … » | un plan dépasse 5 s | `shorten` ou `split`, puis `resume` |
-| « storyboard toujours invalide après … essais : … » | le modèle n'a pas respecté les règles | reformuler l'idée et relancer `write` |
+| « panne générale… », « film non monté, à relancer avec resume : … » | chaîne simulée `demo` | lire la liste, puis relancer |
+| « storyboard toujours invalide après … essais : … » | le modèle n'a pas respecté les règles | reformuler l'idée et relancer |
 | « projet inconnu : … », « plan inconnu : … » | identifiant faux | `animeforge status` |
 | « Interrompu. Ce qui était terminé est gardé… » | Ctrl+C | `resume` |
 
@@ -173,6 +195,8 @@ Essayé le 26/12/2026 sans toucher au service : le commit `458b1a9`, copié dans
 Ces messages se lisent dans le terminal, dans `journalctl` ou dans les journaux. « Vu » : arrivé sur cette carte. « Testé » : test simulé ou essai provoqué. Sans mention : lu dans le code seulement. Ces mentions portent sur l'apparition du message, pas toujours sur son texte exact, ni sur la solution. Comme remèdes, seuls ont servi `download-models.py start` après une interruption, et l'attente automatique après une coupure thermique (seuil abaissé). Les autres solutions n'ont pas été essayées.
 
 ### ComfyUI
+
+Après un arrêt brutal d'AnimeForge, ComfyUI continue son calcul sans surveillance de la température : le service l'arrête à son redémarrage, même file en pause. Il laisse les calculs des autres programmes.
 
 | Message | Cause | Solution |
 |---|---|---|
