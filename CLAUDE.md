@@ -36,6 +36,7 @@ https://trello.com/b/vvrYqm4N/animeforge : Backlog, Ready, In Progress, In Revie
 - Les images clés sont contrôlées avant toute vidéo. Un refus de vidéo donne sa cause : mouvement ou image clé.
 - Un plan en échec n'arrête pas les autres, mais aucun film incomplet n'est monté. Une panne générale arrête tout.
 - Chaque modèle est derrière une interface commune, avec une version simulée.
+- Suppression automatique (`cleanup.py`) : désactivée tant que Lucas n'a pas confirmé la liste ; au doute, elle garde. Seulement des fichiers de la base, jamais un lien, jamais un dossier.
 - Chaque étape finie est enregistrée : reprise après coupure, plan refaisable seul.
 
 ## Règles
@@ -85,6 +86,7 @@ python3 -m venv .venv && .venv/bin/pip install -e '.[dev]'   # installer
 .venv/bin/animeforge account create                          # compte de l'interface (password, reset, rename, show)
 .venv/bin/animeforge cert create                             # autorité et certificat HTTPS (show, renew)
 .venv/bin/animeforge serve                                   # interface web, HTTPS 8443, 8080 redirige (--simulate : sans GPU)
+.venv/bin/animeforge cleanup preview                         # ce que la suppression automatique enlèverait, sans rien changer
 scripts/install-web.sh                                       # compiler l'interface et poser le service
 scripts/install-comfyui.sh                                   # installer ou réparer ComfyUI
 scripts/install-llamacpp.sh                                  # compiler ou réparer llama-server

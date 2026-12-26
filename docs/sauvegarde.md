@@ -124,6 +124,14 @@ Puis connecte-toi et ouvre quelques créations. Sur une machine neuve, c'est `sc
 - Une création « en cours » au moment de la copie repasse en attente au démarrage.
 - Quand tout va bien, tu peux supprimer les dossiers `ancien-…`.
 
+## Suppression automatique
+
+Elle est désactivée tant que tu ne l'as pas confirmée. **Fais une sauvegarde avant de l'activer** : un fichier supprimé ne se récupère pas autrement.
+
+- Le réglage, les annonces et le journal des suppressions sont dans `animeforge.db` : la sauvegarde les emporte.
+- Restaurer une sauvegarde remet aussi son réglage. Si elle date de plus de 48 heures, la suppression est suspendue au démarrage, jusqu'à ta confirmation. Si elle est plus récente et que la suppression était active, elle reprend : ouvre l'aperçu aussitôt, ou passe le réglage sur « jamais ».
+- Pour voir ce qui partirait, sans rien changer : `/home/forge/animeforge/.venv/bin/animeforge cleanup preview`.
+
 ## Ce qui a été essayé
 
 Le 26/12/2026, sur une instance simulée jetable, dans un dossier temporaire : sauvegarde pendant que le serveur tournait, vérification, mise de côté, restauration, redémarrage, connexion avec le même mot de passe, mêmes créations, mêmes fichiers, même autorité. `PROJETS`, `CONF` et `SAUVE` désignaient des dossiers temporaires, et le serveur était lancé à la main à la place de `systemctl`.

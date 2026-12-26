@@ -193,6 +193,18 @@ Une ligne de commande et une interface web (AF-27). ComfyUI et llama-server éco
 - Limites connues : la clé de l'autorité reste sur le container, car le renouvellement en a besoin ; pendant une attaque continue depuis le réseau local, un nouvel appareil peut attendre tant qu'elle dure ; les sessions ouvertes et les adresses déjà connues ne sont pas touchées.
 - Les imports (PNG, JPEG, WebP, 20 Mo et 50 mégapixels au plus) sont décodés puis réencodés, sans métadonnées.
 
+## Suppression automatique (AF-31)
+
+Livrée désactivée. `cleanup.py` supprime les créations du site et les prises du terminal après 7, 30 ou 90 jours.
+
+- **Rien sans accord** : la confirmation porte sur la liste exacte montrée. Si la liste a changé, elle est refusée. Raccourcir la durée redemande un accord.
+- **Toujours gardés** : favoris, « À garder », portraits de personnages, projets montés en film, imports, éléments sans date fiable. Ce que les voix utiliseront se déclarera dans `references()`.
+- **7 jours d'avertissement**, comptés à l'horloge monotone pendant que le service tourne : un saut de l'heure ne les raccourcit pas. Un saut constaté, ou un arrêt de plus de 48 h, suspend tout jusqu'à une nouvelle confirmation.
+- **Juste avant chaque suppression**, tous les critères sont relus sous le verrou de la file et celui de la carte. Rien n'est supprimé pendant un calcul.
+- **Fichiers** : seulement ceux que la base nomme, ouverts dossier par dossier sans suivre de lien, et seulement s'ils n'ont pas changé. Aucun dossier n'est effacé, aucun disque n'est balayé.
+- **Coupure** : la ligne disparaît et le journal est écrit en une transaction, les fichiers partent ensuite. Un effacement coupé se finit au passage suivant.
+- Limites : un saut de l'heure en avant de moins de 48 h pendant un arrêt n'est pas vu ; un disque totalement plein empêche d'écrire le journal, donc de supprimer.
+
 ## Risques
 
 - VRAM prise par un autre container (Ollama, constaté le 25/12/2026) : détectée, mais pas empêchée. Le rendu s'arrête, il faut libérer la carte puis lancer `resume`.

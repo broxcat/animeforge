@@ -66,6 +66,13 @@ Largeurs de contrôle : 1440, 1024 et 390 px.
 
 **Ressources** : onglets Créations, Imports, Personnages, Favoris ; recherche, filtres, import, sélection de plusieurs images (déplacer, télécharger, supprimer).
 
+**Nettoyage automatique** (AF-31, désactivé à la livraison), dans les Réglages : état, durée (7, 30, 90 jours, jamais), place utilisée et libérée, liste, journal.
+- Activer ou raccourcir passe toujours par la liste : nombre, taille, projet et date de chaque élément, puis ce qui est gardé et pourquoi. Le bouton de confirmation est rouge plein ; si la liste a changé, la nouvelle s'affiche avec un avertissement et rien n'est activé. Allonger et désactiver sont immédiats.
+- Sur une tuile, en haut à gauche : date (calendrier), « dans 3 j » pendant les 7 derniers jours (triangle), « Gardée » (épingle). Toujours un signe différent, jamais la couleur seule. Sous 140 px, le signe reste seul et le texte est lu par le lecteur d'écran. Sur une création en échec, l'étiquette disparaît sous 250 px : la date est dans la liste.
+- Étoile (favori) et épingle (garder) sont deux gestes : le premier range et protège, le second protège seulement.
+- L'avertissement et l'arrêt par prudence utilisent la même bande en tête de page que le certificat, dans le flux. Fermés, ils reviennent au prochain chargement.
+- Quand les dates changent, la liste relit seulement « Garder » et la date : ni sa longueur ni le défilement ne bougent.
+
 **Téléchargement** : le serveur prépare le fichier et dit s'il refuse ; le navigateur l'enregistre ensuite. Après 0,6 s d'attente, un message dit que le téléchargement se prépare. Rien ne reste dans la page.
 
 **Temps annoncé** sur Générer : nombre d'images × temps par image, plus le chargement du modèle seulement s'il n'est pas chargé. Il suit l'état de la carte en direct.
@@ -124,6 +131,8 @@ Icônes : tailles données à Lucide, de 13 à 28 px selon le bouton.
 | `Tile` | `media.tsx` | terminée, survol, favorite, sélectionnée, en attente, en cours, en échec |
 | `Pending` | `media.tsx` | en attente, en cours (étape, pas, temps écoulé), carte trop chaude (étape au nom long : dans une petite tuile elle prend la place du temps écoulé), annulation, en échec avec la cause (coupée dans une petite tuile : la toucher, ou la flèche « Lire toute la cause », agrandit la tuile pour la montrer entière ; « Réessayer » toujours visible) |
 | `Details`, `Viewer` | `media.tsx` | création ou import ; première et dernière image |
+| `CleanupSettings`, `CleanupDialog` | `Cleanup.tsx` | désactivé, activé, arrêté par prudence, en erreur ; liste en chargement, vide, longue (par 100), changée |
+| `KeepBadge`, `KeepLine`, `CleanupNotice` | `Cleanup.tsx` | datée, bientôt supprimée, gardée, protégée ; avertissement affiché, fermé |
 | `CertificateNotice` | `ui.tsx` | absente, affichée, fermée |
 | `PasswordField` | `Access.tsx` | masqué, affiché, en erreur, Verr. Maj |
 | `Login` | `Login.tsx` | page ou par-dessus l'app ; vide, en cours, refusé, trop d'essais, serveur injoignable |

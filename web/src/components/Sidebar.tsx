@@ -2,6 +2,8 @@ import { Bell, CircleCheck, CircleUserRound, Cpu, Ellipsis, Folder, House, LogOu
 import { useEffect, useMemo, useState } from "react";
 import { go as size, seconds, thumbUrl, titleOf, type Media } from "../api";
 import { go, usePath, type Path } from "../router";
+import { events } from "../api";
+import { CleanupSettings } from "./Cleanup";
 import { useMedia, useSaved, useStore } from "../store";
 import { cx, Dialog, Menu, Popover, Segmented } from "./ui";
 
@@ -12,8 +14,13 @@ const PAGES: { path: Path; label: string; icon: typeof House }[] = [
 
 export function Sidebar() {
   const path = usePath();
-  const { signOut, certificate } = useStore();
+  const { signOut, certificate, cleanup } = useStore();
   const [settings, setSettings] = useState(false);
+  useEffect(() => { // « Voir », depuis l'alerte du nettoyage
+    const open = () => setSettings(true);
+    events.addEventListener("settings", open);
+    return () => events.removeEventListener("settings", open);
+  }, []);
   return <nav className="sidebar" aria-label="Navigation">
     <a href="/" className="logo" aria-label="AnimeForge, accueil" onClick={(e) => { e.preventDefault(); go("/"); }}><img src="/logo.svg" alt="" width={30} height={30} /></a>
     <div className="nav">{PAGES.map((p) => <a key={p.path} href={p.path} className="nav-item" aria-current={path === p.path ? "page" : undefined}
@@ -26,7 +33,7 @@ export function Sidebar() {
         button={<><Ellipsis size={20} aria-hidden />{certificate?.error && <i className="dot" />}</>}>
         {(close) => <Menu label="Compte, réglages et déconnexion" close={close} items={[
           { id: "account", label: "Compte", icon: CircleUserRound, note: certificate?.error ? "Certificat à vérifier" : undefined, run: () => go("/compte") },
-          { id: "settings", label: "Réglages", icon: Settings, run: () => setSettings(true) },
+          { id: "settings", label: "Réglages", icon: Settings, note: cleanup?.suspended ? "Nettoyage arrêté par prudence" : undefined, run: () => setSettings(true) },
           { id: "out", label: "Se déconnecter", icon: LogOut, run: signOut }]} />}
       </Popover>
     </div>
@@ -97,6 +104,7 @@ function SettingsDialog({ onClose }: { onClose: () => void }) {
     <h3>Vue de la page Générer</h3>
     <Segmented label="Vue" value={display.view} options={[{ id: "grid", label: "Grille" }, { id: "list", label: "Liste" }]} onChange={(view) => setDisplay({ view })} />
     <DisplayOptions />
+    <CleanupSettings />
   </Dialog>;
 }
 

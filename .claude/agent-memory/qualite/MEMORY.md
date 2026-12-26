@@ -6,3 +6,4 @@
 - [Contrôle Qwen4 AF-09](controle-qwen4-af09.md) — refus puis accord sur la partie A, faux llama-server, grille des 10 idées
 - [Décisions de Lucas, AF-09](decisions-lucas-af09.md) — série C telle quelle, reprise après 30 s sous 70 °C
 - [Contrôle documentation AF-30](controle-doc-af30.md) — accepté ; rejouer les blocs par script, jamais `--help` sur les scripts de carte
+- [Contrôle nettoyage AF-31](controle-nettoyage-af31.md) — fichier échangé après l'annonce, essais qui réussissent pour rien

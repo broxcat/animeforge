@@ -42,6 +42,8 @@ unshare -rn .venv/bin/python tests/e2e/hors_reseau.py                    # adres
 - `--static DOSSIER` ou `ANIMEFORGE_E2E_STATIC` : contrôler une autre version compilée de l'interface.
 - `ANIMEFORGE_E2E_IDLE=5` : modèle déchargé après 5 s sans demande, au lieu de 5 min.
 - `DOSSIER_JETABLE/requetes.txt` note ce que le serveur a reçu sous `/api`. C'est la seule preuve du nombre de téléchargements : ni Playwright ni CDP n'annoncent la demande d'un lien `download` (vérifié avec un lien témoin sans cet attribut).
+- `ANIMEFORGE_E2E_CLEANUP=0.3` : un passage de la suppression automatique toutes les 0,3 s, au lieu de 60. `DOSSIER_JETABLE/mort` tue le serveur à l'étape écrite (`journal`, `ligne`, `fichier`, `fin`).
+- Pour voir une suppression : vieillir `media.created`, ajouter 7 jours à `cleanup.counter`, et redonner un seul lien physique aux images d'exemple. Rien ne part tant que le modèle est chargé : raccourcir aussi `ANIMEFORGE_E2E_IDLE` après une création.
 - Chaque partie prend aussi trois ports HTTP, 363 plus bas. « address already in use » : un autre essai les occupe, changer `ANIMEFORGE_E2E_PORT`.
 - Disque plein : petit disque en mémoire de 24 Mo, visible du seul serveur d'essai (`unshare`).
 
@@ -77,6 +79,7 @@ unshare -rn .venv/bin/python tests/e2e/hors_reseau.py                    # adres
 - [ ] Protection thermique : relevé bloqué puis débloqué, capteurs muets, 109 °C atteint avant que le moteur soit lancé, jamais un autre processus tué.
 - [ ] Renouvellement du certificat raté : l'ancien reste servi, alerte dans l'app et dans le journal.
 - [ ] Fichier importé faux, trop lourd ou trop grand : refus expliqué.
+- [ ] Suppression automatique (`tests/e2e/test_nettoyage.py`) : empreintes d'une arborescence témoin avant et après ; serveur tué à chaque étape, heure avancée et reculée en marche et à l'arrêt, base verrouillée, disque plein, calcul en cours, jeton rejoué, liste changée dans un autre onglet. Au doute, elle garde.
 
 ## 4. Sécurité
 

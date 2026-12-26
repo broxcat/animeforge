@@ -1,6 +1,6 @@
 /** État partagé : session, connexion en direct, projets, personnages, carte graphique et réglages gardés. */
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { ApiError, call, emit, events, received, type Certificate, type Character, type Gpu, type Media, type Project, type Studio } from "./api";
+import { ApiError, call, emit, events, received, type Certificate, type Character, type Cleanup, type Gpu, type Media, type Project, type Studio } from "./api";
 
 export function useSaved<T>(key: string, initial: T) {
   const [value, setValue] = useState<T>(() => {
@@ -45,7 +45,7 @@ export interface Display { view: "grid" | "list"; size: "small" | "medium" | "la
 export interface Toast { id: number; text: string; error: boolean }
 
 interface Store {
-  studio: Studio; gpu: Gpu; online: boolean; certificate: Certificate | null;
+  studio: Studio; gpu: Gpu; online: boolean; certificate: Certificate | null; cleanup: Cleanup | null;
   projects: Project[]; project: Project; setProject: (id: string) => void; reloadProjects: () => Promise<void>;
   characters: Character[];
   draft: Draft; setDraft: (change: Partial<Draft>) => void;
@@ -70,6 +70,8 @@ export function StoreProvider({ children, loading, failed, lapsed, onSignedOut }
   const [characters, setCharacters] = useState<Character[]>([]);
   const [online, setOnline] = useState(true);
   const [certificate, setCertificate] = useState<Certificate | null>(null);
+  const [cleanup, setCleanup] = useState<Cleanup | null>(null);
+  const shown = useRef<Cleanup>(null); // dernier état reçu
   const [problem, setProblem] = useState("");
   const [current, setProject] = useSaved("project", "defaut");
   const [draft, saveDraft] = useSaved<Draft>("draft", EMPTY);
@@ -127,6 +129,7 @@ export function StoreProvider({ children, loading, failed, lapsed, onSignedOut }
       });
       on("gpu", setGpu);
       on("certificate", setCertificate);
+      on("cleanup", (state) => emit("cleanup", state));
       on("media", ({ items }) => {
         emit("media", received(items));
         if (items.some((m: Media) => m.status !== "running")) later();
@@ -150,9 +153,19 @@ export function StoreProvider({ children, loading, failed, lapsed, onSignedOut }
     return () => { closed = true; source.close(); clearTimeout(retry); clearTimeout(timer); };
   }, [load, reloadProjects, reloadCharacters, lapsed]);
 
+  useEffect(() => { // réglage ou date changés : les listes relisent leurs dates de suppression
+    const onCleanup = (e: Event) => {
+      const now = (e as CustomEvent<Cleanup>).detail, before = shown.current;
+      shown.current = now; setCleanup(now);
+      if (before && JSON.stringify(before) !== JSON.stringify(now)) emit("dates");
+    };
+    events.addEventListener("cleanup", onCleanup);
+    return () => events.removeEventListener("cleanup", onCleanup);
+  }, []);
+
   const project = projects?.find((p) => p.id === current) ?? projects?.[0];
   const value = useMemo<Store | null>(() => studio && gpu && projects && project ? {
-    studio, gpu, online, certificate, projects, project, setProject, reloadProjects, characters, draft, display, notify, attempt, toasts, dismiss,
+    studio, gpu, online, certificate, cleanup, projects, project, setProject, reloadProjects, characters, draft, display, notify, attempt, toasts, dismiss,
     setDraft: (change) => saveDraft((d) => ({ ...d, ...change })),
     setDisplay: (change) => saveDisplay((d) => ({ ...d, ...change })),
     signOut: async () => {
@@ -161,7 +174,7 @@ export function StoreProvider({ children, loading, failed, lapsed, onSignedOut }
       }
       onSignedOut();
     },
-  } : null, [studio, gpu, online, certificate, projects, project, characters, draft, display, toasts, setProject, reloadProjects, notify, attempt, dismiss, saveDraft, saveDisplay, onSignedOut]);
+  } : null, [studio, gpu, online, certificate, cleanup, projects, project, characters, draft, display, toasts, setProject, reloadProjects, notify, attempt, dismiss, saveDraft, saveDisplay, onSignedOut]);
 
   if (!value) return problem ? failed(problem, load) : loading;
   return <Context.Provider value={value}>{children}</Context.Provider>;
@@ -230,8 +243,27 @@ export function useMedia(query: Query) {
     });
   }, [url]);
 
+  const size = useRef(0);
+  size.current = state.items.length;
+  /** Relit seulement « Garder » et la date de suppression : la liste, sa longueur et le défilement ne bougent pas. */
+  const dates = useCallback(async () => {
+    const seen = new Map<string, Media>();
+    const wanted = size.current;
+    let after: string | undefined;
+    do {
+      const page: { items: Media[]; next: string | null } | null = await call<{ items: Media[]; next: string | null }>("GET", url(after)).catch(() => null);
+      if (!page) return;
+      for (const m of page.items) seen.set(m.id, m);
+      after = page.next ?? undefined;
+    } while (after && seen.size < wanted);
+    setState((s) => ({ ...s, items: s.items.map((m) => { const now = seen.get(m.id); return now ? { ...m, keep: now.keep, delete_at: now.delete_at } : m; }) }));
+  }, [url]);
+
   useEffect(() => {
     load();
+    let timer = 0;
+    const onDates = () => { clearTimeout(timer); timer = window.setTimeout(dates, 200); };
+    events.addEventListener("dates", onDates);
     const apply = (changes: Media[], onlyNew: boolean) => setState((s) => {
       const items = merge(s.items, onlyNew ? changes.filter((m) => !s.items.some((o) => o.id === m.id)) : changes, JSON.parse(key), !!s.next);
       return { ...s, items };
@@ -249,12 +281,14 @@ export function useMedia(query: Query) {
     events.addEventListener("removed", onRemoved);
     events.addEventListener("reconnected", load);
     return () => {
+      clearTimeout(timer);
+      events.removeEventListener("dates", onDates);
       events.removeEventListener("media", onMedia);
       events.removeEventListener("added", onAdded);
       events.removeEventListener("removed", onRemoved);
       events.removeEventListener("reconnected", load);
     };
-  }, [key, load]);
+  }, [key, load, dates]);
 
   const fresh = state.key === key;
   return { items: fresh ? state.items : [], next: fresh ? state.next : null, loading: !fresh || state.loading, error: fresh ? state.error : "", reload: load, more };

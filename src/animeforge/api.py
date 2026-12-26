@@ -22,7 +22,7 @@ from pydantic import BaseModel, Field, StringConstraints
 from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
 
-from animeforge import catalog, pictures
+from animeforge import catalog, cleanup, pictures
 from animeforge.accounts import REMEMBER_SECONDS, AccountError, Accounts, TooMany, WrongPassword
 from animeforge.auth import COOKIE, Guard, cookie_token
 from animeforge.certs import Certificates
@@ -36,6 +36,7 @@ from animeforge.vram import DEVICE, read_vram
 STATIC = Path(__file__).parent / "static"
 PAGES = ("/", "/connexion", "/generer", "/canvas", "/ressources", "/compte")
 PAGE_SIZE = 60
+CLEANUP_EVERY = 60
 ZIP_KEPT_SECONDS = 600  # un ZIP préparé et jamais demandé
 # Les seuls fichiers que le ménage efface : le ZIP prêt, et celui que mkstemp est en train d'écrire.
 ARCHIVE_NAME = re.compile(r"zip-[0-9a-f]{32}\.zip|zip-[a-z0-9_]{8}\.zip\.part")
@@ -73,6 +74,21 @@ class Selection(BaseModel):
 
 class Move(Selection):
     project: Ident
+
+
+class CleanupDays(BaseModel):
+    days: Literal[7, 30, 90] | None
+
+
+class CleanupConfirm(BaseModel):
+    days: Literal[7, 30, 90]
+    token: str = Field(max_length=64)
+
+
+class Keep(BaseModel):
+    keep: bool
+    ids: list[Ident] = Field([], max_length=200)
+    projects: list[Ident] = Field([], max_length=200)
 
 
 class Character(BaseModel):
@@ -122,7 +138,8 @@ def text(body: dict, key: str) -> str:
 
 
 def create_app(settings: Settings | None = None, engine: Engine | None = None, accounts: Accounts | None = None,
-               device: Path = DEVICE, certificates: Certificates | None = None) -> FastAPI:
+               device: Path = DEVICE, certificates: Certificates | None = None,
+               clock: cleanup.Clock | None = None) -> FastAPI:
     settings = settings or Settings()
     if engine is None:
         from animeforge.comfy import Comfy
@@ -131,6 +148,7 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None, a
     accounts, hub = accounts or Accounts(settings.config_dir), Hub()
     certificates = certificates or Certificates(settings.tls_dir, settings.address, settings.name)
     studio = Studio(settings, engine, hub.publish)
+    cleaner = studio.cleaner = cleanup.Cleaner(settings, studio, hub.publish, clock)
 
     def gpu_state() -> dict:
         state = {"loaded": studio.loaded, "working": studio.current is not None, "external": False, "short": False}
@@ -155,25 +173,41 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None, a
                     last = state
             await asyncio.sleep(1.5)
 
+    async def watch_age():
+        while True:
+            await run_in_threadpool(cleaner.tick)  # ne lève rien
+            await asyncio.sleep(CLEANUP_EVERY)
+
     @asynccontextmanager
     async def lifespan(app):
         hub.loop = asyncio.get_running_loop()
         await run_in_threadpool(studio.start)
         forget_archives()
         watcher = asyncio.create_task(watch_gpu())
+        sweeper = asyncio.create_task(watch_age())
         yield
         watcher.cancel()
+        sweeper.cancel()
         await run_in_threadpool(studio.stop)
 
     app = FastAPI(title="AnimeForge", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None,
                   telemetry={"auto_configure": False})  # rien ne sort de la machine
     app.state.studio, app.state.hub, app.state.certificates = studio, hub, certificates
+    app.state.cleaner = cleaner
     app.add_middleware(Guard, accounts=accounts, names=settings.names, open_paths={("POST", "/api/session")},
                        upload_path="/api/imports", upload_limit=settings.import_bytes)
 
     @app.exception_handler(Refused)
     async def refused(request, error):
         return JSONResponse({"detail": str(error)}, error.code)
+
+    @app.exception_handler(cleanup.NeedsConfirmation)
+    async def needs_confirmation(request, error):
+        return JSONResponse({"detail": str(error)}, 409)
+
+    @app.exception_handler(cleanup.Changed)
+    async def list_changed(request, error):
+        return JSONResponse({"detail": str(error), "preview": error.preview}, 409)
 
     @app.exception_handler(pictures.BadPicture)
     async def bad_picture(request, error):
@@ -292,6 +326,10 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None, a
                 yield sse("hello", {})
                 yield sse("certificate", await run_in_threadpool(certificates.state))
                 yield sse("gpu", await run_in_threadpool(gpu_state))
+                try:
+                    yield sse("cleanup", await run_in_threadpool(cleaner.state))
+                except (OSError, sqlite3.Error):  # le reste du flux marche sans cet état
+                    logging.getLogger("animeforge").exception("état de la suppression automatique illisible")
                 checked = spoke = time.monotonic()
                 while True:
                     try:
@@ -319,7 +357,7 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None, a
     # --- projets
 
     PROJECTS = """
-        SELECT p.id, COALESCE(NULLIF(p.name, ''), p.idea) AS name, p.storyboard, p.id = :default AS is_default,
+        SELECT p.id, p.keep, COALESCE(NULLIF(p.name, ''), p.idea) AS name, p.storyboard, p.id = :default AS is_default,
                (SELECT COUNT(*) FROM media m WHERE m.project = p.id) AS count,
                (SELECT m.id FROM media m WHERE m.project = p.id AND m.status = 'done'
                 ORDER BY m.seq DESC LIMIT 1) AS cover,
@@ -335,7 +373,7 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None, a
             except (ValueError, KeyError, TypeError):
                 pass
         return {"id": row["id"], "name": row["name"], "default": bool(row["is_default"]), "count": row["count"],
-                "cover": row["cover"], "updated": row["updated"], "shots": shots}
+                "cover": row["cover"], "updated": row["updated"], "shots": shots, "keep": bool(row["keep"])}
 
     def one_project(ident: str) -> dict:
         with database() as db:
@@ -430,7 +468,7 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None, a
             rows = db.conn.execute(f"SELECT * FROM media WHERE {' AND '.join(where)} "
                                    f"ORDER BY seq {'DESC' if sort == 'new' else 'ASC'} LIMIT ?",
                                    [*args, limit + 1]).fetchall()
-        items = [studio.public(row) for row in rows[:limit]]
+        items = studio.public_all(rows[:limit])
         return {"items": items, "next": items[-1]["id"] if len(rows) > limit else None}
 
     @app.post("/api/creations", status_code=201)
@@ -526,8 +564,9 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None, a
 
     @app.patch("/api/media/{ident}")
     def change_media(ident: Ident, body: MediaChange):
-        studio.get(ident)
-        return studio.update([ident], favorite=int(body.favorite))[0]
+        with studio.lock:  # pas de suppression automatique entre la lecture et l'écriture
+            studio.get(ident)
+            return studio.update([ident], favorite=int(body.favorite))[0]
 
     @app.post("/api/media/{ident}/redo", status_code=201)
     def redo(ident: Ident, body: Redo):
@@ -572,9 +611,9 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None, a
 
     @app.post("/api/characters", status_code=201)
     def add_character(body: Character):
-        check_portrait(body.portrait)
         row = {"id": new_id(), **body.model_dump(), "created": time.time()}
-        with database() as db:
+        with studio.lock, database() as db:
+            check_portrait(body.portrait)
             db.conn.execute("INSERT INTO characters (id, name, description, portrait, created) VALUES (?, ?, ?, ?, ?)",
                             [*row.values()])
         hub.publish("characters", {})
@@ -582,8 +621,8 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None, a
 
     @app.put("/api/characters/{ident}")
     def change_character(ident: Ident, body: Character):
-        check_portrait(body.portrait)
-        with database() as db:
+        with studio.lock, database() as db:
+            check_portrait(body.portrait)
             changed = db.conn.execute("UPDATE characters SET name = ?, description = ?, portrait = ? WHERE id = ?",
                                       (body.name, body.description, body.portrait, ident)).rowcount
         if not changed:
@@ -597,6 +636,43 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None, a
             db.conn.execute("DELETE FROM characters WHERE id = ?", (ident,))
         hub.publish("characters", {})
         return {"ok": True}
+
+    # --- suppression automatique
+
+    @app.get("/api/cleanup")
+    def cleanup_state():
+        return cleaner.state()
+
+    @app.put("/api/cleanup")
+    def cleanup_days(body: CleanupDays):
+        return cleaner.set_days(body.days)
+
+    @app.get("/api/cleanup/preview")
+    def cleanup_preview(days: Literal["7", "30", "90"]):
+        return cleaner.preview(int(days))
+
+    @app.post("/api/cleanup/confirm")
+    def cleanup_confirm(body: CleanupConfirm):
+        return cleaner.confirm(body.days, body.token)
+
+    @app.post("/api/cleanup/keep")
+    def cleanup_keep(body: Keep):
+        cleaner.keep(body.ids, body.projects, body.keep)
+        with database() as db:
+            found = db.conn.execute(f"SELECT * FROM media WHERE id IN ({', '.join('?' * len(body.ids))}) "
+                                    "ORDER BY seq", body.ids).fetchall()
+            projects = db.conn.execute(PROJECTS + f" WHERE p.id IN ({', '.join(f':p{i}' for i in range(len(body.projects)))})",
+                                       {"default": DEFAULT_PROJECT,
+                                        **{f"p{i}": ident for i, ident in enumerate(body.projects)}}).fetchall()
+        items = studio.public_all(found)
+        hub.publish("media", {"items": items})
+        hub.publish("projects", {})
+        hub.publish("cleanup", cleaner.state())
+        return {"items": items, "projects": [show_project(row) for row in projects]}
+
+    @app.get("/api/cleanup/log")
+    def cleanup_log(limit: int = Query(PAGE_SIZE, ge=1, le=200), after: int | None = Query(None, ge=0, lt=2**62)):
+        return cleaner.journal(limit, after)
 
     @app.api_route("/api/{path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"])
     def unknown(path: str):

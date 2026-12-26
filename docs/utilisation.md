@@ -4,7 +4,7 @@ Ce guide décrit l'interface web, écran par écran. Aujourd'hui, elle crée des
 
 Rien n'est encore installé ? Commence par [installation.md](installation.md). Un problème ? Va voir [depannage.md](depannage.md).
 
-**À propos des captures.** Elles viennent d'une copie d'essai, avec un compte fictif « demo ». Les images d'anime qu'on y voit sont les vignettes de l'interface, dessinées par Anima puis importées pour l'occasion. Les créations en cours et le dégradé de la vue agrandie viennent d'un moteur simulé : ce ne sont pas de vrais rendus.
+**À propos des captures.** Elles viennent d'une copie d'essai, avec un compte fictif « demo ». Les images d'anime qu'on y voit sont les vignettes de l'interface, dessinées par Anima puis importées pour l'occasion. Les créations en cours et le dégradé de la vue agrandie viennent d'un moteur simulé : ce ne sont pas de vrais rendus. Pour le nettoyage automatique, les vignettes sont présentées comme des créations, avec des dates vieillies.
 
 ## Première image en cinq étapes
 
@@ -150,11 +150,11 @@ Une image importée n'a pas ces quatre boutons : elle n'a ni texte ni graine.
 
 Le menu **…** (« Autres actions ») permet aussi de **Déplacer vers un projet**, de **Créer un personnage** avec cette image comme portrait, et de **Supprimer**. Sur les tuiles, l'étoile et ce menu apparaissent au survol.
 
-**Supprimer efface le fichier du disque, sans corbeille.** Une confirmation est demandée. Pour garder une copie : [sauvegarde.md](sauvegarde.md).
+**Supprimer efface le fichier du disque, sans corbeille.** Une confirmation est demandée. Pour garder une copie : [sauvegarde.md](sauvegarde.md). Une suppression automatique existe aussi, désactivée au départ : [Nettoyage automatique](#nettoyage-automatique).
 
 ## Favoris
 
-Clique sur l'étoile d'une image. Tu la retrouves dans **Favoris**, à l'Accueil et dans Ressources. Un second clic la retire.
+Clique sur l'étoile d'une image. Tu la retrouves dans **Favoris**, à l'Accueil et dans Ressources. Un second clic la retire. Un favori n'est jamais supprimé automatiquement.
 
 ## Télécharger
 
@@ -171,7 +171,7 @@ Un gros ZIP demande un peu de préparation. Un message le dit. Laisse la page ou
 
 Ressources réunit les images de tous les projets, dans quatre onglets : **Créations**, **Imports**, **Personnages** et **Favoris**.
 
-**Sélectionner** ouvre une barre en bas : **Toutes**, **Déplacer**, **Télécharger**, **Supprimer**. « Toutes » prend les images déjà chargées à l'écran, 200 au plus. La croix quitte la sélection.
+**Sélectionner** ouvre une barre en bas : **Toutes**, **Déplacer**, **Garder**, **Télécharger**, **Supprimer**. **Garder** n'existe pas dans l'onglet Imports : tes imports ne sont jamais supprimés automatiquement. « Toutes » prend les images déjà chargées à l'écran, 200 au plus. La croix quitte la sélection.
 
 ### Importer des images
 
@@ -205,6 +205,64 @@ Un projet est un dossier d'images. « Mes créations » existe toujours et ne pe
 Les nouvelles créations et les imports vont dans le projet ouvert. Pour ranger une image ailleurs : menu **…** de l'image, **Déplacer vers un projet**.
 
 **Supprimer un projet efface toutes ses images**, et son film s'il en a un rendu dans le terminal. C'est définitif.
+
+## Nettoyage automatique
+
+AnimeForge peut supprimer seul les créations anciennes, pour libérer de la place. **Cette fonction est désactivée au départ.** Tant que tu ne l'actives pas, rien n'est supprimé.
+
+<img src="captures/nettoyage-reglages-390.webp" width="300" alt="Réglages : nettoyage désactivé, durées 7, 30, 90 jours ou jamais, place utilisée">
+
+*Le nettoyage, désactivé, dans les Réglages sur téléphone.*
+
+### L'activer
+
+1. Ouvre le menu **…** de la barre, puis **Réglages**, et descends à **Nettoyage automatique**.
+2. Choisis une durée : 7, 30 ou 90 jours. 30 est choisi au départ.
+3. Clique sur **Voir la liste et activer**. Rien n'est encore activé.
+4. Lis la liste. **Garder** protège une image, **Tout garder** les protège toutes. **Ce qui est gardé** montre le reste, avec la raison.
+5. Clique sur **Activer la suppression**.
+
+![Liste avant activation : trois créations à supprimer, deux gardées avec leur raison](captures/nettoyage-liste-1440.webp)
+
+*La liste à lire avant d'activer.*
+
+- Rien ne part dans les 7 jours qui suivent l'activation.
+- Si la liste change pendant ta lecture, la nouvelle s'affiche et il faut confirmer de nouveau.
+- Choisir une durée plus courte redemande cette confirmation. Une durée plus longue s'applique tout de suite.
+- **Désactiver**, ou **Jamais**, arrête tout immédiatement.
+- **Une création supprimée ne peut pas être récupérée.** Pour en garder une copie : [sauvegarde.md](sauvegarde.md).
+
+### Ce qui est supprimé ou gardé
+
+| Toujours gardé | Supprimé une fois l'âge atteint |
+|---|---|
+| tes images importées | les autres créations, réussies ou en échec |
+| les favoris | les prises calculées dans le terminal, si le projet n'a pas de film |
+| les images marquées **Garder** | |
+| les portraits de personnages | |
+| les images et les prises d'un projet monté en film | |
+
+**Favori** sert à retrouver une image, et la protège aussi. **Garder** la protège seulement, sans l'ajouter aux favoris.
+
+### Voir les dates et garder une image
+
+![Grille avec les dates de suppression, une image gardée et l'avertissement en haut](captures/nettoyage-dates-1440.webp)
+
+*Le nettoyage activé : dates sur les images et avertissement en haut.*
+
+- Chaque création montre sa date en haut à gauche. Dans les 7 derniers jours, un triangle et « dans 3 j » la remplacent. Une image protégée par **Garder** affiche « Gardée ». Une très petite tuile ne montre que le signe.
+- La vue Liste et la vue agrandie donnent la date complète, avec le bouton **Garder** ou **Ne plus garder**.
+- Le même choix est dans le menu **…** de l'image. Après **Ne plus garder**, il reste au moins 7 jours.
+- Pour les prises du terminal : menu **…** du projet, **Garder les prises**.
+- Quand une suppression approche, un avertissement s'affiche en haut de la page : **Voir la liste** ou **Tout garder**. Fermé, il revient à la prochaine ouverture. Avec une durée de 7 jours, il est presque toujours là.
+
+Les dates sont au plus tôt : elles reculent si la machine est éteinte ou si un calcul est en cours.
+
+### Journal et arrêt par prudence
+
+**Journal**, dans les Réglages, liste ce qui a été supprimé, et ce qui ne l'a pas été avec la raison.
+
+Si l'heure de la machine change brusquement, ou après un arrêt de plus de deux jours, le nettoyage s'arrête par prudence. Un message le dit. Vérifie la date de la machine, puis clique sur **Voir** et **Vérifier et réactiver**.
 
 ## Compte et déconnexion
 

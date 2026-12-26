@@ -1,9 +1,10 @@
 import {
-  Clapperboard, Ellipsis, Funnel, Images, LayoutGrid, LayoutList, PanelLeft, Pencil, Plus, Search, SlidersVertical, Trash2, Upload, X, Download, Quote,
+  Clapperboard, Ellipsis, Pin, PinOff, Funnel, Images, LayoutGrid, LayoutList, PanelLeft, Pencil, Plus, Search, SlidersVertical, Trash2, Upload, X, Download, Quote,
 } from "lucide-react";
 import { useDeferredValue, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { call, emit, fileUrl, received, thumbUrl, titleOf, type Media, type Project } from "../api";
+import { useKeep } from "../components/Cleanup";
 import { CreationBar, focusBar } from "../components/CreationBar";
 import { Cover, Details, EditButtons, FavoriteButton, MoreMenu, Pending, Tile, useMediaActions, Viewer, type MediaActions } from "../components/media";
 import { DisplayOptions } from "../components/Sidebar";
@@ -104,6 +105,7 @@ function List({ items, actions, open }: { items: Media[]; actions: MediaActions;
 function ProjectPanel() {
   const { projects, project, setProject, reloadProjects, setDisplay, attempt } = useStore();
   const [dialog, setDialog] = useState<{ kind: "new" | "rename" | "delete"; target?: Project }>();
+  const keep = useKeep();
   const narrow = useBelow(1000);
   const close = () => setDialog(undefined);
   useLayoutEffect(() => { // par-dessus la page : ce qui est sous le voile n'est plus atteignable
@@ -118,6 +120,7 @@ function ProjectPanel() {
     <button type="button" className="project-row" aria-current={p.id === project.id || undefined} onClick={() => pick(p.id)}><Cover project={p} /><span>{p.name}</span></button>
     {!p.default && <Popover className="icon-button small" label={`Actions du projet ${p.name}`} width="sm" button={<Ellipsis size={16} aria-hidden />}>
       {(done) => <Menu label="Projet" close={done} items={[{ id: "rename", label: "Renommer", icon: Pencil, run: () => setDialog({ kind: "rename", target: p }) },
+        !!p.shots && { id: "keep", label: p.keep ? "Ne plus garder les prises" : "Garder les prises", note: "Calculées dans le terminal", icon: p.keep ? PinOff : Pin, run: () => keep(!p.keep, [], [p.id]) },
         { id: "delete", label: "Supprimer", icon: Trash2, danger: true, run: () => setDialog({ kind: "delete", target: p }) }]} />}</Popover>}
   </div>;
   const target = dialog?.target;

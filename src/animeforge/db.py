@@ -75,6 +75,46 @@ CREATE TABLE IF NOT EXISTS sessions (
     tag TEXT NOT NULL,
     created REAL NOT NULL
 );
+-- Suppression automatique (cleanup.py). Aucune clé étrangère : une version précédente doit pouvoir
+-- supprimer un projet ou un média sans connaître ces tables.
+CREATE TABLE IF NOT EXISTS cleanup (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    days INTEGER DEFAULT 30,                    -- NULL : jamais
+    active INTEGER NOT NULL DEFAULT 0,          -- livrée désactivée : il faut confirmer
+    suspended TEXT,                             -- phrase, après un saut d'horloge
+    counter REAL NOT NULL DEFAULT 0,            -- secondes d'horloge monotone, service en marche
+    last_wall REAL,
+    generation INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS announcements (      -- suppressions annoncées
+    kind TEXT NOT NULL, item TEXT NOT NULL, signature TEXT NOT NULL DEFAULT '', counter REAL NOT NULL,
+    PRIMARY KEY (kind, item)
+);
+CREATE TABLE IF NOT EXISTS deletions (          -- journal, jamais vidé
+    seq INTEGER PRIMARY KEY, at REAL NOT NULL, kind TEXT NOT NULL, item TEXT NOT NULL, project TEXT NOT NULL,
+    title TEXT NOT NULL, created REAL, size INTEGER NOT NULL, days INTEGER NOT NULL,
+    files TEXT NOT NULL,                        -- JSON : [dossiers, nom, identité du fichier]
+    state TEXT NOT NULL, reason TEXT
+);
+"""
+
+# Après l'ajout des colonnes. Ce qui protège ou relâche un élément annule son annonce, qui que ce soit qui écrive,
+# version précédente comprise : il repassera par les 7 jours d'avertissement.
+TRIGGERS = """
+CREATE TRIGGER IF NOT EXISTS media_changed AFTER UPDATE OF favorite, keep, status, project ON media
+BEGIN DELETE FROM announcements WHERE kind = 'media' AND item = NEW.id; END;
+CREATE TRIGGER IF NOT EXISTS media_gone AFTER DELETE ON media
+BEGIN DELETE FROM announcements WHERE kind = 'media' AND item = OLD.id; END;
+CREATE TRIGGER IF NOT EXISTS portrait_added AFTER INSERT ON characters
+BEGIN DELETE FROM announcements WHERE kind = 'media' AND item = NEW.portrait; END;
+CREATE TRIGGER IF NOT EXISTS portrait_changed AFTER UPDATE OF portrait ON characters
+BEGIN DELETE FROM announcements WHERE kind = 'media' AND item IN (OLD.portrait, NEW.portrait); END;
+CREATE TRIGGER IF NOT EXISTS portrait_removed AFTER DELETE ON characters
+BEGIN DELETE FROM announcements WHERE kind = 'media' AND item = OLD.portrait; END;
+CREATE TRIGGER IF NOT EXISTS take_added AFTER INSERT ON takes
+BEGIN DELETE FROM announcements WHERE kind = 'takes' AND item = NEW.project; END;
+CREATE TRIGGER IF NOT EXISTS project_keep AFTER UPDATE OF keep ON projects
+BEGIN DELETE FROM announcements WHERE kind = 'takes' AND item = NEW.id; END;
 """
 
 
@@ -87,9 +127,14 @@ class Database:
         self.conn.executescript(SCHEMA)
         # Bases créées avant l'ajout de ces colonnes.
         for table, name, kind in (("takes", "cause", "TEXT"), ("takes", "source", "INTEGER REFERENCES takes(id)"),
-                                  ("projects", "name", "TEXT")):
+                                  ("projects", "name", "TEXT"), ("media", "keep", "INTEGER NOT NULL DEFAULT 0"),
+                                  ("projects", "keep", "INTEGER NOT NULL DEFAULT 0")):
             if name not in {row["name"] for row in self.conn.execute(f"PRAGMA table_info({table})")}:
                 self.conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {kind}")
+        self.conn.executescript(TRIGGERS)
+        # Lu d'abord : ouvrir la base ne doit pas demander à écrire.
+        if not self.conn.execute("SELECT 1 FROM cleanup").fetchone():
+            self.conn.execute("INSERT OR IGNORE INTO cleanup (id) VALUES (1)")
 
     def close(self):
         self.conn.close()

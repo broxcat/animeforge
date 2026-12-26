@@ -66,6 +66,10 @@ def build_parser() -> argparse.ArgumentParser:
     for name, text in (("create", "créer l'autorité si besoin, puis le certificat du serveur"),
                        ("show", "fichier à copier, empreinte et dates"), ("renew", "refaire le certificat du serveur")):
         actions.add_parser(name, help=text)
+    cleanup = commands.add_parser("cleanup", help="la suppression automatique des anciennes créations")
+    actions = cleanup.add_subparsers(dest="action", required=True)
+    shown = actions.add_parser("preview", help="ce qui serait supprimé ; ne change rien")
+    shown.add_argument("--days", type=int, choices=(7, 30, 90), help="durée à essayer, sinon celle du réglage")
     commands.add_parser("password", help="remplacée par « account »")
     return parser
 
@@ -241,6 +245,47 @@ def manage_certificates(settings: Settings, action: str) -> int:
     return 0
 
 
+def show_cleanup(settings: Settings, days: int | None) -> int:
+    """La même liste que l'interface, sans rien écrire dans la base."""
+    from animeforge import cleanup
+
+    if not settings.db_path.is_file():
+        print(f"Aucune base dans {settings.projects_dir} : rien à supprimer.")
+        return 0
+    try:
+        with closing(cleanup.read_only(settings)) as db:
+            state = cleanup.read_state(db)
+            days = days or state["days"] or cleanup.DEFAULT_DAYS
+            found = cleanup.preview(db, settings, days, time.time())
+    except (sqlite3.Error, OSError) as error:
+        print(f"La base des projets ne se lit pas ({error}). Rien n'est supprimé.", file=sys.stderr)
+        return 1
+    if state["suspended"]:
+        print(state["suspended"])
+    print("Suppression automatique " + (f"active, après {state['days']} jours."
+                                        if state["active"] else "désactivée : rien ne sera supprimé."))
+    print(f"\nAvec {days} jours, partiraient, au plus tôt à la date dite : {len(found['delete'])} élément(s), "
+          f"{size(found['freed_bytes'])}.")
+    for item in found["delete"]:
+        print(f"  {day(item['delete_at'])}  {describe(item)}")
+    print(f"\nGardés : {len(found['kept'])}.")
+    for item in found["kept"]:
+        print(f"  {item['reason']} : {describe(item)}")
+    print(f"\nTrop récents pour être annoncés : {found['later']['count']}, {size(found['later']['bytes'])}. "
+          f"Place utilisée : {size(found['used_bytes'])}.")
+    return 0
+
+
+def size(octets: int) -> str:
+    return f"{octets / 1e9:.1f} Go" if octets >= 1e9 else f"{octets / 1e6:.1f} Mo"
+
+
+def describe(item: dict) -> str:
+    kind = "prises du projet" if item["kind"] == "takes" else "création"
+    created = day(item["created"]) if item["created"] else "date inconnue"
+    return f"{kind} {item['id']} « {item['title']} », du {created}, {size(item['size'])}"
+
+
 def serve_web(settings: Settings, args) -> int:
     import asyncio
     import logging
@@ -289,6 +334,8 @@ def main(argv: list[str] | None = None) -> int:
         return manage_account(settings, args.action)
     if args.command == "cert":
         return manage_certificates(settings, args.action)
+    if args.command == "cleanup":
+        return show_cleanup(settings, args.days)
     if args.command == "password":
         from animeforge.accounts import COMMAND
 

@@ -87,6 +87,7 @@ class Studio:
         self.cancel = threading.Event()
         self.live: dict = {}
         self.resumed: str | None = None
+        self.cleaner = None  # suppression automatique, qui ajoute `keep` et `delete_at` à chaque média
         self.thread: threading.Thread | None = None
 
     # --- vie du service
@@ -119,14 +120,19 @@ class Studio:
 
     # --- lecture
 
-    def public(self, row) -> dict:
+    def public(self, row, extra: dict | None = None) -> dict:
         item = {key: row[key] for key in FIELDS}
         item["favorite"] = bool(item["favorite"])
+        item.update(extra or (self.cleaner.fields([row])[0] if self.cleaner else {}))
         with self.lock:
             if row["id"] == self.current and row["status"] == "running":
                 item["live"] = {k: v for k, v in self.live.items() if k != "started"}
                 item["live"]["elapsed"] = round(time.monotonic() - self.live["started"], 1)
         return item
+
+    def public_all(self, found) -> list[dict]:
+        extras = self.cleaner.fields(found) if self.cleaner else [None] * len(found)
+        return [self.public(row, extra) for row, extra in zip(found, extras)]
 
     def get(self, ident: str):
         with self.db() as db:
@@ -179,7 +185,7 @@ class Studio:
         rows = [{**values, "id": new_id(), "origin": "creation", "status": "queued", "batch": batch, "created": now}
                 for values in wanted]
         self._insert(rows[::-1])  # la première demandée sera aussi la première affichée
-        items = [self.public(self.get(row["id"])) for row in rows]
+        items = self.public_all([self.get(row["id"]) for row in rows])
         self.publish("media", {"items": items})
         self.wake.set()
         return items
@@ -275,13 +281,13 @@ class Studio:
                 path.unlink(missing_ok=True)
 
     def update(self, idents: list[str], **values) -> list[dict]:
-        with self.db() as db:
+        with self.lock, self.db() as db:
             if "project" in values and db.project(values["project"]) is None:
                 raise Refused("Ce projet n'existe plus.", 404)
             columns = ", ".join(f"{key} = ?" for key in values)
             db.conn.execute(f"UPDATE media SET {columns} WHERE id IN ({', '.join('?' * len(idents))})",
                             [*values.values(), *idents])
-        items = [self.public(row) for row in self._rows(idents)]
+        items = self.public_all(self._rows(idents))
         self.publish("media", {"items": items})
         return items
 

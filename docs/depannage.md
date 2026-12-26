@@ -71,6 +71,22 @@ journalctl -u comfyui -n 50
 | « Ce téléchargement n'est plus disponible. Relance-le. » | ZIP déjà envoyé ou périmé | relancer le téléchargement |
 | « Interface non compilée : lance scripts/install-web.sh » | pages absentes | la commande du message |
 
+## Suppression automatique
+
+Règles : [API](api.md), « Suppression automatique ». Elle est livrée désactivée.
+
+| Message | Cause | Solution |
+|---|---|---|
+| « L'heure du serveur a changé brusquement : la suppression automatique est suspendue. … » | heure avancée ou reculée pendant que le service tournait | vérifier la date (`date`), puis relire l'aperçu et confirmer |
+| « Le service est resté arrêté longtemps, ou l'heure a reculé : … » | plus de 48 heures d'arrêt, ou recul de l'heure | idem |
+| « La suppression automatique s'est arrêtée sur une erreur : rien de plus n'est supprimé. … » | base occupée ou abîmée, disque, erreur imprévue | `journalctl -u animeforge-web` ; elle réessaie chaque minute |
+| « La liste a changé depuis l'aperçu. Relis-la, puis confirme à nouveau. » | une création, un favori ou un fichier a changé | relire la liste, confirmer |
+| « Une durée plus courte demande une confirmation : … » | durée raccourcie sans aperçu | passer par l'aperçu |
+| « fichier refusé : … » (liste des gardés et journal) | lien, fichier introuvable, nom inattendu ou dossier réservé | l'élément est gardé ; regarder le fichier nommé |
+| « La base des projets ne se lit pas (…). Rien n'est supprimé. » | `animeforge cleanup preview` sur une base illisible | vérifier le disque ; [restaurer](sauvegarde.md) |
+
+Rien n'est supprimé tant qu'une image attend ou se calcule, que l'interface garde le modèle chargé, ou qu'un rendu tourne au terminal. Pendant une suppression, très courte, un rendu lancé au terminal peut répondre « Un rendu est déjà en cours » : relance-le.
+
 ## Compte, certificat et service (terminal)
 
 | Message | Cause | Solution |

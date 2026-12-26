@@ -15,6 +15,9 @@ tient la place de ComfyUI et peut être tué ; DOSSIER/coupes.txt le note. La pa
 la reprise après 3 s de suite sous 70 °C au lieu de 30 (`ANIMEFORGE_E2E_COOL`, en secondes).
 DOSSIER/horloge contient des secondes ajoutées à l'heure du serveur : durées des sessions et des attentes.
 DOSSIER/requetes.txt note chaque demande reçue sous /api : « méthode adresse code », dans l'ordre d'arrivée des réponses.
+DOSSIER/mort : le prochain démarrage se tue (SIGKILL) à cette étape d'une suppression automatique, une seule fois :
+    journal (avant l'enregistrement)   ligne (ligne partie, fichiers là)   fichier (un sur deux)   fin (fichiers partis)
+ANIMEFORGE_E2E_CLEANUP : secondes entre deux passages de la suppression automatique, 60 en vrai.
 DOSSIER/device imite les compteurs de VRAM : la vraie carte n'est jamais lue.
 """
 
@@ -25,6 +28,7 @@ import json
 import os
 import random
 import shutil
+import signal
 import sqlite3
 import ssl
 import subprocess
@@ -463,6 +467,37 @@ class Instance:
         self.stop()
 
 
+def die_at(folder: Path):
+    """Coupure brutale du serveur pendant une suppression automatique, à l'étape écrite dans DOSSIER/mort."""
+    from animeforge.cleanup import Cleaner
+    try:
+        stage = (folder / "mort").read_text().strip()
+    except OSError:
+        return
+    (folder / "mort").unlink()
+
+    def die(*_, **__):
+        os.kill(os.getpid(), signal.SIGKILL)
+    if stage == "journal":
+        real = Cleaner._write_journal
+        Cleaner._write_journal = lambda *a, **k: (real(*a, **k), die())
+    elif stage == "ligne":
+        Cleaner._erase = die
+    elif stage == "fin":
+        Cleaner._close = die
+    elif stage == "fichier":
+        unlink, seen = os.unlink, []
+
+        def second(name, **options):
+            if "dir_fd" in options:
+                seen.append(name)
+                len(seen) > 1 and die()
+            unlink(name, **options)
+        os.unlink = second
+    else:
+        raise SystemExit(f"Étape inconnue : {stage}")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("folder", type=Path)
@@ -487,6 +522,8 @@ def main():
         set_vram(folder, 600_000_000)
         if not args.empty:
             seed(folder)
+    api.CLEANUP_EVERY = float(os.environ.get("ANIMEFORGE_E2E_CLEANUP", 60))
+    die_at(folder)
     if args.static:
         api.STATIC = args.static.resolve()
     serve(config, engine(folder), folder / "device", args.port)

@@ -10,7 +10,7 @@ import { useMedia, useStore, type MediaList } from "../store";
 const toCharacters = () => { sessionStorage.setItem("animeforge.tab", "characters"); go("/ressources"); };
 const TOOLS: { id: string; title: string; text: string; run?: () => void }[] = [
   { id: "image", title: "Image", text: "Une scène à partir d'un texte", run: () => { window.scrollTo({ top: 0, behavior: smooth() }); focusBar(); } },
-  { id: "personnages", title: "Personnages", text: "Les citer avec @, toujours pareils", run: toCharacters },
+  { id: "personnages", title: "Personnages", text: "Les citer avec @, même description", run: toCharacters },
   { id: "video", title: "Vidéo", text: "Donner vie à une image clé" },
   { id: "mouvement", title: "Transfert de mouvement", text: "Un geste filmé, un héros animé" },
   { id: "dialogue", title: "Dialogue", text: "Des voix et des lèvres en accord" },

@@ -52,9 +52,9 @@ Dans cet ordre, les contrôles passent avant le 404 : une adresse inconnue sous 
 
 **Échec** (`failures`) : `project`, `shot`, `step`, `error`. **Prise** (`takes`) : `id`, `project`, `step`, `shot`, `part`, `number`, `path`, `prompt`, `seed`, `model`, `seconds`, `score`, `cause`, `source`, `active`, `created`. `path` est relatif au dossier du projet et n'est jamais renvoyé au serveur.
 
-**Média** : `id`, `project`, `origin` (`creation`, `import`), `kind` (`image`), `status` (`queued`, `running`, `done`, `failed`), `batch` (images demandées ensemble), `title`, `prompt`, `model`, `ratio`, `resolution`, `width`, `height`, `seed`, `ext`, `favorite`, `error`, `seconds`, `created`, `finished`. En cours de calcul, il a aussi `live` : `step`, `value`, `max`, `elapsed`.
+**Média** : `id`, `project`, `origin` (`creation`, `import`), `kind` (`image`), `status` (`queued`, `running`, `done`, `failed`), `batch` (images demandées ensemble), `title`, `prompt`, `model`, `ratio`, `resolution`, `width`, `height`, `seed`, `ext`, `favorite`, `keep`, `delete_at`, `error`, `seconds`, `created`, `finished`. En cours de calcul, il a aussi `live` : `step`, `value`, `max`, `elapsed`.
 
-**Projet** : `id`, `name`, `default`, `count` (médias), `cover` (identifiant du dernier média terminé), `updated`, `shots` (plans du storyboard).
+**Projet** : `id`, `name`, `default`, `count` (médias), `cover` (identifiant du dernier média terminé), `updated`, `shots` (plans du storyboard), `keep`.
 
 **Personnage** : `id`, `name`, `description`, `portrait` (identifiant d'un média ou `null`), et `created` sauf dans la réponse à une modification. Dans un texte, il est cité par `@[Nom](perso:identifiant)` ; le serveur le remplace par sa description, mot pour mot.
 
@@ -118,6 +118,55 @@ Pages de l'interface servies sans session : `/`, `/connexion`, `/generer`, `/can
 - Carte trop chaude : la création reste `running` et `live.step` vaut « Pause, carte trop chaude (92 °C) » tant que la carte est à 70 °C ou plus (le seuil de reprise), puis « Pause, la carte refroidit (55 °C) » une fois dessous : la reprise attend 30 s de suite sous ce seuil. Le nombre suit la température, et le début « Pause, » ne change pas. `live.value` et `live.max` reviennent à 0 si le calcul a été coupé : il sera refait avec la même graine. L'annulation reste possible. L'attente peut durer jusqu'à une heure et ne compte pas dans `seconds`. Coupée trois fois de suite, ou sans refroidissement tenu au bout d'une heure, la création échoue avec une phrase qui le dit : panne générale.
 - Une panne générale (carte prise, ComfyUI arrêté, disque plein, surchauffe) met aussi en échec les demandes en attente. « Réessayer » les relance avec la même graine.
 - Anima est déchargé après 5 minutes sans demande. Tant qu'il est chargé, un rendu lancé dans le terminal est refusé.
+
+## Suppression automatique (AF-31)
+
+**Livrée désactivée** : tant qu'aucune confirmation n'a été faite, rien n'est supprimé et `delete_at` vaut `null` partout.
+
+### Règles
+
+- **Concernés** : les créations du site terminées (`done`) ou en échec (`failed`), avec leur vignette, et les prises des projets du terminal. L'âge se compte depuis `created`. Les imports ne sont jamais supprimés.
+- **Gardés** : favoris, « À garder », portraits de personnages, tout un projet monté en film (dès qu'un fichier de film existe), date absente, illisible ou future, fichier refusé. Ce qu'utiliseront les voix s'ajoutera dans `references()` de `cleanup.py`.
+- **Prises d'un projet** : elles partent ensemble, quand toutes ont l'âge. Le projet et son storyboard restent.
+- **Avertissement** : rien ne part sans avoir été annoncé 7 jours, même une création très ancienne. Après une activation, une reprise ou un changement de durée, rien n'est donc supprimé avant 7 jours ; de même après « Ne plus garder », un favori retiré ou un portrait changé. Reconfirmer la durée en cours garde les dates annoncées. Ces jours ne comptent que pendant que le service tourne (horloge monotone, enregistrée chaque minute). Un élément protégé puis relâché repart pour 7 jours, même protégé une seconde. L'annonce porte sur des fichiers précis : un fichier remplacé repart aussi pour 7 jours.
+- **Horloge** : en marche, un écart de plus de 5 minutes entre l'heure et l'horloge monotone suspend tout. Au démarrage, l'heure est comparée au dernier relevé : un recul de plus de 5 minutes, ou plus de 48 heures sans relevé, suspend aussi (rien ne distingue un long arrêt d'un saut). Limite : un saut en avant de moins de 48 heures pendant un arrêt n'est pas vu ; les 7 jours d'avertissement restent entiers.
+- **Coupure au milieu** : un effacement commencé ne se finit au redémarrage que si la ligne n'est plus en base. Si elle y est, rien n'est effacé : l'élément repasse par tous les critères et 7 jours d'avertissement. Un effacement commencé se finit même si tu as entre-temps choisi « jamais » : sa ligne n'est déjà plus en base.
+- **Calculs** : rien ne part si une création attend ou se calcule, si la file garde un modèle chargé (5 minutes après la dernière image), ou si un rendu du terminal tient la carte.
+- **Fichiers** : seuls ceux qu'une ligne de la base désigne, dans `media/` ou le dossier du projet, ouverts sans suivre de lien. Refusés : lien symbolique, plusieurs liens physiques, autre chose qu'un fichier, nom inattendu, fichier introuvable, dossiers `revue-nuit`, `af06-anima`, `af07-anisora`, `af09`, `archives`. Aucun dossier n'est supprimé.
+- **Pannes** : base illisible, abîmée ou occupée, ou erreur imprévue : rien n'est supprimé.
+
+| Méthode et adresse | Demande | Réponse |
+|---|---|---|
+| `GET /api/cleanup` | | état (voir plus bas) |
+| `GET /api/cleanup/preview?days=30` | `days` : 7, 30 ou 90 | aperçu ; ne change rien |
+| `POST /api/cleanup/confirm` | `days`, `token` de l'aperçu | 200, état. 409 `{detail, preview}` si la liste a changé : montrer `preview` et redemander |
+| `PUT /api/cleanup` | `days` : 7, 30, 90 ou `null` (jamais) | 200, état. 409 `{detail}` si la durée est raccourcie alors que la suppression est active |
+| `POST /api/cleanup/keep` | `keep` (booléen), `ids` (médias), `projects` (projets), 200 au plus chacun | `{items, projects}` : médias et projets changés. Un identifiant inconnu est ignoré |
+| `GET /api/cleanup/log?limit=60&after=` | `limit` 200 au plus ; `after` : le `next` précédent (nombre) | `{items, next}`, du plus récent au plus ancien |
+
+**État** : `{days, active, suspended, warning_days, choices, used_bytes, freed_bytes, next_at, error}`.
+
+- `days` : durée choisie, 30 au départ, `null` pour « jamais ». `active` : la suppression a été confirmée.
+- `suspended` : `null`, ou la phrase à afficher. Rien n'est supprimé ni prévu tant qu'une nouvelle confirmation n'est pas faite (aperçu, puis `confirm` avec la même durée ou une autre).
+- `error` : `null`, ou la phrase du dernier passage qui a échoué ; rien n'a été supprimé.
+- `used_bytes` : place des créations, imports et prises connus de la base. `freed_bytes` : place que libérera la liste de l'aperçu pour `days` (0 si `null`). `next_at` : prochaine suppression prévue, ou `null`.
+
+**Aperçu** : `{days, token, delete, kept, later: {count, bytes}, used_bytes, freed_bytes}`.
+
+- `delete` : ce qui partira dans les 7 jours qui viennent ou juste après, si on confirme. `later` : le reste, trop récent, seulement compté.
+- `kept` : ce qui est gardé, avec `reason` (phrase courte). Les imports n'y sont pas : ils ne sont jamais supprimés.
+- Un élément : `{kind, id, project, title, created, size, delete_at, reason}`. `kind` vaut `media` (création) ou `takes` (toutes les prises d'un projet du terminal ; `id` est celui du projet). `created` peut être `null` (date illisible). `delete_at` vaut `null` et `reason` est une phrase pour `kept` ; l'inverse pour `delete`.
+- `token` lie la confirmation à cette liste et à cette durée. L'ordre de la liste est stable.
+
+**Effet des réglages** : une durée plus longue ou « jamais » s'applique tout de suite. Plus courte, ou première activation : aperçu puis `confirm`. Suppression inactive : `PUT` retient seulement le choix. « Jamais » (`days: null`) repasse `active` à `false` : choisir ensuite une durée redemande `confirm`. « Jamais » et désactivé se comportent de même ; seul `days` diffère. Tout changement de durée relance les 7 jours d'avertissement.
+
+**Sur chaque média** : `keep` (booléen, « À garder ») et `delete_at` (secondes Unix, ou `null` : élément protégé, suppression désactivée ou suspendue, import, ou création en attente ou en cours). La date est au plus tôt : elle recule si le service est arrêté. Sur chaque projet : `keep` (garde les prises du terminal).
+
+**Journal** : `{seq, at, kind, id, project, title, created, size, days, files, state, reason}`. `state` : `deleted`, `refused` (élément gardé en base, `reason` dit pourquoi), `pending` (effacement commencé, sera fini) ou `error`. `files` : chemins relatifs au dossier des projets, pour lecture seulement.
+
+**Événement `cleanup`** (SSE) : mêmes données que `GET /api/cleanup`, à la connexion puis à chaque changement de réglage, d'état ou après des suppressions. À sa réception, relire la liste des médias : les `delete_at` ont pu changer. Les médias supprimés arrivent aussi par `removed`.
+
+Commande terminal, en lecture seule : `animeforge cleanup preview [--days 7|30|90]`.
 
 ## Pas encore dans l'API
 

@@ -16,6 +16,7 @@ Le projet est en construction. Aujourd'hui, il crée de vraies images et écrit 
 |---|---|
 | Images anime depuis un texte (Anima) | **Marche**, dans l'interface web |
 | Projets, bibliothèque, personnages, favoris, téléchargement | **Marche**, dans l'interface web |
+| Suppression automatique des anciennes créations | **Livrée désactivée** : à activer dans les Réglages après avoir vu la liste |
 | Compte, HTTPS, protection contre la chaleur | **Marche** |
 | Storyboard depuis une idée en français (Qwen4) | **Marche en ligne de commande**. À relire : français parfois maladroit, raccords parfois faux |
 | Images clés d'un storyboard, réunies sur une planche | **Marche avec un script**. Les personnages changent encore d'un plan à l'autre |

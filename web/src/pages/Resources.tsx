@@ -1,4 +1,4 @@
-import { Download, Ellipsis, FolderInput, Images, Pencil, Search, SquareCheckBig, Star, Trash2, Upload, UserPlus, Users, WandSparkles, X } from "lucide-react";
+import { Download, Ellipsis, FolderInput, Images, Pencil, Pin, Search, SquareCheckBig, Star, Trash2, Upload, UserPlus, Users, WandSparkles, X } from "lucide-react";
 import { useDeferredValue, useEffect, useState } from "react";
 import { call, type Character } from "../api";
 import { CharacterDialog } from "../components/CharacterDialog";
@@ -63,6 +63,7 @@ function MediaGrid({ tab, q, filters, selection, setSelection }: {
     {selection && <div className="selection" role="toolbar" aria-label="Sélection"><b>{chosen.length} sélectionnée{chosen.length > 1 ? "s" : ""}</b>
       <button type="button" className="button small" onClick={() => setSelection(chosen.length === usable.length ? [] : usable.map((m) => m.id).slice(0, 200))}>{chosen.length && chosen.length === usable.length ? "Aucune" : "Toutes"}</button>
       <button type="button" className="button small" aria-label="Déplacer" title="Déplacer" disabled={!chosen.length} onClick={() => actions.move(chosen)}><FolderInput size={15} aria-hidden /><span>Déplacer</span></button>
+      {tab !== "imports" && <button type="button" className="button small" aria-label="Garder" title="Garder : jamais supprimées automatiquement" disabled={!chosen.length} onClick={() => actions.keep(true, chosen)}><Pin size={15} aria-hidden /><span>Garder</span></button>}
       <button type="button" className="button small" aria-label="Télécharger" title="Télécharger" disabled={!chosen.length} onClick={() => actions.download(chosen)}><Download size={15} aria-hidden /><span>Télécharger</span></button>
       <button type="button" className="button small danger" aria-label="Supprimer" title="Supprimer" disabled={!chosen.length} onClick={() => actions.remove(chosen)}><Trash2 size={15} aria-hidden /><span>Supprimer</span></button>
       <button type="button" className="icon-button" aria-label="Quitter la sélection" onClick={() => setSelection(null)}><X size={16} /></button></div>}

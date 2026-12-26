@@ -2,6 +2,7 @@ import { LoaderCircle } from "lucide-react";
 import { StrictMode, useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { call, emit, events, type ApiError, type Session } from "./api";
+import { CleanupNotice } from "./components/Cleanup";
 import { Sidebar } from "./components/Sidebar";
 import { CertificateNotice, Failure, Messages } from "./components/ui";
 import { Canvas } from "./lots/Canvas";
@@ -79,7 +80,7 @@ function App() {
   return <>
     <StoreProvider key={round} lapsed={lapsed} onSignedOut={signedOut} loading={<main className="alone"><Wait /></main>}
       failed={(text, again) => <main className="alone"><Failure text={text} retry={again} /></main>}>
-      <div className="app"><Sidebar /><CertificateNotice />{page}<Messages /></div>
+      <div className="app"><Sidebar /><CertificateNotice /><CleanupNotice />{page}<Messages /></div>
     </StoreProvider>
     {lapsed && <LoginOver username={session.username} remember={session.remember} note="Reconnecte-toi : tout est resté en place." onDone={entered} />}
   </>;

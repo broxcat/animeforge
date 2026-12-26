@@ -3,12 +3,12 @@ export type Status = "queued" | "running" | "done" | "failed";
 export interface Media {
   id: string; project: string; origin: "creation" | "import"; kind: "image" | "video"; status: Status; batch: string;
   title: string; prompt: string; model: string; ratio: string; resolution: string; width: number; height: number;
-  seed: number | null; ext: string; favorite: boolean; error: string | null; seconds: number | null;
+  seed: number | null; ext: string; favorite: boolean; keep: boolean; delete_at: number | null; error: string | null; seconds: number | null;
   created: number; finished: number | null;
   live?: { step: string; value: number; max: number; elapsed: number };
   receivedAt?: number; // horloge de la page, pour faire avancer le temps écoulé
 }
-export interface Project { id: string; name: string; default: boolean; count: number; cover: string | null; updated: number; shots: number }
+export interface Project { id: string; name: string; default: boolean; count: number; cover: string | null; updated: number; shots: number; keep: boolean }
 export interface Character { id: string; name: string; description: string; portrait: string | null }
 export interface Gpu { used: number | null; total: number | null; loaded: boolean; working: boolean; external: boolean; short: boolean }
 export interface Model {
@@ -19,6 +19,19 @@ export interface Studio {
   models: Model[]; max_count: number; sizes: Record<string, Record<string, [number, number]>>; gpu: Gpu; import_bytes: number;
 }
 
+/** Suppression automatique. `days` vaut null pour « jamais » ; `suspended` : phrase, si elle s'est arrêtée par prudence. */
+export interface Cleanup {
+  days: number | null; active: boolean; suspended: string | null; warning_days: number; choices: (number | null)[];
+  used_bytes: number; freed_bytes: number; next_at: number | null; error: string | null;
+}
+export interface CleanupItem {
+  kind: "media" | "takes"; id: string; project: string; title: string; created: number | null; size: number; delete_at: number | null; reason: string | null;
+}
+export interface CleanupPreview {
+  days: number; token: string; delete: CleanupItem[]; kept: CleanupItem[]; later: { count: number; bytes: number }; used_bytes: number; freed_bytes: number;
+}
+export interface CleanupLog extends Omit<CleanupItem, "delete_at"> { seq: number; at: number; days: number | null; files: string[]; state: "deleted" | "refused" | "pending" | "error" }
+
 export interface Session { username: string; expires: number; remember: boolean }
 export interface Certificate { expires: number | null; error: string | null }
 export interface OpenSession { id: string; device: string; address: string; created: number; last_seen: number; expires: number; current: boolean }
@@ -26,7 +39,7 @@ export interface Account { username: string; password_changed: number; sessions:
 
 export class ApiError extends Error {
   /** `wait` : secondes à attendre avant de recommencer, après trop d'essais. */
-  constructor(message: string, public status: number, public wait = 0) { super(message); }
+  constructor(message: string, public status: number, public wait = 0, public data?: any) { super(message); }
 }
 
 export const events = new EventTarget();
@@ -53,7 +66,7 @@ export async function call<T>(method: string, path: string, body?: unknown, time
 
 const refusal = (data: any, status: number) => {
   const detail = data?.detail;
-  return new ApiError(typeof detail === "string" ? detail : "Demande refusée. Vérifie les champs, puis réessaie.", status, Number(data?.retry_after) || 0);
+  return new ApiError(typeof detail === "string" ? detail : "Demande refusée. Vérifie les champs, puis réessaie.", status, Number(data?.retry_after) || 0, data);
 };
 
 export const fileUrl = (m: { id: string }) => `/api/media/${m.id}/file`;
@@ -81,5 +94,10 @@ export const titleOf = (m: Media) => plain(m.title || m.prompt) || "Sans titre";
 export function seconds(value: number) {
   const s = Math.max(0, Math.round(value));
   return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${String(s % 60).padStart(2, "0")}`;
+}
+export const day = (at: number, short = false) => new Date(at * 1000).toLocaleDateString("fr-FR", { day: "numeric", month: short ? "short" : "long", year: short ? undefined : "numeric" });
+export function weight(bytes: number) {
+  const [size, unit] = bytes >= 1e9 ? [bytes / 1e9, "Go"] : bytes >= 1e6 ? [bytes / 1e6, "Mo"] : [bytes / 1e3, "ko"];
+  return `${size.toLocaleString("fr-FR", { maximumFractionDigits: size < 10 ? 1 : 0 })} ${unit}`;
 }
 export const go = (value: number) => `${value.toLocaleString("fr-FR", { maximumFractionDigits: 1 })} Go`;

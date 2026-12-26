@@ -1,12 +1,13 @@
 /** Créations et imports : actions, tuile, état en cours, vue agrandie. */
 import {
-  ChevronDown, ChevronLeft, ChevronRight, Clock, Dices, Download, Ellipsis, FolderInput, LoaderCircle, Pencil, Play, Quote, RefreshCw, RotateCcw, Star, Trash2,
+  ChevronDown, ChevronLeft, ChevronRight, Clock, Dices, Download, Ellipsis, FolderInput, LoaderCircle, Pencil, Pin, PinOff, Play, Quote, RefreshCw, RotateCcw, Star, Trash2,
   TriangleAlert, UserPlus, X,
 } from "lucide-react";
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { call, download, emit, fileUrl, received, seconds, thumbUrl, titleOf, type Media } from "../api";
 import { useStore, type MediaList } from "../store";
+import { KeepBadge, KeepLine, useKeep } from "./Cleanup";
 import { CharacterDialog } from "./CharacterDialog";
 import { focusBar } from "./CreationBar";
 import { PromptText } from "./PromptInput";
@@ -19,6 +20,7 @@ export function useMediaActions(after?: { redone?: (m: Media) => void; reused?: 
   const [deleting, setDeleting] = useState<string[]>();
   const [portrait, setPortrait] = useState<Media>();
 
+  const keep = useKeep();
   const redo = (m: Media, same_seed: boolean) => attempt(async () => {
     const { items } = await call<{ items: Media[] }>("POST", `media/${m.id}/redo`, { same_seed });
     emit("added", received(items));
@@ -43,6 +45,7 @@ export function useMediaActions(after?: { redone?: (m: Media) => void; reused?: 
     edit: (m: Media) => load(m, m.seed),
     cancel: (m: Media) => attempt(() => call("POST", `media/${m.id}/cancel`)),
     retry: (m: Media) => attempt(() => call("POST", `media/${m.id}/retry`)),
+    keep: (value: boolean, ids: string[]) => keep(value, ids),
     move: setMoving, remove: setDeleting, portrait: setPortrait,
   };
   const dialogs = <>
@@ -72,6 +75,8 @@ export function MoreMenu({ m, actions, className = "icon-button" }: { m: Media; 
     {(close) => <Menu label="Actions" close={close} items={[
       made && { id: "vary", label: "Varier", note: "Nouvelle graine", icon: Dices, run: () => actions.vary(m) },
       made && { id: "same", label: "Refaire avec la même graine", icon: RefreshCw, run: () => actions.same(m) },
+      made && (m.keep ? { id: "keep", label: "Ne plus garder", icon: PinOff, run: () => actions.keep(false, [m.id]) }
+        : { id: "keep", label: "Garder", note: "Jamais supprimée automatiquement", icon: Pin, run: () => actions.keep(true, [m.id]) }),
       { id: "download", label: "Télécharger", icon: Download, run: () => actions.download([m.id]) },
       { id: "move", label: "Déplacer vers un projet", icon: FolderInput, run: () => actions.move([m.id]) },
       { id: "portrait", label: "Créer un personnage", note: "Avec cette image comme portrait", icon: UserPlus, run: () => actions.portrait(m) },
@@ -128,11 +133,12 @@ export function Pending({ m, actions }: { m: Media; actions: MediaActions }) {
 export function Tile({ m, actions, onOpen, style, selected, onSelect }: {
   m: Media; actions: MediaActions; onOpen: () => void; style?: React.CSSProperties; selected?: boolean; onSelect?: () => void;
 }) {
-  if (m.status !== "done") return <article className="tile" style={style}><Pending m={m} actions={actions} /></article>;
+  if (m.status !== "done") return <article className="tile" style={style}><Pending m={m} actions={actions} />{m.status === "failed" && <KeepBadge m={m} />}</article>;
   return <article className={cx("tile", m.height > m.width && "tall", selected && "selected")} style={style}>
     <button type="button" className="tile-open" aria-label={onSelect ? `Sélectionner : ${titleOf(m)}` : `Agrandir : ${titleOf(m)}`} aria-pressed={onSelect ? !!selected : undefined} onClick={onSelect ?? onOpen}>
       <Picture src={thumbUrl(m.id)} alt={titleOf(m)} loading="lazy" width={m.width} height={m.height} /></button>
     {m.kind === "video" && <Play className="tile-play" size={16} aria-hidden />}
+    <KeepBadge m={m} />
     {onSelect ? <i className="check" aria-hidden /> : <div className="tile-over">
       <span className="tile-title">{titleOf(m)}</span>
       <FavoriteButton m={m} actions={actions} className="icon-button glass" />
@@ -155,6 +161,7 @@ export function Details({ m, children, full }: { m: Media; children?: ReactNode;
       <dt>Projet</dt><dd>{projects.find((p) => p.id === m.project)?.name}</dd>
       <dt>Date</dt><dd>{new Date(m.created * 1000).toLocaleString("fr-FR", { dateStyle: "medium", timeStyle: "short" })}</dd>
     </dl>}
+    <KeepLine m={m} />
     {children}
   </div>;
 }

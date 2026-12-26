@@ -2,6 +2,13 @@
 
 Une entrée par carte Trello, la plus récente en haut. Le détail est dans les commits (`git log --grep AF-09`), les chiffres dans [docs/mesures.md](docs/mesures.md).
 
+## AF-31 · Suppression automatique des anciennes créations (26/12/2026)
+
+- Après 7, 30 ou 90 jours, ou jamais. **Livrée désactivée** : rien ne part avant que la liste ait été vue et confirmée.
+- Favoris, « À garder », portraits, projets montés et images importées ne partent jamais.
+- Avertissement 7 jours avant, « Garder » en un clic, date visible sur chaque création, journal des suppressions.
+- `animeforge cleanup preview` montre la liste dans le terminal, sans rien changer.
+
 ## AF-30 · Une seule copie et une vraie documentation (26/12/2026)
 
 - `~/animeforge` est la seule version du projet. Les trois copies de travail et le script de retour à l'ancienne interface sont supprimés.
