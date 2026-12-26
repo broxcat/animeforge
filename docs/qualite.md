@@ -63,6 +63,7 @@ ls tests/test_*.py | xargs -P 6 -I{} sh -c 'n=$(basename {} .py); nice .venv/bin
 - `DOSSIER_JETABLE/plans` : nombre de plans du storyboard simulé (`5`, `10 long`) ; `long` porte les textes près des limites du schéma.
 - `ANIMEFORGE_E2E_FAUTIFS=DOSSIER` : une vidéo à la cadence irrégulière y est gardée ; le message donne les écarts, l'empreinte reçue et celle du disque.
 - `ANIMEFORGE_E2E_CAPTURES=DOSSIER` avec `test_films_longs.py` : une capture par état et par largeur, à regarder une par une.
+- `DOSSIER_JETABLE/comfyui` : adresse d'un faux ComfyUI, sur lequel tourne la vraie reprise de la carte au démarrage. Le port 8188 est refusé.
 - `DOSSIER_JETABLE/externe` : octets pris par un programme extérieur. `ANIMEFORGE_E2E_RETRY=1` : nouvel essai après 1 s, au lieu de 30.
 - `DOSSIER_JETABLE/tue` : le serveur se tue net pendant un film, à l'étape écrite (`load video`, `milieu image p2`, `apres video p2`, `montage`).
 - `.venv/bin/python tests/e2e/terminal_essai.py DOSSIER_JETABLE resume PROJET` : la commande `animeforge`, avec les moteurs simulés de l'instance. Ne jamais lancer la vraie commande sur un film d'essai : service arrêté, elle chargerait les vrais modèles.
@@ -187,6 +188,7 @@ Aussi, propres aux films :
 - [ ] Films de 5, 6 et 10 plans, textes au maximum, chaque état à trois largeurs : débordement, contraste, focus (`test_films_longs.py`).
 - [ ] Nombreux films : 50 films de 10 plans, la page Films reste vive pendant un calcul.
 - [ ] Temps écrits à l'écran comparés à `docs/mesures.md`, chargement du modèle compris.
+- [ ] Reprise au démarrage : calcul laissé dans ComfyUI par un AnimeForge tué net arrêté, file vide, en pause ou arrêtée ; calcul d'un autre programme jamais annulé ; ComfyUI arrêté, le site répond tout de suite (`test_films_reprise.py`, faux ComfyUI).
 - [ ] Suppression automatique : un film en file, en attente, annulé ou en échec garde toutes ses prises, pendant qu'une création témoin part (`test_films_base.py`).
 - [ ] Base d'AF-31 (`tests/e2e/base-af31.sql`, figée) : migrée sans perte, rouverte, et encore utilisable par la version précédente.
 
