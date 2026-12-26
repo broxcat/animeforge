@@ -28,15 +28,17 @@ BOUNDARY = 900
 OPENERS = {"She", "He", "They", "It", "Her", "His", "Their", "Its", "The", "A", "An", "Both", "One", "Nobody"}
 
 
-def describe(setting: str, characters: Sequence[str], movements: Sequence[str], camera: str, unchanged: str) -> str:
+def describe(setting: str, characters: Sequence[str], movements: Sequence[str], camera: str, unchanged: str,
+             objects: Sequence[str] = ()) -> str:
     """Description d'une vidéo, en anglais, selon le canevas adopté par Lucas. À mettre dans `Job.prompt`.
 
-    Toujours dans cet ordre : décor, personnages, mouvements, caméra, ce qui ne doit pas changer. Chaque partie est
-    faite de phrases complètes, sauf `characters` : une description par personnage présent, insérée mot pour mot, ou
-    une liste vide pour un décor seul. `movements` : une phrase par mouvement, dans l'ordre où ils ont lieu.
+    Toujours dans cet ordre : décor, personnages, objets, mouvements, caméra, ce qui ne doit pas changer. Chaque
+    partie est faite de phrases complètes, sauf `characters` et `objects` : une description par personnage ou objet
+    présent, insérée mot pour mot, ou une liste vide. `movements` : une phrase par mouvement, dans l'ordre où ils ont lieu.
     """
     movements = [movements] if isinstance(movements, str) else list(movements)
     characters = [characters] if isinstance(characters, str) else list(characters)
+    objects = [objects] if isinstance(objects, str) else list(objects)
     if not movements:
         raise ValueError("description de vidéo : aucun mouvement")
 
@@ -46,9 +48,12 @@ def describe(setting: str, characters: Sequence[str], movements: Sequence[str], 
             raise ValueError(f"description de vidéo : partie vide, {part}")
         return text if text[-1] in ".!?" else text + "."
 
-    if any(not text.strip() for text in characters):
-        raise ValueError("description de vidéo : partie vide, personnage")
-    people = "; ".join(characters)
+    def listed(label: str, texts: list[str], part: str) -> str:
+        if any(not text.strip() for text in texts):
+            raise ValueError(f"description de vidéo : partie vide, {part}")
+        joined = "; ".join(texts)
+        return f"{label}{'s' if len(texts) > 1 else ''}: {joined}{'' if joined[-1] in '.!?' else '.'}"
+
     order = []
     for number, text in enumerate(movements):
         text = sentence(text, "mouvement")
@@ -59,9 +64,8 @@ def describe(setting: str, characters: Sequence[str], movements: Sequence[str], 
         order.append(text)
     return " ".join([
         "Anime film scene.", sentence(setting, "décor"),
-        f"{'Characters' if len(characters) > 1 else 'Character'}: {people}{'' if people[-1] in '.!?' else '.'}"
-        if people else "There is nobody in the frame.",
-        *order, sentence(camera, "caméra"), sentence(unchanged, "ce qui ne change pas")])
+        listed("Character", characters, "personnage") if characters else "There is nobody in the frame.",
+        *([listed("Object", objects, "objet")] if objects else []), *order, sentence(camera, "caméra"), sentence(unchanged, "ce qui ne change pas")])
 
 
 def high_steps(shift: float, steps: int) -> int:

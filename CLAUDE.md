@@ -74,6 +74,10 @@ https://trello.com/b/vvrYqm4N/animeforge : Backlog, Ready, In Progress, In Revie
 python3 -m venv .venv && .venv/bin/pip install -e '.[dev]'   # installer
 .venv/bin/pytest                                             # tests, sans GPU
 .venv/bin/animeforge demo                                    # film factice de 3 plans
+.venv/bin/animeforge write "IDÉE"                            # écrire un storyboard avec Qwen4 (--simulate : sans GPU)
+.venv/bin/animeforge read PROJET                             # lire un storyboard en français
+.venv/bin/animeforge shorten PROJET PLAN N "TEXTE"           # remplacer la réplique N d'un plan trop long
+.venv/bin/animeforge split PROJET PLAN                       # mettre sa 2e réplique dans un nouveau plan
 .venv/bin/animeforge resume PROJET                           # reprendre un rendu coupé
 .venv/bin/animeforge redo PROJET PLAN --from image           # refaire un plan (voice, image, video)
 .venv/bin/animeforge status [PROJET]                         # projets, ou prises d'un projet

@@ -1,7 +1,7 @@
 """Répliques trop longues, plan en échec et panne générale."""
 
+from functools import partial
 import errno
-import json
 
 import pytest
 
@@ -9,7 +9,11 @@ from animeforge.cli import show_status
 from animeforge import thermal
 from animeforge.engines.base import GpuLost, Overheated
 from animeforge.engines.fake import demo_storyboard
+from animeforge.storyboard import ShortDraft
 from animeforge.pipeline import GeneralFailure, PipelineError
+from animeforge.storyboard import parse_draft as parse_scene
+
+parse_draft = partial(parse_scene, model=ShortDraft)  # la scène factice a 3 plans
 
 
 def fail(engine, error, times, shot="p2"):
@@ -30,12 +34,14 @@ def steps(log, shot):
 
 
 def test_all_too_long_shots_are_listed_before_any_image(make, db, log):
-    data = json.loads(demo_storyboard("idée"))
-    for shot in data["shots"][1:]:
-        shot["lines"][0]["text"] = "bla " * 40
-    pipeline = make(replies=[json.dumps(data)])
+    data = parse_draft(demo_storyboard("idée"))
+    for shot in data.shots[1:]:
+        shot.lines[0].text = "bla " * 40
+    pipeline = make()
+    db.create_project("long", "idée")
+    db.set_storyboard("long", data.model_dump_json())
     with pytest.raises(PipelineError) as error:
-        pipeline.render("idée")
+        pipeline.resume("long")
     assert "plan p2 :" in str(error.value) and "plan p3 :" in str(error.value)
     assert "plan p1" not in str(error.value)
     assert len(db.takes(db.projects()[0]["id"], "voice")) == 3

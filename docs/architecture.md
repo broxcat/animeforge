@@ -110,15 +110,21 @@ Chaque rôle a une interface Python (charger, produire, décharger) et deux vers
 - **Protection thermique** (`thermal.py`, seuils de Lucas) : pendant tout calcul, un fil lit le point chaud 10 fois par seconde. À 109 °C sur 3 relevés de suite, il tue le processus qui calcule, ComfyUI ou llama-server ; après 30 s à 106 °C, il fait attendre le calcul suivant. Reprise sous 70 °C : l'image, la vidéo ou la requête coupée est refaite avec la même graine. Trois coupures de suite, ou des capteurs muets pendant 3 s, sont une panne générale. `Comfy.run` et `LlamaServer` passent toujours par elle : la file web, la chaîne et les scripts n'ont rien à faire. C'est le seul cas où AnimeForge tue ComfyUI, que systemd relance aussitôt. Épreuves : `scripts/check-thermal.py`.
 - À faire avec les vrais moteurs (AF-10) : appeler `require_vram` avant chaque chargement, y compris pour ComfyUI, et surveiller le débordement en RAM de ComfyUI.
 
-## Storyboard
+## Storyboard (AF-09)
 
-Le JSON contient un titre, des personnages (identifiant, nom, description, voix) et des plans (identifiant, cadrage, action, personnages cités, dialogues, durée souhaitée).
+`animeforge write "idée"` fait écrire le storyboard par Qwen4 (`engines/qwen4.py`), puis l'arrête et rend la VRAM. Le projet n'est créé que si le storyboard est valide.
 
-- Le schéma est défini une fois en Python ; il valide la réponse et contraint le LLM. Un JSON invalide lui est renvoyé avec l'erreur.
-- Dans un plan, le LLM cite seulement l'identifiant d'un personnage. Le code insère la description dans le prompt, mot pour mot, à chaque plan.
-- Un identifiant inconnu est une erreur de validation.
+- **Deux schémas** (`storyboard.py`) : `Draft`, strict, est ce que le modèle doit écrire ; llama.cpp s'en sert de grammaire. `Storyboard` est ce qui est enregistré ; il relit aussi les anciens projets.
+- **Contenu** : titre, musique, personnages, décors, objets et plans. Un plan a un cadrage, un décor, une pose de départ, des mouvements dans l'ordre, une caméra, ce qui ne change pas, des répliques, des bruitages et une durée.
+- **Deux textes par plan** : le résumé en français, pour Lucas ; les descriptions en anglais, pour Anima et AniSora.
+- **Fiches** : le modèle décrit une seule fois chaque personnage, décor et objet, puis ne cite que leur identifiant. Le code insère la description mot pour mot dans les plans qui la citent, et seulement là : un objet n'apparaît pas avant d'être trouvé.
+- **Règles** : le code refuse ce qu'un schéma ne voit pas (identifiant inconnu, apparence répétée dans un plan, main en gros plan, course, texte dans l'image, cadrages monotones, mauvaise langue, moins de 6 plans, film hors de 20 à 45 s). Ces contrôles cherchent des mots : ils ne jugent ni l'histoire ni les raccords.
+- **Refus** : le modèle reçoit sa réponse et la liste des erreurs, 3 essais au plus. Une réponse coupée par la limite de tokens compte aussi, mais seule l'erreur est renvoyée. Ensuite, la commande échoue avec la raison.
+- `read` affiche un storyboard en français. `shorten` remplace une réplique trop longue ; `split` met la deuxième réplique d'un plan dans un nouveau plan.
 
 ## Durée des plans
+
+Avant les voix, la durée d'une réplique est estimée à 14 caractères par seconde plus 0,4 s : une hypothèse, à recaler sur Qwen3-TTS (AF-11).
 
 La durée d'un plan est la plus longue entre la durée souhaitée et celle de ses répliques plus une courte marge. Elle est limitée à 5 s : si des répliques dépassent, le rendu s'arrête après les voix, avant toute image, et liste en une fois tous les plans à découper. Elle est arrondie au-dessus à un nombre d'images de la forme 4n+1 : 65 images à 16 images/s pour 4 s, d'après AF-07, et 81 au plus pour 5 s. Le README d'AniSora V3.2 demande la forme 8x+1 : 65, 73 et 81 conviennent aux deux, 69 et 77 non. À trancher dans AF-07.
 

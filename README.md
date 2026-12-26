@@ -2,7 +2,7 @@
 
 Studio d'animation anime 100 % local, à usage privé. Conception : `docs/architecture.md`.
 
-État : l'interface web crée de vraies images avec Anima. La chaîne de rendu des films utilise encore des moteurs simulés.
+État : l'interface web crée de vraies images avec Anima. Qwen4 écrit de vrais storyboards depuis une idée (`animeforge write "idée"`, puis `animeforge read PROJET`). La chaîne de rendu des films utilise encore des moteurs simulés.
 
 ```
 sudo apt install git ffmpeg python3-venv

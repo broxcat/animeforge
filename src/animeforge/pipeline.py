@@ -6,6 +6,7 @@ ou refaire un plan après avoir écarté ses prises, suit donc le même chemin.
 
 import errno
 import hashlib
+import itertools
 import secrets
 import sqlite3
 import time
@@ -13,16 +14,18 @@ import wave
 from datetime import datetime
 from pathlib import Path
 
-from pydantic import ValidationError
-
 from animeforge import thermal
 from animeforge.config import Settings
 from animeforge.db import Database
-from animeforge.engines.base import IMAGE, MOTION, Engines, GpuLost, Job
+from animeforge.engines.base import IMAGE, MOTION, TRUNCATED, Engines, GpuLost, Job
 from animeforge.gpu import GpuArbiter
 from animeforge.montage import assemble
-from animeforge.storyboard import FPS, Shot, ShotTooLong, Storyboard, build_prompt, shot_frames
+from animeforge.storyboard import (FPS, INSTRUCTIONS, MAX_SECONDS, VOICE_MARGIN, Draft, DraftError, Line, Shot,
+                                   ShotTooLong, Storyboard, build_prompt, parse_draft, shot_frames, shot_seconds,
+                                   speech_seconds, video_prompt)
 
+MAX_IDEA = 1000  # caractères
+TRUNCATED_ERROR = "Réponse coupée par la limite avant la fin. Écris des textes plus courts."
 SHOT_STEPS = ["voice", "image", "video", "upscale"]
 
 
@@ -61,10 +64,12 @@ class Pipeline:
         self.engines = engines
         self.report = report
         self.arbiter = GpuArbiter(settings.gpu_lock)
+        self.drafts: list[str] = []  # erreur de chaque essai refusé du dernier storyboard écrit
 
     # Entrées publiques : le verrou est pris avant toute écriture.
 
     def render(self, idea: str) -> tuple[str, Path]:
+        idea = self._idea(idea)
         with self.arbiter:
             ident = f"{datetime.now():%Y%m%d-%H%M%S}-{secrets.token_hex(2)}"
             self.db.create_project(ident, idea)
@@ -87,6 +92,107 @@ class Pipeline:
         with self.arbiter:
             self.db.deactivate(ident, [*targets, ("film", "")])
             return self._run(ident)
+
+    def write(self, idea: str) -> tuple[str, Storyboard]:
+        """Écrit et enregistre le storyboard seul. Qwen4 est déchargé à la sortie, réussite ou non."""
+        idea = self._idea(idea)
+        with self.arbiter:
+            board = self._ask_storyboard(idea)  # rien n'est créé tant qu'il n'est pas valide
+        ident = f"{datetime.now():%Y%m%d-%H%M%S}-{secrets.token_hex(2)}"
+        with self.db.transaction():  # jamais de projet sans son storyboard : resume y mettrait une autre scène
+            self.db.create_project(ident, idea)
+            self.db.set_storyboard(ident, board.model_dump_json())
+        return ident, board
+
+    @staticmethod
+    def _idea(idea: str) -> str:
+        """Refusée avant tout : ni modèle chargé, ni projet créé."""
+        idea = idea.strip()
+        if not idea:
+            raise PipelineError("l'idée est vide : décris la scène en une ou deux phrases")
+        if len(idea) > MAX_IDEA:
+            raise PipelineError(f"l'idée fait {len(idea)} caractères, {MAX_IDEA} au plus : résume-la")
+        return idea
+
+    def storyboard(self, ident: str) -> Storyboard:
+        text = self._project(ident)["storyboard"]
+        if not text:
+            raise PipelineError(f"le projet {ident} n'a pas encore de storyboard : lance resume {ident}")
+        return Storyboard.model_validate_json(text)
+
+    # Corrections à la main. Storyboard et prises changent ensemble ; `resume` refait ce qui manque.
+
+    def shorten(self, ident: str, shot_id: str, number: int, text: str) -> list[str]:
+        """Remplace la réplique `number` (à partir de 1). Rend ce qui est à relire."""
+        with self.arbiter:
+            board, shot = self._shot(ident, shot_id)
+            text = text.strip()
+            if not 1 <= number <= len(shot.lines):
+                raise PipelineError(f"le plan {shot_id} a {len(shot.lines)} réplique(s) : pas de numéro {number}")
+            if not text:
+                raise PipelineError("la nouvelle réplique est vide")
+            if text == shot.lines[number - 1].text:
+                return ["Réplique inchangée."]
+            shot.lines[number - 1] = Line(character=shot.lines[number - 1].character, text=text)
+            before, shot.duration = shot.duration, shot_seconds(shot.lines, 2)
+            with self.db.transaction():
+                self.db.set_storyboard(ident, board.model_dump_json())
+                self.db.drop_takes(ident, "voice", shot_id, number - 1)
+                for step, name in (("video", shot_id), ("upscale", shot_id), ("music", ""), ("film", "")):
+                    self.db.drop_takes(ident, step, name)
+        notes = [f"Durée du plan : {before:g} s avant, {shot.duration:g} s après (la voix réelle peut l'allonger)."]
+        if speech_seconds(shot.lines) > MAX_SECONDS - VOICE_MARGIN:
+            notes.append(f"Attention : environ {speech_seconds(shot.lines):.1f} s de parole, le plan reste "
+                         "peut-être trop long.")
+        return notes
+
+    def split(self, ident: str, shot_id: str) -> tuple[str, list[str]]:
+        """La deuxième réplique part dans un nouveau plan. Rend son identifiant et ce qui est à relire."""
+        with self.arbiter:
+            board, shot = self._shot(ident, shot_id)
+            if not shot.lines:
+                raise PipelineError(f"le plan {shot_id} n'a pas de réplique : il n'y a rien à découper")
+            if len(shot.lines) != 2:
+                raise PipelineError(f"le plan {shot_id} n'a pas deux répliques : utilise shorten {ident} {shot_id} "
+                                    "1 \"texte plus court\"")
+            new_id = self._new_shot_id(ident, board, shot_id)
+            half = (len(shot.movements) + 1) // 2 if len(shot.movements) > 1 else len(shot.movements)
+            second = shot.model_copy(update={
+                "id": new_id, "lines": shot.lines[1:],
+                "movements": shot.movements[half:] or list(shot.movements),
+                "duration": shot_seconds(shot.lines[1:], 2)}, deep=True)
+            shot.movements = shot.movements[:half]
+            shot.lines, shot.duration = shot.lines[:1], shot_seconds(shot.lines[:1], 2)
+            board.shots.insert(board.shots.index(shot) + 1, second)
+            board = Storyboard.model_validate(board.model_dump())
+            with self.db.transaction():
+                self.db.set_storyboard(ident, board.model_dump_json())
+                self.db.move_voice(ident, shot_id, 1, new_id)
+                for step, name in (("video", shot_id), ("upscale", shot_id), ("music", ""), ("film", "")):
+                    self.db.drop_takes(ident, step, name)
+        notes = [f"le résumé et l'action de {shot_id} et {new_id} sont identiques"]
+        if second.movements == shot.movements:
+            notes.append("les mouvements sont répétés dans les deux plans" if shot.movements
+                         else "ce storyboard ancien n'a pas de mouvements séparés")
+        else:
+            notes.append(f"mouvements partagés : {shot_id} : {' / '.join(shot.movements)} ; "
+                         f"{new_id} : {' / '.join(second.movements)}")
+        return new_id, notes
+
+    def _shot(self, ident, shot_id) -> tuple[Storyboard, Shot]:
+        board = self.storyboard(ident)
+        shot = board.shot(shot_id)
+        if shot is None:
+            raise PipelineError(f"plan inconnu : {shot_id}. Plans : {', '.join(s.id for s in board.shots)}")
+        return board, shot
+
+    def _new_shot_id(self, ident, board, shot_id) -> str:
+        """Jamais utilisé, ni dans le storyboard ni par une prise, et 40 caractères au plus."""
+        used = {s.id for s in board.shots} | {t["shot"] for t in self.db.takes(ident, active_only=False)}
+        for number in itertools.count(2):
+            candidate = f"{shot_id[:40 - len(str(number)) - 1]}-{number}"
+            if candidate not in used:
+                return candidate
 
     # Étapes
 
@@ -116,20 +222,30 @@ class Pipeline:
         project = self._project(ident)
         if project["storyboard"]:
             return Storyboard.model_validate_json(project["storyboard"])
+        board = self._ask_storyboard(project["idea"])
+        self.db.set_storyboard(ident, board.model_dump_json())
+        return board
+
+    def _ask_storyboard(self, idea: str) -> Storyboard:
         engine = self.engines.llm
-        params = {"schema": Storyboard.model_json_schema()}
-        for attempt in range(1, self.settings.storyboard_attempts + 1):
-            self.report(f"storyboard, essai {attempt}")
-            job = Job("storyboard", project["idea"], take=attempt, params=params, paused=self._paused())
-            text = self._attempt("storyboard", "", lambda: engine.run(job), engine).text
+        model = getattr(engine, "draft", Draft)
+        params = {"schema": model.model_json_schema(), "instructions": INSTRUCTIONS}
+        self.drafts, attempts = [], self.settings.storyboard_attempts  # le premier essai compte
+        for attempt in range(1, attempts + 1):
+            self.report(f"storyboard, essai {attempt} sur {attempts}")
+            job = Job("storyboard", idea, take=attempt, params=params, paused=self._paused())
+            result = self._attempt("storyboard", "", lambda: engine.run(job), engine)
             try:
-                board = Storyboard.model_validate_json(text)
-            except ValidationError as error:
-                params = {**params, "previous": text, "error": str(error)}
-                continue
-            self.db.set_storyboard(ident, board.model_dump_json())
-            return board
-        raise PipelineError(f"storyboard toujours invalide : {params['error']}")
+                if result.cause == TRUNCATED:
+                    raise DraftError(TRUNCATED_ERROR)
+                return parse_draft(result.text, model)
+            except DraftError as error:
+                params = {key: value for key, value in params.items() if key != "previous"} | {"error": str(error)}
+                if result.cause != TRUNCATED:  # la renvoyer coupée déborderait le contexte
+                    params["previous"] = result.text
+                self.drafts.append(str(error))
+                self.report(f"storyboard refusé :\n{error}")
+        raise PipelineError(f"storyboard toujours invalide après {attempts} essais :\n{params['error']}")
 
     def _voices(self, ident, board):
         for shot in board.shots:
@@ -149,8 +265,10 @@ class Pipeline:
             except ShotTooLong as error:
                 too_long.append(str(error))
         if too_long:
-            raise PipelineError("\n".join(["répliques trop longues, plans à découper :", *too_long,
-                                           *self._failure_lines(ident)]))
+            raise PipelineError("\n".join([
+                "répliques trop longues, plans à découper :", *too_long,
+                f"Corrige avec « animeforge shorten {ident} PLAN N \"texte\" » ou « animeforge split {ident} PLAN », "
+                f"puis « animeforge resume {ident} ».", *self._failure_lines(ident)]))
         return frames
 
     def _images_and_videos(self, ident, board, frames):
@@ -160,7 +278,7 @@ class Pipeline:
             todo = [s for s in self._alive(ident, board) if self._needs_video(ident, s.id)]
             for shot in todo:
                 image = self.best_image(ident, shot.id)
-                self._make(ident, "video", self.engines.video, build_prompt(board, shot), "mp4",
+                self._make(ident, "video", self.engines.video, video_prompt(board, shot), "mp4",
                            shot.id, source=image,
                            params={**self._size(), "frames": frames[shot.id], "fps": FPS})
             if not self._check_all(ident, board, "video") and not todo:
@@ -221,7 +339,8 @@ class Pipeline:
                          if t["id"] == take["source"])
             params["keyframe"] = self._path(ident, image)
         step = f"qc-{take['step']}"
-        job = Job(step, build_prompt(board, shot), source=self._path(ident, take),
+        prompt = video_prompt if take["step"] == "video" else build_prompt
+        job = Job(step, prompt(board, shot), source=self._path(ident, take),
                   shot=shot.id, take=take["number"], params=params,
                   paused=self._paused())
 
@@ -269,7 +388,7 @@ class Pipeline:
 
     def _music(self, ident, board, frames):
         if not self.db.takes(ident, "music"):
-            self._make(ident, "music", self.engines.music, board.title, "wav",
+            self._make(ident, "music", self.engines.music, board.music or board.title, "wav",
                        params={"seconds": sum(frames.values()) / FPS})
 
     def _film(self, ident, board, frames) -> Path:

@@ -1,3 +1,4 @@
+from functools import partial
 import json
 
 import pytest
@@ -5,12 +6,15 @@ from pydantic import ValidationError
 
 from animeforge.engines.fake import demo_storyboard
 from animeforge.pipeline import PipelineError
-from animeforge.storyboard import ShotTooLong, Storyboard, build_prompt, shot_frames
+from animeforge.storyboard import ShortDraft, ShotTooLong, Storyboard, build_prompt, shot_frames
+from animeforge.storyboard import parse_draft as parse_scene
+
+parse_draft = partial(parse_scene, model=ShortDraft)  # la scène factice a 3 plans
 
 
 @pytest.fixture
 def data():
-    return json.loads(demo_storyboard("idée"))
+    return parse_draft(demo_storyboard("idée")).model_dump()
 
 
 def test_unknown_character_is_refused(data):
@@ -35,6 +39,7 @@ def test_description_is_identical_in_every_shot(data):
 
 
 def test_voice_sets_the_shot_length(data):
+    data["shots"][1]["duration"] = 2
     shot = Storyboard.model_validate(data).shots[1]  # 2 s souhaitées
     assert shot_frames(shot, 0) == 33
     assert shot_frames(shot, 3.7) == 65
@@ -50,7 +55,7 @@ def test_invalid_storyboard_goes_back_to_the_llm_with_the_error(make, db):
     ident, _ = pipeline.render("idée")
     first, second = [j for j in jobs if j.step == "storyboard"]
     assert "error" not in first.params
-    assert "shots" in second.params["error"]
+    assert "shots : champ manquant" in second.params["error"]
     assert Storyboard.model_validate_json(db.project(ident)["storyboard"])
 
 

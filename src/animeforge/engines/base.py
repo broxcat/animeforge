@@ -8,6 +8,7 @@ from typing import Callable
 # Causes possibles du refus d'une vidéo.
 MOTION = "motion"  # défaut de mouvement : refaire la vidéo suffit
 IMAGE = "image"  # défaut déjà visible sur l'image clé : refaire l'image, puis la vidéo
+TRUNCATED = "length"  # réponse de texte coupée par la limite : essai refusé
 
 
 class GpuLost(RuntimeError):

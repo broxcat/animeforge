@@ -8,6 +8,7 @@ from array import array
 from pathlib import Path
 from typing import Callable
 
+from animeforge.storyboard import ShortDraft
 from animeforge.engines.base import MOTION, Engine, Engines, Job, Result
 from animeforge.montage import X264, ffmpeg
 
@@ -49,25 +50,37 @@ class FakeEngine(Engine):
 
 
 def demo_storyboard(idea: str) -> str:
+    """Réponse factice du modèle : toujours la même scène, au format qu'on lui demande."""
+    def character(ident, name, role, voice, kind, age, hair, eyes, outfit, mark):
+        return {"id": ident, "name": name, "role": role, "voice": voice, "kind": kind, "species": "none",
+                "age": age, "hair": hair, "eyes": eyes, "outfit": outfit, "mark": mark, "extra": []}
+
+    def shot(ident, summary, framing, characters, action, movement, duration, lines=()):
+        return {"id": ident, "summary": summary, "framing": framing, "place": "toits", "characters": characters, "objects": [],
+                "action": action, "movements": [movement], "camera": "static",
+                "keeps": "The rooftops and the sky stay the same.", "sounds": ["soft wind"], "duration": duration,
+                "lines": [{"character": who, "text": text} for who, text in lines]}
+
     return json.dumps(
         {
-            "title": idea,
+            "title": idea[:60],
+            "music": "gentle piano",
             "characters": [
-                {"id": "mika", "name": "Mika", "voice": "claire et vive",
-                 "description": "Mika, 17 ans, cheveux courts bleu nuit, écharpe rouge"},
-                {"id": "ren", "name": "Ren", "voice": "grave et calme",
-                 "description": "Ren, 19 ans, cheveux argentés, long manteau vert"},
+                character("mika", "Mika", "Une lycéenne qui attendait son ami.", "claire et vive", "girl", 17,
+                          "short midnight blue hair", "amber eyes", "dark school coat", "long red scarf"),
+                character("ren", "Ren", "Son ami, de retour.", "grave et calme", "man", 19, "silver hair",
+                          "grey eyes", "long green coat", "small scar on the chin"),
             ],
+            "places": [{"id": "toits", "description": "old tiled rooftops of a city at dusk, warm orange light"}],
+            "objects": [],
             "shots": [
-                {"id": "p1", "framing": "plan large", "action": "Mika court sur les toits au crépuscule",
-                 "characters": ["mika"], "duration": 3},
-                {"id": "p2", "framing": "plan moyen", "action": "Mika et Ren se font face",
-                 "characters": ["mika", "ren"], "duration": 2,
-                 "lines": [{"character": "mika", "text": "Tu es revenu, Ren !"},
-                           {"character": "ren", "text": "Je l'avais promis."}]},
-                {"id": "p3", "framing": "gros plan", "action": "Ren sourit et lève les yeux",
-                 "characters": ["ren"], "duration": 2.5,
-                 "lines": [{"character": "ren", "text": "Regarde, les étoiles."}]},
+                shot("p1", "Mika avance sur les toits.", "wide shot", ["mika"],
+                     "the girl stands on the roof ridge", "The girl walks slowly forward.", 3),
+                shot("p2", "Mika retrouve Ren.", "medium shot", ["mika", "ren"],
+                     "the girl and the young man face each other", "They step closer to each other.", 2,
+                     [("mika", "Tu es revenu, Ren !"), ("ren", "Je l'avais promis.")]),
+                shot("p3", "Ren regarde les étoiles.", "close-up", ["ren"],
+                     "the young man looks up", "He smiles slowly.", 3, [("ren", "Regarde, les étoiles.")]),
             ],
         },
         ensure_ascii=False,
@@ -76,6 +89,8 @@ def demo_storyboard(idea: str) -> str:
 
 class FakeLLM(FakeEngine):
     """`score` et `cause` décident du contrôle d'une prise ; `replies` impose les réponses au storyboard."""
+
+    draft = ShortDraft  # sa scène n'a que 3 plans
 
     def __init__(self, log=None, score: Callable[[Job], float] = lambda job: 0.9,
                  cause: Callable[[Job], str | None] = lambda job: MOTION, replies=()):

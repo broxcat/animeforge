@@ -206,7 +206,16 @@ def test_description_with_two_people_or_nobody():
         "A street.", [], "The rain falls.", "It stays still.", "The street stays.")
 
 
-@pytest.mark.parametrize("change", [{"setting": " "}, {"characters": [""]}, {"movements": []}, {"movements": ["", "x"]},
+def test_objects_are_not_announced_as_characters():
+    parts = "A pier.", ["a boy."], ["It rains."], "It stays still.", "The pier stays."
+    assert describe(*parts, objects=[]) == describe(*parts)
+    one = describe(*parts, objects=["a brass lantern"])
+    assert "Character: a boy. Object: a brass lantern. It rains." in one
+    alone = describe("A pier.", [], *parts[2:], objects=["a brass lantern", "a net."])
+    assert "There is nobody in the frame. Objects: a brass lantern; a net. It rains." in alone
+
+
+@pytest.mark.parametrize("change", [{"setting": " "}, {"characters": [""]}, {"objects": [" "]}, {"movements": []}, {"movements": ["", "x"]},
                                     {"camera": ""}, {"unchanged": ""}])
 def test_every_part_of_the_description_is_required(change):
     parts = {"setting": "A.", "characters": ["b"], "movements": ["C."], "camera": "D.", "unchanged": "E."}

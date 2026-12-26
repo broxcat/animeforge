@@ -270,3 +270,84 @@ Un essai : `.venv/bin/python scripts/check-anisora.py /srv/projects/af09/canevas
 - L'écharpe passe encore de deux pans à un dès les premières images, alors que le texte demande de garder les deux.
 - La tête ne tourne presque pas, et aucun clignement net n'apparaît sur les images regardées (une sur quatre).
 - Une seule graine, un seul plan presque immobile : cela ne dit rien des plans d'action, où la description longue avait aidé.
+
+## Storyboards avec Qwen4 (AF-09, 26/12/2026)
+
+Carte limitée à 303 W, contexte de 16384 tokens, 20,55 Go de VRAM occupés au plus sur toute la carte, 0,28 Go avant et après chaque commande. Environ 105 tokens par seconde.
+
+Réglages comparés sur cinq idées d'essai, distinctes des dix idées plus bas. Trois essais au plus par idée.
+
+| Réglage | Acceptées | Dès le premier essai | Temps par idée, modèle chargé |
+|---|---|---|---|
+| Consignes v3, sans réflexion, température 0,6 | 5 sur 5 | 0 | 42 à 48 s |
+| Consignes v3, réflexion de 3000 tokens, 0,6 | 5 sur 5 | 3 | 44 à 82 s |
+| Consignes v4, réflexion de 3000 tokens, 0,6 | 5 sur 5 | 4 | 40 à 73 s |
+| **Consignes v4, réflexion de 3000 tokens, 0,3 (retenu)** | 5 sur 5 | 2 | 40 à 82 s |
+
+- v4 ajoute à v3 les objets séparés des fiches et trois phrases de consignes (orthographe, deux personnages du même genre, longueur des décors).
+- La réflexion est choisie à la lecture : sans elle, les storyboards sont valides, mais l'histoire perd parfois le cœur de l'idée.
+- À 0,6, des mots français inventés (« cloonne », « survivu »). Aucun remarqué à 0,3 sur ces cinq idées, mais des fautes restent.
+- Une seule graine par réglage : c'est une indication, pas une preuve.
+
+Série A : dix idées avec `animeforge write`, réglage retenu, une seule série, rien de retouché. Réponses et journal dans `/srv/projects/af09/storyboards`.
+
+| Idée | Essais | Tokens produits, par essai | Commande entière | Plans | Durée prévue |
+|---|---|---|---|---|---|
+| 1 romance | 1 | 5291 | 55,5 s | 8 | 32 s |
+| 2 action | 1 | 5810 | 60,5 s | 9 | 35 s |
+| 3 horreur | 1 | 5320 | 56,9 s | 8 | 30 s |
+| 4 comédie | 1 | 5662 | 59,8 s | 9 | 30 s |
+| 5 science-fiction | 2 | 5263 et 2593 | 80,1 s | 8 | 33 s |
+| 6 fantastique | 2 | 5413 et 3242 | 87,5 s | 8 | 30 s |
+| 7 enquête | 1 | 5365 | 57,4 s | 8 | 29 s |
+| 8 sport | 1 | 5466 | 58,5 s | 8 | 30 s |
+| 9 tranche de vie | 2 | 5260 et 2909 | 82,8 s | 8 | 29 s |
+| 10 drame historique | 1 | 5646 | 58,4 s | 8 | 29 s |
+
+- Dix acceptées sur dix, sept dès le premier essai. Refus : apparence redite dans un plan (idées 5 et 6), personnage montré sans fiche (idée 9).
+- 13 réponses en tout, aucune coupée par la limite de 8000 tokens.
+- Accepté ne veut pas dire sans défaut : fautes de français (« va terminateur sa tournée »), mots mal employés (« Ils s'écharpent » pour deux lycéens muets), répliques peu claires (« Il demande du pain pour le voyage »).
+- Point chaud : 94 °C au plus, relevé deux fois par seconde.
+
+Série B : mêmes dix idées, mêmes réglages et mêmes graines, avec les consignes et les règles corrigées après le contrôle de la série A. Dans `/srv/projects/af09/storyboards-b`, une seule série, rien de retouché.
+
+| Idée | Essais A, puis B | Commande A, puis B | Tokens produits en B | Plans A, puis B | Durée prévue A, puis B |
+|---|---|---|---|---|---|
+| 1 romance | 1, 1 | 55,5 et 58,2 s | 5576 | 8, 8 | 32 et 31 s |
+| 2 action | 1, 2 | 60,5 et 98,5 s | 5577 et 4440 | 9, 8 | 35 et 31,1 s |
+| 3 horreur | 1, 2 | 56,9 et 92,2 s | 5584 et 3703 | 8, 9 | 30 et 32 s |
+| 4 comédie | 1, 1 | 59,8 et 59,6 s | 5780 | 9, 8 | 30 et 30 s |
+| 5 science-fiction | 2, 2 | 80,1 et 93,2 s | 5524 et 3196 | 8, 9 | 33 et 34 s |
+| 6 fantastique | 2, 1 | 87,5 et 61,4 s | 5455 | 8, 8 | 30 et 30 s |
+| 7 enquête | 1, 1 | 57,4 et 49,1 s | 4597 | 8, 8 | 29 et 28 s |
+| 8 sport | 1, 2 | 58,5 et 90,7 s | 5754 et 3223 | 8, 8 | 30 et 33 s |
+| 9 tranche de vie | 2, 1 | 82,8 et 75,6 s | 5818 | 8, 8 | 29 et 30 s |
+| 10 drame historique | 1, 1 | 58,4 et 59,2 s | 5673 | 8, 8 | 29 et 30,3 s |
+
+- Dix acceptées sur dix, six dès le premier essai (sept en A). 14 réponses, aucune coupée par la limite.
+- Refus en B : apparence redite (idées 2 et 5), trois cadrages identiques de suite (idée 3), numéro sur un maillot et deux poses dans une action (idée 8).
+- Répliques plus claires et questions presque toujours suivies d'une réponse. Il reste des fautes (« Vous me barre la route », « Tu vas te grasser »), un mot anglais (« le plum rouge »), une capitaine de lycée de 24 ans et un échange confus (idée 10).
+- VRAM : 0,71 Go avant et après chaque commande, 20,99 Go au plus sur toute la carte. Point chaud : 97 °C au plus ; ni pause ni coupure.
+- Des calculs sur le processeur tournaient pendant les idées 5 à 10 de la série B (84 à 107 tokens par seconde, contre 107 à 108 avant) : leurs temps sont un peu pessimistes.
+
+Série C, la dernière : mêmes dix idées, mêmes réglages et mêmes graines, avec trois ajouts aux consignes et aux règles : un objet est décrit sans état, contenu ni position ; ni numéro, ni lettre, ni logo ; rien de nommé hors de l'image. Dans `/srv/projects/af09/storyboards-c`, une seule série, rien de retouché, 303 W.
+
+| Idée | Essais | Commande entière | Tokens produits | Plans | Durée prévue | Objets |
+|---|---|---|---|---|---|---|
+| 1 romance | 2 | 83,4 s | 5428 et 2923 | 8 | 31 s | 2 |
+| 2 action | 1 | 59,7 s | 5703 | 9 | 36 s | 1 |
+| 3 horreur | 1 | 57,0 s | 5369 | 9 | 32 s | 1 |
+| 4 comédie | 2 | 89,9 s | 5698 et 3280 | 8 | 30 s | 3 |
+| 5 science-fiction | 2 | 80,9 s | 5299 et 2754 | 8 | 30 s | 3 |
+| 6 fantastique | 2 | 100,0 s | 5872 et 4301 | 9 | 33 s | 2 |
+| 7 enquête | 2 | 90,1 s | 5577 et 2934 | 8 | 28 s | 2 |
+| 8 sport | 2 | 93,3 s | 5711 et 2884 | 9 | 36 s | 2 |
+| 9 tranche de vie | 1 | 63,6 s | 5690 | 8 | 29 s | 4 |
+| 10 drame historique | 1 | 57,5 s | 5465 | 8 | 31 s | 2 |
+
+- Dix acceptées sur dix, quatre dès le premier essai (sept en A, six en B). 16 réponses, aucune coupée par la limite.
+- Six idées ont demandé un deuxième essai. « Hors de l'image » y est la seule cause pour les idées 1 et 7, et une cause parmi d'autres pour les idées 4 et 5. Les autres refus : apparence redite (4 et 6), objet non cité (5 et 8).
+- Objets contredits par un plan : aucun trouvé à la lecture sur 22 objets, contre quatre idées sur dix en B. Reste une position dans une description (« resting on a matching porcelain saucer », idée 7).
+- Tournures « off frame » et proches dans les storyboards acceptés : aucune, contre sept en B. Mais six plans à un seul personnage nomment encore l'autre sans dire qu'il est absent (« looking at the girl » : idées 2, 7, 8 deux fois, 9 et 10), contre neuf en B. La règle ne les voit pas.
+- Défauts lus : idée 6, la fille garde son parapluie à la fin au lieu de le prêter ; idée 10, la boulangère de 44 ans est appelée « the girl » dans les plans ; idée 8, une capitaine de lycée de 23 ans ; idée 9, le mot est mis dans la boîte puis montré à côté. Fautes de français : « vieux homme », « il reste garder », « comme le matin d'après ».
+- VRAM : 0,72 Go avant et après chaque commande, 21,00 Go au plus sur toute la carte. Point chaud : 93 °C au plus.

@@ -11,8 +11,10 @@ from contextlib import closing
 from animeforge.config import Settings
 from animeforge.db import Database
 from animeforge.engines.fake import fake_engines
+from animeforge.engines.qwen4 import Qwen4Engine
 from animeforge.gpu import GpuBusy
 from animeforge.pipeline import SHOT_STEPS, Pipeline, PipelineError
+from animeforge.storyboard import Storyboard
 
 NOT_READY = 78  # EX_CONFIG : systemd ne relance pas en boucle
 
@@ -27,6 +29,19 @@ def build_parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(dest="command", required=True)
     demo = commands.add_parser("demo", help="produire un film factice de 3 plans")
     demo.add_argument("--idea", default="Retrouvailles sur les toits")
+    write = commands.add_parser("write", help="écrire un storyboard depuis une idée, sans rien rendre")
+    write.add_argument("idea")
+    write.add_argument("--simulate", action="store_true", help="modèle simulé, sans GPU")
+    read = commands.add_parser("read", help="afficher un storyboard : résumés et répliques en français, fiches en anglais")
+    read.add_argument("project")
+    shorten = commands.add_parser("shorten", help="remplacer une réplique trop longue")
+    shorten.add_argument("project")
+    shorten.add_argument("shot")
+    shorten.add_argument("number", type=int, help="numéro de la réplique dans le plan, à partir de 1")
+    shorten.add_argument("text")
+    split = commands.add_parser("split", help="mettre la deuxième réplique d'un plan dans un nouveau plan")
+    split.add_argument("project")
+    split.add_argument("shot")
     resume = commands.add_parser("resume", help="reprendre un rendu coupé")
     resume.add_argument("project")
     redo = commands.add_parser("redo", help="refaire un seul plan")
@@ -70,6 +85,41 @@ def show_status(db: Database, ident: str | None):
         print(f"{t['path']} graine {t['seed']} {t['model']} {t['seconds']:.2f} s{score}{old}")
     for f in db.failures(ident):
         print(f"ÉCHEC {f['shot'] or 'scène'}, étape {f['step']} : {f['error']}")
+
+
+def show_storyboard(board: Storyboard):
+    print(board.title)
+    if board.music:
+        print("Musique :", board.music)
+    for c in board.characters:
+        print(f"\nPersonnage {c.id} : {c.name}. {c.role}".rstrip())
+        print(f"  Voix : {c.voice}\n  Fiche : {c.description}")
+    for p in board.places:
+        print(f"\nDécor {p.id} : {p.description}")
+    for o in board.objects:
+        unused = "" if any(o.id in s.objects for s in board.shots) else " (cité dans aucun plan)"
+        print(f"\nObjet {o.id} : {o.description}{unused}")
+    names = {c.id: c.name for c in board.characters}
+    for s in board.shots:
+        print(f"\nPlan {s.id}, {s.framing}, {s.duration:g} s" + (f", décor {s.place}" if s.place else "")
+              + (f", objets : {', '.join(s.objects)}" if s.objects else ""))
+        print(f"  {s.summary or s.action}")
+        for number, line in enumerate(s.lines, 1):
+            print(f"  Réplique {number}, {names[line.character]} : « {line.text} »")
+        if s.sounds:
+            print("  Bruitages :", ", ".join(s.sounds))
+
+
+def write_storyboard(pipeline: Pipeline, idea: str, simulate: bool):
+    started = time.monotonic()
+    try:
+        ident, board = pipeline.write(idea)
+    finally:
+        print(f"{len(pipeline.drafts)} essai(s) refusé(s), {time.monotonic() - started:.0f} s.")
+    show_storyboard(board)
+    model = "Modèle simulé : la scène ne dépend pas de ton idée. " if simulate else ""
+    print(f"\n{model}Storyboard enregistré : projet {ident}. Attention : « animeforge resume {ident} » ne produit "
+          "pour l'instant qu'un film factice (voix, images et vidéos simulées).")
 
 
 def ask(prompt: str) -> str:
@@ -247,9 +297,25 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     try:
         with closing(Database(settings.db_path)) as db:
-            pipeline = Pipeline(settings, db, fake_engines(score=demo_score),
-                                lambda text: print(text, flush=True))
-            if args.command == "status":
+            engines = fake_engines(score=demo_score)
+            if args.command == "write" and not args.simulate:
+                engines.llm = Qwen4Engine(settings)
+            pipeline = Pipeline(settings, db, engines, lambda text: print(text, flush=True))
+            if args.command == "write":
+                write_storyboard(pipeline, args.idea, args.simulate)
+            elif args.command == "read":
+                show_storyboard(pipeline.storyboard(args.project))
+            elif args.command == "shorten":
+                for note in pipeline.shorten(args.project, args.shot, args.number, args.text):
+                    print(note)
+                print(f"Plan {args.shot} corrigé. Termine avec : animeforge resume {args.project}")
+            elif args.command == "split":
+                ident, notes = pipeline.split(args.project, args.shot)
+                print(f"Nouveau plan {ident} après {args.shot}. À relire :")
+                for note in notes:
+                    print(" -", note)
+                print(f"Lis : animeforge read {args.project}. Puis : animeforge resume {args.project}")
+            elif args.command == "status":
                 show_status(db, args.project)
             elif args.command == "demo":
                 print("Film :", pipeline.render(args.idea)[1])
@@ -262,5 +328,12 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     except PipelineError as error:
         print("Erreur :", error, file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        print("Interrompu. Ce qui était terminé est gardé ; rien n'est enregistré à moitié.", file=sys.stderr)
+        return 130
+    except (sqlite3.Error, OSError) as error:
+        print(f"Erreur : impossible d'enregistrer ({error}). Vérifie la place libre sur le disque des projets, puis "
+              "relance la commande.", file=sys.stderr)
         return 1
     return 0

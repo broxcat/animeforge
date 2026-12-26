@@ -3,3 +3,5 @@
 - [Contrôle de l'accès, AF-29](controle-acces-af29.md) — verdict et pièges : gel, .pyc, essai isolé des scripts
 - [Contrôle AF-09, interface et ZIP](controle-af09-interface.md) — focus caché corrigé, copie figée, fausse session
 - [Contrôle thermique AF-09](controle-thermique-af09.md) — deux trous corrigés, comment les provoquer
+- [Contrôle Qwen4 AF-09](controle-qwen4-af09.md) — refus puis accord sur la partie A, faux llama-server, grille des 10 idées
+- [Décisions de Lucas, AF-09](decisions-lucas-af09.md) — série C telle quelle, reprise après 30 s sous 70 °C

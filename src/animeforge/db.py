@@ -1,6 +1,7 @@
 """État des rendus. Une prise n'est enregistrée qu'une fois son fichier complet."""
 
 import sqlite3
+from contextlib import contextmanager
 from pathlib import Path
 
 SCHEMA = """
@@ -134,11 +135,26 @@ class Database:
     def clear_failures(self, project: str):
         self.conn.execute("DELETE FROM failures WHERE project = ?", (project,))
 
+    @contextmanager
+    def transaction(self):
+        """Tout ou rien, même si le processus est coupé au milieu."""
+        self.conn.execute("BEGIN IMMEDIATE")
+        with self.conn:
+            yield
+
     def deactivate(self, project: str, targets: list[tuple[str, str]]):
         """Écarte les prises de chaque (étape, plan), en une seule transaction."""
-        self.conn.execute("BEGIN")
-        with self.conn:
-            self.conn.executemany(
-                "UPDATE takes SET active = 0 WHERE project = ? AND step = ? AND shot = ?",
-                [(project, step, shot) for step, shot in targets],
-            )
+        with self.transaction():
+            for step, shot in targets:
+                self.drop_takes(project, step, shot)
+
+    def drop_takes(self, project: str, step: str, shot: str, part: int | None = None):
+        query, args = "UPDATE takes SET active = 0 WHERE project = ? AND step = ? AND shot = ?", [project, step, shot]
+        if part is not None:
+            query, args = query + " AND part = ?", [*args, part]
+        self.conn.execute(query, args)
+
+    def move_voice(self, project: str, shot: str, part: int, to: str):
+        """Rattache les prises d'une réplique à un autre plan, comme première réplique."""
+        self.conn.execute("UPDATE takes SET shot = ?, part = 0 WHERE project = ? AND step = 'voice' "
+                          "AND shot = ? AND part = ?", (to, project, shot, part))
