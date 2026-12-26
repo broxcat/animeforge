@@ -1,6 +1,8 @@
 """Durée d'une connexion refusée : identifiant connu, inconnu ou malformé. À lancer seul, sans autre essai en parallèle.
 
-    python tests/e2e/durees.py [ESSAIS_PAR_CAS]
+    python tests/e2e/durees.py [ESSAIS_PAR_CAS] [--adresses]
+
+--adresses : identifiant connu ou inconnu, depuis une adresse déjà connectée ou neuve.
 
 Ordre mélangé, une connexion neuve par essai, horloge avancée pour ne jamais tomber sur une attente.
 """
@@ -14,24 +16,35 @@ import tempfile
 import time
 from pathlib import Path
 
-from instance import USER, Instance
+from instance import HOST, USER, Instance
 
 CASES = {"connu": USER, "inconnu": "personne", "vide": "", "long": "n" * 5000, "accents": "éèà" * 20, "nul": "a\0b", "liste": ["a"], "absent": None}
 
 
 def main():
-    count = int(sys.argv[1]) if len(sys.argv) > 1 else 150
+    global CASES
+    places = "--adresses" in sys.argv
+    numbers = [int(a) for a in sys.argv[1:] if a.isdigit()]
+    count = numbers[0] if numbers else 150
+    source = {}
+    if places:
+        CASES = {"connu": USER, "inc.": "personne", "connu/n": USER, "inc./n": "personne"}  # /n : adresse neuve
+        source = {name: "127.0.0.99" if name.endswith("/n") else "127.0.0.98" for name in CASES}
     order = [name for name in CASES for _ in range(count)]
     random.Random(29).shuffle(order)
     took = {name: [] for name in CASES}
     with tempfile.TemporaryDirectory(prefix="animeforge-durees-") as folder, Instance(Path(folder), empty=True) as site:
+        if places:
+            site.token(source="127.0.0.98")
         for i, name in enumerate(order):
-            if i % 4 == 0:
+            if places:
+                site.later(4_000 * (i + 1))  # reste sous 90 jours : l'adresse demeure connue
+            elif i % 4 == 0:
                 site.later(100_000 * (i // 4 + 1))
             body = {"password": "faux mot de passe", "remember": False}
             if CASES[name] is not None:
                 body["username"] = CASES[name]
-            link = site.link()
+            link = site.link(source.get(name, HOST))
             link.connect()
             start = time.perf_counter()
             link.request("POST", "/api/session", json.dumps(body), {"Origin": site.url, "Content-Type": "application/json"})

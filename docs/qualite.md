@@ -29,6 +29,7 @@ ANIMEFORGE_E2E_PORT=8746 $T --basetemp=DOSSIER tests/e2e/test_pannes.py  # une p
 .venv/bin/python tests/e2e/captures.py DOSSIER                           # captures à 1440, 1024 et 390 px
 .venv/bin/python tests/e2e/instance.py DOSSIER_JETABLE                   # instance à la main ; essayeur, essai-jetable
 .venv/bin/python tests/e2e/durees.py                                     # durée des connexions refusées ; seul, machine calme
+.venv/bin/python tests/e2e/durees.py 150 --adresses                      # la même mesure, adresse déjà connue ou neuve
 unshare -rn .venv/bin/python tests/e2e/hors_reseau.py                    # adresses hors du réseau local, dans un réseau privé jetable
 ```
 

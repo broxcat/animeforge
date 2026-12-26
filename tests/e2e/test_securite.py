@@ -298,6 +298,42 @@ def test_adresses_connues_oubliees_avec_le_mot_de_passe(alone):
         assert db.execute("SELECT address FROM known").fetchall() == [("127.0.0.81",)]
 
 
+def known(site):
+    with contextlib.closing(sqlite3.connect(site.folder / "acces/access.db")) as db:
+        return sorted(r[0] for r in db.execute("SELECT address FROM known"))
+
+
+def test_adresse_connue_seulement_apres_une_reussite(alone):
+    """Ni un échec, ni un cookie volé, ni un en-tête ne rend une adresse connue ; l'exemption s'éteint après 90 jours."""
+    cookie = alone.token(source="127.0.0.90")
+    thief = "127.0.0.91"
+    alone.session("faux", source=thief)
+    alone.session("faux", source=thief, **{"X-Forwarded-For": "127.0.0.90"})
+    alone.session("faux", source=thief, Cookie=cookie)
+    alone.ask("GET", "/api/account", source=thief, Cookie=cookie)
+    alone.ask("POST", "/api/account/password", {"current": "faux", "new": "une phrase bien plus longue"}, Cookie=cookie, source=thief)
+    assert known(alone) == ["127.0.0.90"]
+
+    def lock(first):
+        for i in range(14):
+            alone.session("faux", source=f"127.0.{first}.{i + 2}")
+    lock(4)
+    assert alone.session("faux", source="127.0.0.92")[0] == 429 and alone.session(source="127.0.0.90")[0] == 200
+    alone.later(89 * 86400)
+    lock(5)
+    assert alone.session("faux", source="127.0.0.90")[0] == 401
+    alone.later(91 * 86400)
+    lock(6)
+    assert alone.session("faux", source="127.0.0.90")[0] == 429
+
+
+def test_reinitialiser_oublie_les_adresses(alone):
+    from animeforge.accounts import Accounts
+    alone.token(source="127.0.0.95")
+    Accounts(alone.folder / "acces").set_password("une phrase bien plus longue")
+    assert known(alone) == []
+
+
 def test_panne_de_la_base_sans_echo(alone):
     """Base d'accès abîmée pendant la marche : erreur générale, rien de la saisie dans la réponse ni le journal, personne n'entre."""
     cookie = alone.token()
