@@ -31,6 +31,9 @@ Conditions communes, sauf mention contraire : RX 7900 XTX, ComfyUI v0.50.0, PyTo
 - [Canevas des descriptions de vidéo (AF-09, 26/12/2026)](#canevas-des-descriptions-de-vidéo-af-09-26122026)
 - [Storyboards avec Qwen4 (AF-09, 26/12/2026)](#storyboards-avec-qwen4-af-09-26122026)
 - [Images clés tirées des storyboards (AF-09, 26/12/2026)](#images-clés-tirées-des-storyboards-af-09-26122026)
+- [Enchaînement des vrais moteurs (AF-10, 26/12/2026)](#enchaînement-des-vrais-moteurs-af-10-26122026)
+- [Durée d'un plan : 2, 4 et 5 s (AF-10, 26/12/2026)](#durée-dun-plan--2-4-et-5-s-af-10-26122026)
+- [Reprise d'un vrai rendu coupé (AF-10, 26/12/2026)](#reprise-dun-vrai-rendu-coupé-af-10-26122026)
 
 ## llama-server avec Vulkan (AF-04, 25/12/2026)
 
@@ -395,3 +398,102 @@ Série C, la dernière : mêmes dix idées, mêmes réglages et mêmes graines, 
 - Le visage, l'âge et la taille d'un personnage changent d'un plan à l'autre avec le texte seul. Les cadrages serrés sortent souvent en plan large.
 - Causes probables, non testées : aucune image de référence ne fixe le personnage d'un plan à l'autre ; les fiches décrivent les personnages en pied, ce qui pèserait plus que le cadrage demandé. À traiter hors d'AF-09.
 - Une personne citée hors champ peut être dessinée : les prompts de thé p2 (« the detective who is off frame ») et p5 (« the detective standing off frame ») en citent une, et ces deux images montrent une personne en trop. Les consignes et une règle l'interdisent depuis.
+
+## Enchaînement des vrais moteurs (AF-10, 26/12/2026)
+
+Qwen4, Anima, AniSora, puis Qwen4, avec le code du site (`engines/real.py`, `gpu.py`), limite 303 W : un storyboard, l'image clé et la vidéo de 4 s de son premier plan, puis ce plan réécrit seul. Un seul passage de bout en bout.
+
+Commande : `.venv/bin/python scripts/check-chain.py DOSSIER`. Relevés dans `DOSSIER/passages.json`.
+
+| Passage | VRAM au plus haut avant le passage | VRAM après | Déchargement | Chargement du suivant |
+|---|---|---|---|---|
+| au départ | | 0,6 Go | | Qwen4 : 4,6 s, déjà en cache |
+| Qwen4 vers Anima | 20,9 Go | 0,6 Go | 1,4 s | à la première image |
+| Anima vers AniSora | 12,0 Go | 0,7 Go | 3,4 s | à la première vidéo |
+| AniSora vers Qwen4 | 19,4 Go | 0,9 Go | 0,9 s | Qwen4 : 21,2 s, lu sur le disque |
+| Qwen4, à la fin | 21,1 Go | 0,9 Go | 0,9 s | |
+
+VRAM de toute la carte. Ce qui reste après un passage est ComfyUI au repos (0,5 à 0,8 Go) et 0,12 Go de fond, sans programme.
+
+| Calcul | Temps, sans le chargement de Qwen4 | Point chaud |
+|---|---|---|
+| Storyboard, deux essais | 52,0 et 29,1 s | 89 et 94 °C |
+| Image 1248x720, chargement compris | 16,9 s | 92 °C |
+| Vidéo 832x480, 65 images, chargement compris | 333,9 s | 104 °C |
+| Un seul plan réécrit | 7,9 s | 87 °C |
+
+- Aucun débordement en RAM, aucune pause ni coupure. ComfyUI garde 37 Go de RAM après la vidéo, 1,0 Go une fois déchargé.
+- Image : visage, mains, vêtements et décor propres. Le cadrage est plus serré que demandé, la fille regarde la caméra et non la route, le texte du panneau est illisible.
+- Vidéo : visage, parapluie et couleurs stables sur la planche. La fille reste immobile à la première moitié, puis marche vers la gauche au lieu de changer d'appui. La pluie s'efface peu à peu. Jugée sur 8 images, pas image par image.
+- Plan réécrit : identifiant gardé, texte cohérent, consignes provisoires.
+
+### Programme extérieur
+
+Essai avec un processus PyTorch de 6 Go lancé hors d'AnimeForge : 6,2 Go comptés comme extérieurs. Qwen4 et AniSora sont refusés avant de charger, avec cette cause ; Anima passe le contrôle. Après l'arrêt de ce processus, plus rien d'extérieur.
+
+### Vider le cache de fichiers avant de charger
+
+Cache rempli d'autres modèles (38 à 51 Go), modèle à charger absent du cache. Deux essais par cas, en alternant l'ordre :
+
+| | Sans vider | En vidant |
+|---|---|---|
+| Qwen4 prêt | 60,9 et 51,4 s | 42,1 et 35,0 s |
+| Première image d'Anima | 21,7 et 20,9 s | 31,9 et 32,7 s |
+
+- Qwen4 : vider aide. Le code retire donc les autres modèles du cache, mais garde les fichiers de Qwen4. Vérifié ensuite : 32,8 s avec le cache plein d'autres modèles, 4,9 s quand Qwen4 y est déjà.
+- Anima : vider fait perdre environ 11 s, ce n'est pas fait. AniSora continue de vider le cache avant chaque phase, comme depuis AF-07.
+- Le débit du disque variait beaucoup pendant ces essais (de 88 à 216 s pour relire les mêmes 63 Go) : l'écart est net, sa taille exacte ne l'est pas.
+
+## Durée d'un plan : 2, 4 et 5 s (AF-10, 26/12/2026)
+
+832x480, réglages habituels, 303 W. Commande : `.venv/bin/python scripts/check-anisora.py DOSSIER 4-gare 1-toits --frames 81`, puis `--frames 33`. Des essais d'interface chargeaient le processeur pendant les vidéos de 81 images.
+
+| Images | Première vidéo | Suivante, modèles en RAM | Par étape | VRAM de la carte au plus haut | Repoussé en RAM |
+|---|---|---|---|---|---|
+| 33 (2 s) | 168 s | 114 s | 9,2 s | 17,9 Go | 0 |
+| 65 (4 s), mesures d'AF-07 et AF-08 | 365 s | 285 à 290 s | 30 à 31 s | 19,5 Go | 0 |
+| 81 (5 s) | 536 s | 439 s | 49 s | 20,2 Go | 0 |
+
+- Le temps croît plus vite que la durée : 5 s coûtent 1,5 fois plus que 4 s, pas 1,25. Une seule vidéo par case à 33 et 81 images.
+- Les 21 Go exigés par AniSora tiennent à 81 images : 20,2 Go en tout, dont 0,9 Go de ComfyUI au repos et de fond.
+- Qualité à 81 images, sur 8 images par vidéo : mêmes défauts qu'à 65. `4-gare` stable, écharpe passée de deux pans à un. `1-toits` : le toit de tuiles devient une terrasse à muret et un arbre entre par la droite ; visage et couleurs tiennent.
+
+## Reprise d'un vrai rendu coupé (AF-10, 26/12/2026)
+
+Le vrai service (`animeforge serve`), dans une instance jetable, avec les vrais modèles. Film court réduit à 3 plans de 2 s, piloté par l'API ; le script donne les accords à la place d'une personne. Une seule série.
+
+Commande : `.venv/bin/python scripts/check-resume.py DOSSIER`, environ 25 min. Sans carte, avec les moteurs simulés, en 23 s : ajouter `--simulate`. Empreintes, dates des fichiers et calculs de ComfyUI dans `DOSSIER/resultats.json`.
+
+| Épreuve | Constaté | VRAM laissée | Calcul reparti après | Prise refaite en |
+|---|---|---|---|---|
+| kill -9 pendant la 3e image | 2 images inchangées, la 3e refaite | 6,8 Go, à nous | 15,9 s | 19,5 s |
+| kill -9 entre images et vidéos | 9 images inchangées, aucune recalculée | 6,6 Go, à nous | 53,6 s | |
+| kill -9 pendant la 2e vidéo, modèle HIGH | 10 fichiers inchangés, la 2e vidéo refaite | 17,7 Go, à nous | 72,2 s | 199,6 s |
+| SIGTERM pendant la 3e vidéo, modèle LOW | arrêt en 16,1 s ; 11 fichiers inchangés, la 3e refaite | 0,9 Go, au repos | 59,6 s | 190,1 s |
+
+- « Inchangé » : même SHA-256 et même date. ComfyUI n'a reçu aucun calcul pour une prise déjà finie, et un seul calcul complet pour chaque prise coupée.
+- Même graine, même fichier : l'image et la vidéo coupées par kill -9 puis refaites sont identiques à l'octet à la même graine calculée d'une traite.
+- Plan en échec : image du 3e plan rendue illisible. Les deux autres vidéos se font, seul ce plan porte l'erreur, et « reprendre » ne refait que lui.
+- Programme extérieur de 6 Go : la file attend au bout de 1 s, le dit, attend encore 40 s plus tard, puis repart seule. Premier pas de calcul 70,6 s après la fin du programme.
+- Film monté : 832x480, 16 images/s constantes, aucune piste audio, 99 images, 6,1875 s, soit la somme des plans.
+- À l'œil, sur 17 images : visages et chat stables. Le parapluie est beige au plan 1, bleu nuit ensuite, et l'abri change de forme d'un plan à l'autre : cela vient des images clés. Le plan 2 est presque immobile.
+
+Défaut trouvé et corrigé avant cette épreuve : AnimeForge tué pendant une vidéo de 65 images, ComfyUI gardait 19,3 Go et finissait le calcul du mort. Le chargement suivant échouait après 97,6 s, ce qui aurait arrêté la file. Avec `Comfy.reclaim()`, même essai : carte rendue en 37,4 s.
+
+### Calcul orphelin, file en pause
+
+Vidéo de 81 images en cours, file mise en pause, kill -9, service relancé tout de suite par le script. Commande : `.venv/bin/python scripts/check-resume.py DOSSIER --orphan`, environ 4 min.
+
+| Après la mort d'AnimeForge | Essai 1 | Essai 2 | Essai 3 |
+|---|---|---|---|
+| Température de nouveau surveillée | 0,5 s | 0,4 s | 0,5 s |
+| Calcul de ComfyUI arrêté | 48,1 s | 48,3 s | 49,6 s |
+| VRAM rendue (20,2 puis 0,9 Go) | non mesuré | non mesuré | 55,4 s |
+| Point chaud au plus haut, une fois le service prêt | 106 °C | 106 °C | 108 °C |
+
+- La file reste en pause et rien n'est recalculé.
+- **Temps sans surveillance : environ 0,5 s ici.** Avec le vrai service, systemd attend 5 s avant de relancer (`RestartSec=5`) : compter 5,5 s environ, non mesuré.
+- L'arrêt attend la fin de l'étape en cours, 49 s à 81 images. Pendant ce temps la protection thermique veille et peut tuer ComfyUI.
+- Trois essais au lieu d'un : dans les deux premiers, le script contrôlait la VRAM trop tôt. Le premier a donc été noté en échec.
+
+Non éprouvé en vrai : arrêt pendant le storyboard ou pendant le montage, arrêt de ComfyUI lui-même, coupure de courant.

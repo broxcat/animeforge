@@ -4,6 +4,7 @@ Tout calcul passe par `Comfy.run`, donc par la protection thermique (thermal.py)
 """
 
 import json
+import logging
 import os
 import subprocess
 import time
@@ -17,11 +18,15 @@ from pathlib import Path
 from websockets.exceptions import WebSocketException
 from websockets.sync.client import connect
 
-from animeforge import thermal
-from animeforge.engines.base import Cancelled
+from animeforge import thermal, vram
+from animeforge.engines.base import Cancelled, GpuLost, Outage
 from animeforge.vram import read_vram
 
+log = logging.getLogger("animeforge.comfy")
 SERVICE = "comfyui"
+CLIENT = "animeforge-"  # début du nom sous lequel nous envoyons nos calculs
+LEFTOVER = 1_000_000_000  # VRAM gardée par ComfyUI au-delà de laquelle un modèle est encore chargé
+SPILL_SECONDS = 5  # débordement en RAM toléré : ROCm déplace parfois un bloc un instant
 _http = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
@@ -29,7 +34,7 @@ class ComfyError(RuntimeError):
     pass
 
 
-class ComfyDown(ComfyError):
+class ComfyDown(ComfyError, Outage):
     """ComfyUI ne répond pas : la panne toucherait toutes les demandes."""
 
 
@@ -64,6 +69,25 @@ def service_processes(groups: Path = Path("/sys/fs/cgroup")) -> list[int]:
         return [int(pid) for pid in (groups / f"system.slice/{SERVICE}.service/cgroup.procs").read_text().split()]
     except (OSError, ValueError):  # service arrêté
         return []
+
+
+class SpillWatch:
+    """Débordement de ComfyUI en RAM, une fois par seconde : le pilote ne le signale pas, tout devient très lent."""
+
+    def __init__(self):
+        self.due, self.since = 0.0, None
+
+    def check(self) -> vram.VramShortage | None:
+        now = time.monotonic()
+        if now < self.due:
+            return None
+        self.due = now + 1
+        lost = sum(vram.spilled(pid) for pid in service_processes())
+        if lost <= vram.SPILL_TOLERANCE:
+            self.since = None
+            return None
+        self.since = self.since or now
+        return vram.spill_shortage(lost, "ComfyUI") if now - self.since >= SPILL_SECONDS else None
 
 
 class Comfy:
@@ -172,26 +196,29 @@ class Comfy:
 
     def _run(self, workflow: dict, progress, cancelled, targets) -> dict:
         body = {"prompt": workflow} | ({"partial_execution_targets": targets} if targets else {})
-        client = uuid.uuid4().hex
+        client = CLIENT + uuid.uuid4().hex
         with ExitStack() as opened:
             socket = self._listen(client, opened) if progress else None
             thermal.guard().check()  # après une coupure, rien ne part vers un ComfyUI relancé
             ident = self.json("prompt", {**body, "client_id": client})["prompt_id"]
             limit = time.monotonic() + self.timeout
-            stopping = None
+            stopping = None  # heure limite et erreur à lever, une fois l'arrêt demandé
+            watch = SpillWatch()
             while time.monotonic() < limit:
                 thermal.guard().check()
                 try:
                     entry = self.json(f"history/{ident}").get(ident)
                 except ComfyBusy:
                     entry = None
-                if stopping and (entry or time.monotonic() > stopping):
-                    raise Cancelled("demande annulée")
+                if stopping and (entry or time.monotonic() > stopping[0]):
+                    raise stopping[1]
                 if entry:
                     return self._finished(entry)
-                if not stopping and cancelled and cancelled():
-                    self.call(f"jobs/{ident}/cancel", {})
-                    stopping = time.monotonic() + 30
+                if not stopping:
+                    error = Cancelled("demande annulée") if cancelled and cancelled() else watch.check()
+                    if error:
+                        self.call(f"jobs/{ident}/cancel", {})
+                        stopping = time.monotonic() + 30, error
                 if socket:
                     socket = self._follow(socket, ident, progress)
                 else:
@@ -205,6 +232,13 @@ class Comfy:
             return entry
         errors = [data for kind, data in entry["status"]["messages"] if kind == "execution_error"]
         detail = f"{errors[0]['node_type']} : {errors[0]['exception_message']}" if errors else entry["status"]
+        kind, text = errors[0].get("exception_type", "") if errors else "", str(detail)
+        if "OutOfMemory" in kind or "out of memory" in text.lower():
+            found = vram.usage()
+            if found.external > vram.FOREIGN:
+                raise vram.VramShortage(f"ComfyUI a manqué de VRAM. {found.blame()} Détail : {text}", external=True)
+        elif "AcceleratorError" in kind or "HIP error" in text or "CUDA error" in text:
+            raise GpuLost(f"ComfyUI ne peut plus calculer sur la carte graphique : {text}")
         raise ComfyError(f"échec dans ComfyUI, {detail}")
 
     def _listen(self, client: str, opened: ExitStack):
@@ -262,6 +296,34 @@ class Comfy:
         while (before is None or used < before) and time.monotonic() < end:
             time.sleep(0.6)
             before, used = used, read_vram().used
+
+    def reclaim(self, timeout: float = 180):
+        """Avant de charger : reprend la carte à un AnimeForge arrêté net. À appeler avec le verrou du GPU.
+
+        ComfyUI finit sinon le calcul que le mort lui avait confié, et garde son modèle.
+        """
+        if self._orphans():
+            self.unit(lambda: self._stop_orphans(timeout))
+        if self.held() > LEFTOVER:
+            self.free()
+
+    def _orphans(self) -> list[str]:
+        waiting = self.json("queue")
+        return [item[1] for kind in ("queue_running", "queue_pending") for item in waiting.get(kind, [])
+                if str(item[3].get("client_id", "")).startswith(CLIENT)]
+
+    def _stop_orphans(self, timeout: float):
+        """ComfyUI ne s'arrête qu'entre deux étapes : jusqu'à 31 s pour une vidéo."""
+        log.warning("calcul laissé par un AnimeForge arrêté net : température surveillée, arrêt demandé")
+        end = time.monotonic() + timeout
+        while found := self._orphans():
+            thermal.guard().check()
+            if time.monotonic() > end:
+                raise ComfyError(f"ComfyUI n'a pas arrêté un ancien calcul en {timeout:g} s")
+            for ident in found:
+                self.call(f"jobs/{ident}/cancel", {})
+            time.sleep(0.5)
+        log.warning("calcul abandonné arrêté")
 
     def held(self) -> int:
         """VRAM réservée par PyTorch dans ComfyUI, en octets."""

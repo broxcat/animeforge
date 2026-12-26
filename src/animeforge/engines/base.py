@@ -3,7 +3,10 @@
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable
+from typing import TYPE_CHECKING, Callable
+
+if TYPE_CHECKING:
+    from animeforge.vram import Usage
 
 # Causes possibles du refus d'une vidéo.
 MOTION = "motion"  # défaut de mouvement : refaire la vidéo suffit
@@ -11,7 +14,11 @@ IMAGE = "image"  # défaut déjà visible sur l'image clé : refaire l'image, pu
 TRUNCATED = "length"  # réponse de texte coupée par la limite : essai refusé
 
 
-class GpuLost(RuntimeError):
+class Outage(RuntimeError):
+    """Panne générale : elle toucherait tous les plans. ComfyUI arrêté, VRAM prise, carte perdue en héritent."""
+
+
+class GpuLost(Outage):
     """Le GPU ne répond plus. Un moteur la lève pour arrêter tout le rendu."""
 
 
@@ -29,7 +36,7 @@ class Cancelled(RuntimeError):
 
 @dataclass
 class Job:
-    step: str  # storyboard, voice, image, qc-image, video, qc-video, upscale, music
+    step: str  # storyboard, shot, voice, image, qc-image, video, qc-video, upscale, music
     prompt: str
     seed: int = 0
     out: Path | None = None  # fichier à écrire
@@ -46,13 +53,14 @@ class Job:
 
 @dataclass
 class Result:
-    text: str | None = None  # storyboard
+    text: str | None = None  # storyboard, ou un seul plan
     score: float | None = None  # contrôle qualité, de 0 à 1
     cause: str | None = None  # MOTION ou IMAGE, obligatoire si une vidéo est refusée
 
 
 class Engine(ABC):
     model: str
+    needed = 0  # VRAM libre exigée avant de charger, en octets ; 0 : ce moteur n'occupe pas la carte
 
     @abstractmethod
     def load(self) -> None:
@@ -66,14 +74,25 @@ class Engine(ABC):
     def unload(self) -> None:
         """Rend la VRAM. Sans effet si rien n'est chargé."""
 
+    def settings(self, job: Job) -> dict:
+        """Réglages réellement employés pour cette demande, sérialisables en JSON. Ne calcule rien."""
+        return {"engine": self.model, "step": job.step, "seed": job.seed, "text": job.prompt, **job.params}
+
+    def usage(self) -> "Usage":
+        """Occupation de la carte, vue par ce moteur. Les moteurs simulés rendent celle de leur fausse carte."""
+        from animeforge import vram
+        return vram.usage()
+
 
 @dataclass
 class Engines:
-    """Un moteur par rôle. Le LLM sert au storyboard et au contrôle qualité."""
+    """Un moteur par rôle, None s'il manque. Le LLM sert au storyboard et au contrôle qualité."""
 
     llm: Engine
-    voice: Engine
+    voice: Engine | None
     image: Engine
     video: Engine
-    upscale: Engine
-    music: Engine
+    upscale: Engine | None
+    music: Engine | None
+    # Arrête le calcul laissé par un AnimeForge tué net et libère sa VRAM. À appeler avec le verrou du GPU.
+    reclaim: Callable[[], None] = field(default=lambda: None, repr=False)

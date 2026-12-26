@@ -5,6 +5,7 @@ Chargement et requêtes passent par la protection thermique (thermal.py), qui pe
 
 import http.client
 import json
+import os
 import socket
 import subprocess
 import threading
@@ -14,7 +15,7 @@ import urllib.request
 from pathlib import Path
 
 from animeforge import thermal, vram
-from animeforge.engines.base import Cancelled
+from animeforge.engines.base import Cancelled, GpuLost, Outage
 
 HOST = "127.0.0.1"
 # Sans passer par un éventuel proxy du système.
@@ -23,6 +24,10 @@ _http = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 class LlamaError(RuntimeError):
     pass
+
+
+class LlamaDown(LlamaError, Outage):
+    """llama-server ne démarre pas : aucune demande ne passerait."""
 
 
 class LlamaServer:
@@ -62,7 +67,7 @@ class LlamaServer:
     def _launch(self, cancelled):
         for path in (self.binary, self.model):
             if not path.is_file():
-                raise LlamaError(f"fichier absent : {path}")
+                raise LlamaDown(f"fichier absent : {path}")
         self._check_port()
         vram.require_vram(self.needed, self.model.name)
         # setpriv : le noyau tue llama-server si AnimeForge est tué, sinon la VRAM resterait prise.
@@ -75,7 +80,8 @@ class LlamaServer:
         try:
             with open(self.log, "wb") as log:
                 self.process = subprocess.Popen([str(part) for part in command], stdin=subprocess.DEVNULL,
-                                                stdout=log, stderr=log, start_new_session=True)
+                                                stdout=log, stderr=log, start_new_session=True,
+                                                env={**os.environ, vram.MARK: "llama-server"})
             self._wait_ready(cancelled)
             vram.check_spill(self.process.pid, self.model.name)
         except BaseException:  # Ctrl-C compris
@@ -161,7 +167,7 @@ class LlamaServer:
             try:
                 probe.bind((HOST, self.port))
             except OSError as error:
-                raise LlamaError(f"port {self.port} indisponible : {error}") from error
+                raise LlamaDown(f"port {self.port} indisponible : {error}") from error
 
     def _wait_ready(self, cancelled):
         limit = time.monotonic() + self.start_timeout
@@ -170,15 +176,17 @@ class LlamaServer:
             if cancelled and cancelled():
                 raise Cancelled("demande annulée")
             if self.process.poll() is not None:
-                raise self._stopped()
+                raise self._stopped(LlamaDown)
             try:
                 with _http.open(f"http://{HOST}:{self.port}/health", timeout=2):
                     return
             except OSError:  # pas encore à l'écoute, ou 503 pendant le chargement
                 time.sleep(0.1)
-        raise LlamaError(f"llama-server n'est pas prêt après {self.start_timeout:g} s, journal : {self.log}")
+        raise LlamaDown(f"llama-server n'est pas prêt après {self.start_timeout:g} s, journal : {self.log}")
 
-    def _stopped(self) -> LlamaError:
+    def _stopped(self, kind=LlamaError) -> RuntimeError:
         tail = "\n".join(self.log.read_text(errors="replace").splitlines()[-8:])
-        return LlamaError(f"llama-server s'est arrêté (code {self.process.returncode}), "
-                          f"{vram.gb(vram.read_vram().free)} de VRAM libres. Journal {self.log} :\n{tail}")
+        if "DeviceLost" in tail:  # vk::DeviceLostError
+            return GpuLost(f"llama-server a perdu la carte graphique. Journal {self.log} :\n{tail}")
+        return kind(f"llama-server s'est arrêté (code {self.process.returncode}), "
+                    f"{vram.gb(vram.read_vram().free)} de VRAM libres. Journal {self.log} :\n{tail}")

@@ -12,7 +12,7 @@ import pytest
 
 from animeforge import vram
 from animeforge.engines.base import Cancelled, GpuLost
-from animeforge.llama import LlamaError, LlamaServer
+from animeforge.llama import LlamaDown, LlamaError, LlamaServer
 from animeforge.pipeline import GeneralFailure
 from animeforge.vram import Vram, VramShortage
 from test_thermal import heat  # noqa: F401 : fausse carte, jamais la vraie
@@ -100,6 +100,23 @@ def test_failed_start_reports_the_log(server):
     with pytest.raises(LlamaError, match="24,0 Go de VRAM libres(.|\n)*ErrorOutOfDeviceMemory"):
         llama.start()
     assert llama.process is None
+
+
+def test_failed_start_is_a_general_failure(server):
+    with pytest.raises(LlamaDown):
+        server("crash").start()
+
+
+def test_lost_card_is_recognized_in_the_log(server):
+    with server() as llama:
+        llama.log.write_text("vk::Queue::submit: ErrorDeviceLost")
+        with pytest.raises(GpuLost, match="perdu la carte"):
+            llama.request("/completion", {"die": True})
+
+
+def test_our_server_is_marked(server):
+    with server() as llama:
+        assert llama.process.pid in vram.our_processes()["llama-server"]
 
 
 def test_server_that_never_gets_ready_is_stopped(server, monkeypatch):

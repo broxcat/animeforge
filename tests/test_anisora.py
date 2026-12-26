@@ -166,6 +166,8 @@ def test_file_cache_is_dropped_without_touching_files(tmp_path, monkeypatch):
     vram.drop_file_cache(tmp_path)
     assert seen == [os.POSIX_FADV_DONTNEED]
     assert (tmp_path / "a/m.safetensors").read_bytes() == b"poids"
+    vram.drop_file_cache(tmp_path, keep=tmp_path / "a")  # ce qui va être chargé reste en cache
+    assert len(seen) == 1
 
 
 def test_cut_video_is_done_again_from_the_upload(engine, server, job, heat, monkeypatch):  # noqa: F811

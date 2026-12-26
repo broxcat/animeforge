@@ -6,9 +6,9 @@ Ce qui calcule dans AnimeForge, avec quelle version, quels réglages et quelle l
 
 | Rôle | Modèle | État |
 |---|---|---|
-| Images clés | Anima Turbo v1.2 | **branché dans le site** ; pas encore dans la chaîne du film |
+| Images clés | Anima Turbo v1.2 | **branché dans le site** ; moteur prêt pour la chaîne du film |
 | Storyboard | Qwen4-35B-A3B IQ4_XS | **ligne de commande** : `animeforge write` |
-| Vidéo | AniSora V3.2 | **ligne de commande** : scripts de mesure seulement ; ni le site, ni la chaîne du film |
+| Vidéo | AniSora V3.2 | **ligne de commande** : scripts de mesure ; moteur prêt pour la chaîne du film |
 | Contrôle des images et des vidéos | Qwen4, avec son module d'image | module téléchargé, **jamais exécuté** (AF-12) |
 | Voix | Qwen3-TTS 1.7B | téléchargé, **jamais exécuté** (AF-11) |
 | Musique | ACE-Step 1.5 Turbo | téléchargé, **jamais exécuté** (AF-13) |
@@ -17,7 +17,7 @@ Ce qui calcule dans AnimeForge, avec quelle version, quels réglages et quelle l
 | Bruitages | MMAudio | **pas téléchargé** (AF-19) |
 | Retouche d'image | Qwen-Image-Edit-2511 | **pas téléchargé** |
 
-Dans la chaîne du film, tout ce qui suit le storyboard utilise encore des moteurs simulés.
+`engines/real.py` réunit Qwen4, Anima et AniSora pour un film muet : ni voix, ni agrandissement, ni musique. Leur enchaînement est [mesuré](mesures.md#enchaînement-des-vrais-moteurs-af-10-26122026) sur un plan.
 
 ## VRAM
 
@@ -28,9 +28,32 @@ La carte a 25,75 Go. Un seul gros modèle y tient à la fois.
 | Anima, 1248x720 | 12,3 Go | 13,0 Go |
 | Qwen4, contexte de 16384 tokens | 21,3 Go | 20,8 Go |
 | AniSora, 832x480, 65 images | 19,5 Go | 21,0 Go |
+| AniSora, 832x480, 81 images (5 s) | 20,2 Go | 21,0 Go |
 | Qwen3-TTS, ACE-Step, SeedVR2, RIFE | non mesuré | aucun |
 
 Le chiffre de Qwen4 compte aussi ce qui occupait déjà la carte (1,08 Go lors de cette mesure).
+
+### Passage d'un moteur au suivant
+
+`GpuArbiter` (`gpu.py`) décharge un moteur avant de charger le suivant, et garde un relevé de chaque passage dans `handovers` : VRAM avant, au plus haut et après, ce que gardent nos moteurs, ce qu'occupe un programme extérieur, temps. Si un de nos moteurs tient encore plus de 1,5 Go après 10 s, le suivant n'est pas chargé.
+
+### Après un arrêt brutal
+
+Si AnimeForge est tué pendant une image ou une vidéo, ComfyUI continue ce calcul et garde son modèle. Dès que le service redémarre, même file vide ou en pause, puis à chaque chargement, `Comfy.reclaim()` arrête ce calcul, reconnu à son nom (`animeforge-...`), puis libère la VRAM. Le calcul lancé par quelqu'un d'autre dans ComfyUI n'est pas arrêté. llama-server, lui, est tué par le noyau en même temps qu'AnimeForge.
+
+La température est de nouveau surveillée dès cet appel : [mesuré](mesures.md#calcul-orphelin-file-en-pause) 0,5 s après la mort avec une relance immédiate, plus les 5 s que systemd attend avant de relancer. Limite : si le service ne redémarre pas, plus rien ne surveille ce calcul, qui finit seul son étape en cours et la suite de sa phase.
+
+### Nos moteurs ou un programme extérieur
+
+`vram.usage()` sépare les deux. Nos moteurs sont les processus du service ComfyUI et ceux qu'AnimeForge a lancés, reconnus à la variable `ANIMEFORGE_ENGINE`. Le pilote donne la VRAM de chacun. Le reste, au-delà de 0,15 Go de fond, est extérieur : autre container, ou programme lancé à la main ici. On sait combien il occupe, pas lequel c'est. Pendant un déchargement, le compteur de la carte baisse après celui du processus : `usage()` peut alors montrer un faux programme extérieur un court instant. Les moteurs attendent la fin de cette baisse avant de contrôler la place.
+
+Quand la place manque, `VramShortage.external` dit si un programme extérieur en est la cause : vrai seulement si le modèle ne tiendrait pas même nos moteurs déchargés.
+
+### Pannes générales
+
+`Outage` (`engines/base.py`) est la base des pannes qui toucheraient tous les plans : ComfyUI arrêté, llama-server qui ne démarre pas, VRAM insuffisante, modèle repoussé en RAM, carte perdue, surchauffe. Toute autre erreur ne concerne que le plan en cours.
+
+Le débordement en RAM est lu avant chaque demande pour Qwen4, et chaque seconde pendant un calcul de ComfyUI, qui est arrêté après 5 s de débordement.
 
 ## Programmes
 
@@ -63,11 +86,11 @@ Fichier exact, taille et SHA-256 de chaque modèle : `scripts/models.json`.
   - les deux modèles, HIGH et LOW, en fp8 : `Kijai/WanVideo_comfy_fp8_scaled`, révision `033a4e487f60220b3d6e469599a6aebc46e13cee`, 30,0 Go ;
   - l'encodeur de texte UMT5-XXL et le VAE de Wan 2.1 : `Comfy-Org/Wan_2.2_ComfyUI_Repackaged`, révision `5df3a4a3ed0628002308022198249dbbbd045d09`, 7,0 Go.
 - Réglages : 832x480, 16 images/s, 65 images (4 s), 5 s au plus. 8 étapes (3 HIGH, 5 LOW), CFG 1, shift 5, `uni_pc_bh2`, score de mouvement 3. Descriptions longues, au canevas fixe (`describe`).
-- Une vidéo de 4 s prend un peu moins de 5 min.
+- Une vidéo de 4 s prend un peu moins de 5 min, une de 5 s un peu plus de 7 min, une de 2 s un peu moins de 2 min. Ajouter 55 à 100 s pour la première.
 - Limites vues : mains et pieds flous dans l'action rapide, texte parasite sur 3 vidéos sur 20, objets inventés. Voir [mesures](mesures.md).
 - Code : `engines/anisora.py`, `workflows/anisora.json`.
 
-### Qwen4-35B-A3B (storyboard)
+### Qwen4-35B-A3B (storyboard, ou un seul plan réécrit)
 
 - Source : `unsloth/Qwen4-35B-A3B-GGUF`, révision `3260a77d6f04ad2a5b227b1915b6a1d148140fad`, quantification UD-IQ4_XS. 32,9 Go, dont 0,9 Go pour le module d'image, pas encore utilisé.
 - Réglages : contexte de 16384 tokens, une requête à la fois, toutes les couches en VRAM. Température 0,3, `top_p` 0,9, `top_k` 20, `min_p` 0,05. Réflexion de 3000 tokens, réponse de 5000 au plus, schéma JSON imposé.

@@ -1,4 +1,4 @@
-"""Storyboard avec Qwen4-35B-A3B, par llama-server. Le contrôle des images et des vidéos viendra avec AF-12."""
+"""Storyboard, entier ou un seul plan, avec Qwen4-35B-A3B, par llama-server. Le contrôle des images et des vidéos viendra avec AF-12."""
 
 import json
 import time
@@ -17,9 +17,9 @@ ANSWER = 5000  # tokens du JSON ; 1300 à 2800 mesurés
 THINKING = 3000  # tokens de réflexion avant le JSON ; 0 : aucune. Choix mesuré : docs/mesures.md
 # À 0.6, le français contient des mots inventés (« cloonne », « survivu ») ; aucun vu à 0.3 sur les 5 idées d'essai.
 SAMPLING = {"temperature": 0.3, "top_p": 0.9, "top_k": 20, "min_p": 0.05}
-LEFTOVER = 1_000_000_000
-RETRY = """Ce storyboard est refusé. Corrige tous ces points, puis réponds par le JSON complet, plans inchangés compris :
-{error}"""
+RETRY = {"storyboard": """Ce storyboard est refusé. Corrige tous ces points, puis réponds par le JSON complet, plans inchangés compris :
+{error}""", "shot": """Ce plan est refusé. Corrige tous ces points, puis réponds par le JSON complet de ce seul plan, champs inchangés compris :
+{error}"""}
 AGAIN = """{idea}
 
 Ta réponse précédente est refusée :
@@ -49,18 +49,20 @@ class Qwen4Engine(Engine):
     model = "qwen4-35b-a3b-iq4_xs"
     needed = 20_800_000_000  # 20,2 Go mesurés avec 16384 tokens de contexte : docs/mesures.md
 
-    def __init__(self, settings: Settings, model: Path = MODEL, thinking: int = THINKING):
-        self.thinking, self.comfy = thinking, Comfy(settings.comfy_url)
+    def __init__(self, settings: Settings, model: Path = MODEL, thinking: int = THINKING,
+                 comfy: Comfy | None = None):
+        self.thinking, self.comfy = thinking, comfy or Comfy(settings.comfy_url)
         self.folder = settings.projects_dir / "journaux"
         self.server = LlamaServer(settings.llama_server, model, self.needed, self.folder / "llama-server.log",
                                   settings.llama_port, ["--ctx-size", CONTEXT, "--parallel", 1])
 
     def load(self):
         try:
-            if self.comfy.held() > LEFTOVER:
-                self.comfy.free()  # reste d'un AnimeForge arrêté net : le verrou est à nous
+            self.comfy.reclaim()  # reste d'un AnimeForge arrêté net : le verrou est à nous
         except ComfyDown:
             pass  # arrêté, il n'occupe pas la carte
+        # Mesuré : 35 à 42 s au lieu de 51 à 61 quand d'autres modèles remplissent le cache ; 5 s si Qwen4 y est déjà.
+        vram.drop_file_cache(keep=self.server.model.parent)
         self.server.start()
 
     def unload(self):
@@ -86,25 +88,38 @@ class Qwen4Engine(Engine):
         found = [{"role": "system", "content": system}, {"role": "user", "content": asked}]
         if error and previous:
             found += [{"role": "assistant", "content": previous},
-                      {"role": "user", "content": RETRY.format(error=error)}]
+                      {"role": "user", "content": RETRY[job.step].format(error=error)}]
         return found
 
-    def run(self, job: Job) -> Result:
-        if job.step != "storyboard":
-            raise NotImplementedError(f"étape {job.step} : Qwen4 n'écrit que le storyboard, le contrôle des images et "
-                                      "des vidéos viendra avec AF-12")
+    def body(self, job: Job) -> dict:
+        """La demande envoyée à llama-server."""
+        if job.step not in RETRY:
+            raise NotImplementedError(f"étape {job.step} : Qwen4 n'écrit que le storyboard ou un de ses plans, le "
+                                      "contrôle des images et des vidéos viendra avec AF-12")
         seed = job.seed + job.take - 1  # une autre graine à chaque essai, la même si l'on recommence tout
         body = {"messages": self.messages(job), "seed": seed, "max_tokens": self.thinking + ANSWER, **SAMPLING,
                 "chat_template_kwargs": {"enable_thinking": self.thinking > 0},
                 "response_format": {"type": "json_schema", "json_schema": {
-                    "name": "storyboard", "strict": True, "schema": enforced(job.params["schema"])}}}
+                    "name": job.step, "strict": True, "schema": enforced(job.params["schema"])}}}
         if self.thinking:
             body["reasoning_budget_tokens"] = self.thinking
+        return body
+
+    def settings(self, job: Job) -> dict:
+        body = self.body(job)
+        messages, form = body.pop("messages"), body.pop("response_format")
+        return {"engine": self.model, "step": job.step, "seed": body.pop("seed"), "text": messages[-1]["content"],
+                "messages": messages, "thinking": body.pop("chat_template_kwargs")["enable_thinking"],
+                "thinking_tokens": body.pop("reasoning_budget_tokens", 0), **body, "context": CONTEXT,
+                "answer": form["type"], "files": [self.server.model.name]}
+
+    def run(self, job: Job) -> Result:
+        body = self.body(job)
         started = time.monotonic()
         reply = self.server.request("/v1/chat/completions", body, cancelled=job.cancelled, paused=job.paused)
         choice = reply["choices"][0]
         text = choice["message"].get("content") or ""
-        self._note(job, seed, reply, text, time.monotonic() - started)
+        self._note(job, body["seed"], reply, text, time.monotonic() - started)
         if choice["finish_reason"] == "length":
             return Result(text=text, cause=TRUNCATED)  # essai refusé : la chaîne redemande, sans recharger le modèle
         return Result(text=text)
@@ -112,7 +127,7 @@ class Qwen4Engine(Engine):
     def _note(self, job: Job, seed: int, reply: dict, text: str, seconds: float):
         """Garde chaque réponse, refusée ou non, avec sa graine : le storyboard enregistré n'en dit rien."""
         self.folder.mkdir(parents=True, exist_ok=True)
-        line = {"heure": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "idee": job.prompt,
+        line = {"heure": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "etape": job.step, "idee": job.prompt,
                 "essai": job.take, "graine": seed, "secondes": round(seconds, 1), "reflexion": self.thinking,
                 "fin": reply["choices"][0]["finish_reason"], "tokens": reply.get("usage", {}), "reponse": text}
         with open(self.folder / "qwen4.jsonl", "a") as file:

@@ -18,9 +18,9 @@ from animeforge.engines.base import Engine, Job, Result
 from animeforge.montage import ffmpeg
 
 FPS = 16
+MOTION_SCORE = 3.0  # choix de Lucas
 # Fin de prompt demandée par le README officiel.
 ENDING = " aesthetic score: 5.5. motion score: {motion:.1f}. There is no text in the video."
-LEFTOVER = 1_000_000_000
 BOUNDARY = 900
 
 
@@ -89,18 +89,35 @@ class AniSoraEngine(Engine):
     def load(self):
         """ComfyUI charge les modèles au premier plan : ici, on vérifie que ce sera possible."""
         self.comfy.check(self.workflow)
-        if self.comfy.held() > LEFTOVER:
-            self.comfy.free()  # reste d'un AnimeForge arrêté net : ce n'est pas un autre programme
+        self.comfy.reclaim()  # reste d'un AnimeForge arrêté net : ce n'est pas un autre programme
         vram.require_vram(self.needed, self.model)
 
     def unload(self):
         self.comfy.free()
 
+    @staticmethod
+    def _motion(job: Job) -> float:
+        return float(job.params.get("motion", MOTION_SCORE))
+
+    def settings(self, job: Job) -> dict:
+        inputs = {name: node["inputs"] for name, node in self.build(job, "").items()}
+        high, low, start = inputs["high"], inputs["low"], inputs["start"]
+        return {"engine": self.model, "step": job.step, "seed": high["noise_seed"], "text": inputs["positive"]["text"],
+                "negative": inputs["negative"]["text"], "width": start["width"], "height": start["height"],
+                "frames": start["length"], "fps": FPS, "seconds": round(start["length"] / FPS, 2),
+                "steps": high["steps"], "high_steps": high["end_at_step"] - high["start_at_step"],
+                "low_steps": low["end_at_step"] - low["start_at_step"], "cfg": high["cfg"],
+                "shift": inputs["high_shift"]["shift"], "motion": self._motion(job),
+                "sampler": high["sampler_name"], "scheduler": high["scheduler"],
+                "source": job.source and Path(job.source).name,
+                "files": [inputs["high_model"]["unet_name"], inputs["low_model"]["unet_name"],
+                          inputs["clip"]["clip_name"], inputs["vae"]["vae_name"]]}
+
     def build(self, job: Job, image: str) -> dict:
         workflow = json.loads(json.dumps(self.workflow))
         inputs = {name: node["inputs"] for name, node in workflow.items()}
         inputs["image"]["image"] = image
-        inputs["positive"]["text"] = job.prompt + ENDING.format(motion=job.params.get("motion", 3.0))
+        inputs["positive"]["text"] = job.prompt + ENDING.format(motion=self._motion(job))
         inputs["start"].update(width=job.params["width"], height=job.params["height"], length=job.params["frames"])
         inputs["high"]["noise_seed"] = inputs["low"]["noise_seed"] = job.seed
         if "shift" in job.params:  # sinon, réglage du workflow

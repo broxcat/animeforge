@@ -7,7 +7,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
 
-from animeforge import vram
+from animeforge import comfy, vram
 from animeforge.comfy import Comfy, ComfyDown, ComfyError
 from animeforge.engines.anima import AnimaEngine
 from animeforge.engines.base import Cancelled, Job
@@ -51,6 +51,8 @@ def server(tmp_path, monkeypatch):
                 status = {"status_str": "error" if state.fail else "success", "messages": messages}
                 outputs = {"output": {"images": [{"filename": "a b.png", "subfolder": "", "type": "temp"}]}}
                 self.reply({"id-1": {"status": status, "outputs": outputs}} if state.polls > 1 else {})
+            elif path == "queue":
+                self.reply({"queue_running": state.running, "queue_pending": []})
             elif path.startswith("view?"):
                 self.reply(path.encode())
             else:
@@ -63,6 +65,8 @@ def server(tmp_path, monkeypatch):
                 return self.reply({"name": "cle.png", "subfolder": "", "type": "temp"})
             body = json.loads(raw)
             state.posts.append((self.path, body))
+            if self.path.endswith("/cancel"):
+                state.running = [item for item in state.running if item[1] not in self.path]
             if self.path == "/api/free" and state.frees:
                 state.held = 0
             self.reply({"prompt_id": "id-1"})
@@ -72,7 +76,7 @@ def server(tmp_path, monkeypatch):
 
     state = HTTPServer(("127.0.0.1", 0), Handler)
     state.nodes = {k: dict(v) for k, v in NODES.items()}
-    state.uploads = []
+    state.uploads, state.running = [], []
     state.polls, state.fail, state.posts, state.held, state.frees = 0, False, [], 5 * 10**9, True
     threading.Thread(target=state.serve_forever, daemon=True).start()
     (tmp_path / "mem_info_vram_total").write_text(str(24 * 10**9))
@@ -210,3 +214,35 @@ def test_restart_is_waited_for_and_can_be_cancelled():
     client.restart_timeout = 60
     with pytest.raises(Cancelled):
         client._wait_restarted(lambda: True)
+
+
+def test_lasting_spill_stops_the_computation(engine, server, tmp_path, monkeypatch):
+    """Le pilote a repoussé une partie du modèle en RAM : le calcul est arrêté proprement, c'est une panne générale."""
+    monkeypatch.setattr(comfy, "SPILL_SECONDS", 0)
+    monkeypatch.setattr(comfy, "service_processes", lambda: [7])
+    monkeypatch.setattr(vram, "spilled", lambda pid: 3 * 10**9)
+    server.polls = -2
+    with pytest.raises(VramShortage, match="3,0 Go repoussés en RAM"):
+        engine.run(job(tmp_path))
+    assert ("/api/jobs/id-1/cancel", {}) in server.posts and not (tmp_path / "out.png").exists()
+
+
+def test_load_first_stops_what_a_killed_run_was_computing(engine, server):
+    """ComfyUI finit sinon le calcul du mort, et garde son modèle pendant des minutes."""
+    server.running = [[4, "mort", {}, {"client_id": "animeforge-12"}, []],
+                      [5, "ailleurs", {}, {"client_id": "un-autre"}, []]]
+    engine.load()
+    assert server.posts == [("/api/jobs/mort/cancel", {}),
+                            ("/api/free", {"unload_models": True, "free_memory": True})]
+    assert [item[1] for item in server.running] == ["ailleurs"]  # jamais le calcul d'un autre
+
+
+def test_our_requests_can_be_recognized(engine, server, tmp_path):
+    engine.run(job(tmp_path))
+    assert next(body for path, body in server.posts if path == "/api/prompt")["client_id"].startswith("animeforge-")
+
+
+def test_orphan_that_never_stops_is_reported(engine, monkeypatch):
+    monkeypatch.setattr(engine.comfy, "_orphans", lambda: ["mort"])
+    with pytest.raises(ComfyError, match="ancien calcul"):
+        engine.comfy.reclaim(timeout=0)

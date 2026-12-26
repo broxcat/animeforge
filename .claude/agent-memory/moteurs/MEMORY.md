@@ -2,3 +2,4 @@
 - [Format vidéo choisi](format-video-choisi.md) — 832x480 puis 1080p, pas de 720p, réglage par défaut au choix de Lucas
 - [Pièges des mesures](epreuves-comfyui-cache.md) — cache de résultats de ComfyUI, verrou gardé 5 min par le service web
 - [Réglages de Qwen4](qwen4-reglages.md) — juger en lisant les histoires ; mise au point sur les 5 idées d'essai seulement
+- [Scratchpad partagé](scratchpad-partage.md) — toute l'équipe l'utilise : un sous-dossier à soi pour pytest --basetemp

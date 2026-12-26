@@ -21,12 +21,12 @@ class FakeComfy:
             raise ComfyDown("arrêté")
         return self.kept
 
-    def free(self):
-        self.freed += 1
+    def reclaim(self):
+        self.freed += self.held() > 10**9
 
 
 @pytest.fixture
-def engine(settings):
+def engine(settings, monkeypatch):
     made = Qwen4Engine(replace(settings, comfy_url="http://127.0.0.1:9"))
     made.comfy, made.sent, made.finish = FakeComfy(), [], "stop"
 
@@ -35,7 +35,8 @@ def engine(settings):
         return {"choices": [{"finish_reason": made.finish, "message": {"content": '{"title": "x"}'}}],
                 "usage": {"completion_tokens": 12}}
 
-    made.server.request = request
+    made.server.request, made.kept = request, []
+    monkeypatch.setattr(vram, "drop_file_cache", lambda keep=None: made.kept.append(keep))
     return made
 
 
@@ -108,7 +109,7 @@ def test_load_frees_what_a_killed_run_left_in_comfyui(engine, kept, freed):
     started = []
     engine.comfy.kept, engine.server.start = kept, lambda: started.append(True)
     engine.load()
-    assert started and engine.comfy.freed == freed
+    assert started and engine.comfy.freed == freed and engine.kept == [engine.server.model.parent]
 
 
 def test_unload_waits_for_the_driver(engine, monkeypatch):
@@ -139,3 +140,14 @@ def test_only_latin_text_can_be_written():
     assert re.match(LATIN, "« Ça y est… » dit l'œil de Zoé – 3 h, [ok] !")
     for bad in ("on the right,眼睛", 'dit "oui"', "a\\b", "a\nb", ""):
         assert not re.match(LATIN, bad)
+
+
+def test_one_shot_is_written_again_with_its_own_words(engine):
+    asked = job(2, previous='{"id": "p2"}', error="durée absente")
+    asked.step = "shot"
+    engine.run(asked)
+    body = engine.sent[0][1]
+    assert body["response_format"]["json_schema"]["name"] == "shot"
+    last = body["messages"][-1]["content"]
+    assert last.startswith("Ce plan est refusé") and "durée absente" in last and "storyboard" not in last.lower()
+    assert json.loads((engine.folder / "qwen4.jsonl").read_text())["etape"] == "shot"
