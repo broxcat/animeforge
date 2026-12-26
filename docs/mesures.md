@@ -94,3 +94,44 @@ Contrepartie sur Anima, moyenne de 6 séries par réglage, en alternant : premi�
 - `3-gros-plan` : visage stable, clignement propre. Presque rien ne bouge jusqu'à l'image 40 environ, puis la bouche s'ouvre et une mèche se soulève d'un coup. La bouche mal placée vient de l'image clé. Les étoiles changent d'une image à l'autre.
 - `4-gare` : décor stable, herbe et écharpe animées. L'écharpe passe de deux pans à un, puis revient à deux. Tête et nuages presque immobiles. Visage petit, peu précis, dont l'expression varie. Couleurs un peu plus saturées à la fin.
 - Aucun scintillement notable de la luminosité sur les trois.
+
+### Comparaison de réglages (26/12/2026)
+
+Un seul changement à la fois, même image clé et même graine, 65 images. 17 vidéos, 6674 s de carte. Nouvelles images clés Anima, choisies parmi 6 graines par scène : `1-toits` graine 1106, `3-gros-plan` graine 1305.
+
+Commandes : `.venv/bin/python scripts/compare-video.py /srv/projects/revue-nuit/comparaisons images`, puis `videos`, puis `montages`. Les descriptions longues sont dans ce script.
+
+| Taille | Temps par vidéo à la suite | Première vidéo | VRAM de la carte au plus haut | Repoussé en RAM | Point chaud au plus haut |
+|---|---|---|---|---|---|
+| 832x480 | 275 à 287 s, médiane 285 s | 361 s | 19,3 à 19,5 Go | 0 | 100 à 103 °C |
+| 1280x720 (un seul essai) | 2054 s (34 min) | | 22,3 Go | 0 | 102 °C |
+
+Rien n'est repoussé en RAM, mais ROCm a suspendu le calcul de 0,8 à 4,7 s par vidéo. Le maximum du point chaud dépasse celui de la température moyenne de la carte de 36 à 41 °C ; ces maximums ne sont pas forcément du même instant, le banc donnera la mesure simultanée.
+
+Ni la description, ni le score de mouvement, ni le shift ne changent le temps de façon sensible (275 s : la description était celle de l'essai précédent, son encodage n'a pas été refait). Avec 285 s par vidéo, le 720p coûte 7 fois plus : Lucas l'écarte et reste en 832x480, avec agrandissement en 1080p ensuite. Le réglage par défaut du moteur n'a pas changé.
+
+Avis d'après les planches et des images extraites, sans mesure automatique de la qualité :
+
+- **Description longue** (format du README officiel) contre description actuelle.
+  - Toits : c'est le gain le plus net. Le sol reste un toit de tuiles ; avec la description actuelle, il devient une terrasse à muret. Vrai sur les deux graines.
+  - Gros plan : le clignement dure 14 images (37 à 50) et le sourire suit, au lieu d'un clignement de 2 images et d'une bouche entrouverte. Une seule graine : la seconde n'a pas été calculée.
+  - Réserve : le texte long dit explicitement que le toit de tuiles continue sans changer. Le gain peut venir de cette phrase plutôt que de la longueur ; l'essai ne permet pas de trancher.
+  - Contrepartie : tout n'est pas respecté. Avec la seconde graine, la coureuse ouvre la bouche en grand alors que le texte demande un visage calme. La bouche du jeune homme s'entrouvre malgré « lèvres fermées ».
+- **Score de mouvement 2, 3 ou 4**, description longue : presque la même vidéo. Quantité de mouvement moyenne, de 0 à 255 : 4,3, 4,4 et 4,3 sur les toits ; 1,2, 1,2 et 1,3 sur le gros plan. Une seule graine.
+- **Shift 3** (2 étapes HIGH, 6 LOW) contre shift 5 (3 et 5) : pas de gain visible. Le toit devient aussi une terrasse, sur les deux graines. Le clignement n'apparaît qu'avec shift 5 sur une graine, et qu'avec shift 3 sur l'autre : c'est le hasard de la graine.
+- **1280x720** : traits, visage et mains plus nets. Les mêmes fautes de contenu restent (terrasse, écharpe à un seul pan) et la bouche s'ouvre.
+
+Défauts présents dans tous les essais, quel que soit le réglage :
+
+- L'écharpe passe de deux pans à un vers l'image 18.
+- Un bâtiment éclairé entre par la droite, sur la trajectoire de la course. Mains et jambes sont floues dans les foulées rapides ; le visage de profil se brouille par moments.
+- Gros plan presque immobile pendant la première moitié, puis la tête bouge d'un coup. Les étoiles changent d'une image à l'autre.
+- Aucun scintillement notable de la luminosité.
+
+Défaut propre à un essai, à retenir pour le contrôle qualité (AF-12) : dans `gros-plan-temoin-g2`, la bouche s'ouvre et se referme trois fois (images 7, 11 et 24), comme si le personnage parlait. Rien ne le demandait.
+
+Dans l'ordre, ce que ces essais recommandent pour la vidéo, au choix de Lucas :
+
+1. Passer aux descriptions longues, avec le même canevas pour chaque plan : décor, personnage, mouvements dans l'ordre, puis ce qui ne doit pas changer.
+2. Garder shift 5 et cesser de régler le score de mouvement plan par plan : 3,0, la valeur par défaut du moteur, suffit.
+3. Dépenser le temps gagné en prises : deux prises en 832x480 prennent moins de 10 minutes, une seule en 1280x720 en prend 34. Les défauts restants changent d'une graine à l'autre ou viennent de l'image clé.

@@ -10,7 +10,7 @@ from test_comfy import server  # noqa: F401
 
 from animeforge import comfy, vram
 from animeforge.comfy import Comfy, ComfyBusy, ComfyDown, ComfyError
-from animeforge.engines.anisora import AniSoraEngine
+from animeforge.engines.anisora import AniSoraEngine, high_steps
 from animeforge.engines.base import Job
 from animeforge.vram import VramShortage
 
@@ -88,9 +88,21 @@ def test_official_settings_are_sent(engine, server, job, monkeypatch):  # noqa: 
 
 def test_switch_matches_the_official_boundary(engine):
     """Le modèle HIGH sert tant que t vaut au moins 900 (boundary = 0.900 dans wan_i2v_A14B.py)."""
-    steps, shift = 8, engine.workflow["high_shift"]["inputs"]["shift"]
-    times = [1000 * shift * s / (1 + (shift - 1) * s) for s in (1 - i / steps for i in range(steps))]
-    assert sum(t >= 900 for t in times) == engine.workflow["high"]["inputs"]["end_at_step"]
+    high = engine.workflow["high"]["inputs"]
+    assert high["end_at_step"] == high_steps(engine.workflow["high_shift"]["inputs"]["shift"], high["steps"]) == 3
+    assert high_steps(3.0, 8) == 2  # 999, 954, puis 899
+
+
+def test_shift_can_be_changed_for_one_job(engine, job):
+    usual = engine.build(job, "cle.png")
+    job.params["shift"] = 5.0
+    assert engine.build(job, "cle.png") == usual  # le réglage par défaut, écrit ou non
+    job.params["shift"] = 3.0
+    changed = engine.build(job, "cle.png")
+    assert changed["high_shift"]["inputs"]["shift"] == changed["low_shift"]["inputs"]["shift"] == 3.0
+    assert changed["high"]["inputs"]["end_at_step"] == changed["low"]["inputs"]["start_at_step"] == 2
+    del job.params["shift"]
+    assert engine.build(job, "cle.png") == usual
 
 
 def test_progress_counts_only_model_steps(job):

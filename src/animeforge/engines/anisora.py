@@ -20,6 +20,17 @@ FPS = 16
 # Fin de prompt demandée par le README officiel.
 ENDING = " aesthetic score: 5.5. motion score: {motion:.1f}. There is no text in the video."
 LEFTOVER = 1_000_000_000
+BOUNDARY = 900
+
+
+def high_steps(shift: float, steps: int) -> int:
+    """Nombre d'étapes du modèle HIGH : celles qui commencent à t >= 900, avec les pas de temps officiels.
+
+    FlowUniPCMultistepScheduler part de 0,999 et tronque t à l'entier : avec shift 3, la 3e étape est à 899,
+    donc déjà au modèle LOW. ComfyUI, sur ses 1000 niveaux de bruit, la place à 899,99998 : même réponse.
+    """
+    levels = (0.999 * (1 - step / steps) for step in range(steps))
+    return sum(int(1000 * shift * level / (1 + (shift - 1) * level)) >= BOUNDARY for level in levels)
 
 
 class AniSoraEngine(Engine):
@@ -47,6 +58,11 @@ class AniSoraEngine(Engine):
         inputs["positive"]["text"] = job.prompt + ENDING.format(motion=job.params.get("motion", 3.0))
         inputs["start"].update(width=job.params["width"], height=job.params["height"], length=job.params["frames"])
         inputs["high"]["noise_seed"] = inputs["low"]["noise_seed"] = job.seed
+        if "shift" in job.params:  # sinon, réglage du workflow
+            shift = float(job.params["shift"])
+            inputs["high_shift"]["shift"] = inputs["low_shift"]["shift"] = shift
+            inputs["high"]["end_at_step"] = inputs["low"]["start_at_step"] = high_steps(
+                shift, inputs["high"]["steps"])
         return workflow
 
     @staticmethod

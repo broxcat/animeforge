@@ -8,16 +8,14 @@
 
 import argparse
 import hashlib
-import subprocess
-import threading
 import time
 from pathlib import Path
+
+from mesure import Watch, board, comfy_pid, evicted, lock, resident
 
 from animeforge.config import Settings
 from animeforge.engines.anisora import AniSoraEngine
 from animeforge.engines.base import Job
-from animeforge.gpu import GpuArbiter, GpuBusy
-from animeforge.montage import ffmpeg
 from animeforge.vram import read_vram, spilled
 
 IMAGES = Path("/srv/projects/af06-anima")
@@ -36,47 +34,6 @@ SHOTS = {
 }
 
 
-def driver(pid: int, key: str) -> int:
-    """Compteur du pilote pour ce processus, en octets. Il couvre aussi la mémoire de ROCm."""
-    clients = {}
-    for file in Path(f"/proc/{pid}/fdinfo").iterdir():
-        try:
-            info = dict(line.split(":", 1) for line in file.read_text().splitlines() if ":" in line)
-        except OSError:
-            continue
-        if "drm-client-id" in info:
-            clients[info["drm-client-id"]] = int(info.get(key, "0").split()[0]) * 1024
-    return sum(clients.values())
-
-
-def evicted() -> int:
-    """Millisecondes pendant lesquelles ROCm a suspendu un calcul faute de VRAM."""
-    return sum(int(file.read_text()) for file in Path("/sys/class/kfd/kfd/proc").glob("*/stats_*/evicted_ms"))
-
-
-def resident(pid: int) -> int:
-    """RAM occupée par ce processus, en octets."""
-    return int(Path(f"/proc/{pid}/status").read_text().split("VmRSS:")[1].split()[0]) * 1024
-
-
-class Watch(threading.Thread):
-    """Relève la carte, la mémoire de ComfyUI et la RAM du container 10 fois par seconde."""
-
-    def __init__(self, pid):
-        super().__init__(daemon=True)
-        self.pid, self.over = pid, threading.Event()
-        self.vram = self.asked = self.lost = self.gtt = self.ram = 0
-        self.evicted = evicted()
-
-    def run(self):
-        while not self.over.wait(0.1):
-            self.vram = max(self.vram, read_vram().used)
-            self.asked = max(self.asked, driver(self.pid, "drm-total-vram"))
-            self.lost = max(self.lost, spilled(self.pid))
-            self.gtt = max(self.gtt, driver(self.pid, "drm-total-gtt"))
-            self.ram = max(self.ram, resident(self.pid))
-
-
 def animate(arbiter, engine, pid, name, frames, out):
     seed, motion, prompt = SHOTS[name]
     settings, marks, started = Settings(), [], time.monotonic()
@@ -89,8 +46,7 @@ def animate(arbiter, engine, pid, name, frames, out):
             progress=lambda value, total: marks.append((value, time.monotonic()))))
     finally:
         total = time.monotonic() - started
-        watch.over.set()
-        watch.join()
+        watch.stop()
         gaps = [f"{b[0]}: {b[1] - a[1]:.1f}" for a, b in zip([(0, started), *marks], marks)]
         print(f"\n{out.name} graine {seed}, {frames} images : {total:.1f} s au total\n"
               f"  secondes avant la fin de chaque étape (1 et 4 : chargement compris) : {', '.join(gaps)}\n"
@@ -99,21 +55,7 @@ def animate(arbiter, engine, pid, name, frames, out):
               f"calcul suspendu {evicted() - watch.evicted} ms ; RAM de ComfyUI {watch.ram / 1e9:.1f} Go\n"
               f"  après déchargement : VRAM {read_vram().used / 1e9:.2f} Go, RAM de ComfyUI {resident(pid) / 1e9:.1f} Go",
               flush=True)
-    count = frames - 1
-    chosen = "+".join(f"eq(n,{round(i * count / 7)})" for i in range(8))
-    ffmpeg("-i", out, "-vf", f"select='{chosen}',scale=624:-2,tile=2x4", "-frames:v", 1, "-update", 1,
-           out.with_name(f"{out.stem}-planche.png"))
-
-
-def lock(settings):
-    """Attend son tour si l'interface web calcule une image."""
-    for _ in range(120):
-        try:
-            return GpuArbiter(settings.gpu_lock).__enter__()
-        except GpuBusy:
-            print("carte prise par AnimeForge, nouvel essai dans 5 s", flush=True)
-            time.sleep(5)
-    raise SystemExit("la carte est restée prise 10 minutes")
+    board(out, out.with_name(f"{out.stem}-planche.png"), frames)
 
 
 def main():
@@ -124,11 +66,10 @@ def main():
     parser.add_argument("--again", action="store_true")
     args = parser.parse_args()
     args.folder.mkdir(parents=True, exist_ok=True)
-    pid = int(subprocess.run(["systemctl", "show", "-p", "MainPID", "--value", "comfyui"],
-                             capture_output=True, text=True).stdout)
+    pid = comfy_pid()
     engine = AniSoraEngine()
     print(f"VRAM avant : {read_vram().used / 1e6:.0f} Mo occupés, {read_vram().free / 1e9:.1f} Go libres")
-    arbiter = lock(Settings())
+    arbiter = lock(Settings().gpu_lock)
     try:
         for name in args.shots:
             out = args.folder / ("refaite.mp4" if args.again else f"{name}.mp4")
