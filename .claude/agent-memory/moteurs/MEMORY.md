@@ -3,3 +3,4 @@
 - [Pièges des mesures](epreuves-comfyui-cache.md) — cache de résultats de ComfyUI, verrou gardé 5 min par le service web
 - [Réglages de Qwen4](qwen4-reglages.md) — juger en lisant les histoires ; mise au point sur les 5 idées d'essai seulement
 - [Scratchpad partagé](scratchpad-partage.md) — toute l'équipe l'utilise : un sous-dossier à soi pour pytest --basetemp
+- [Leçons d'AF-15](af15-references-lecons.md) — découpes automatiques refusées 0/5 ; peindre le repère plutôt que l'écrire ; méthode C dégrade
