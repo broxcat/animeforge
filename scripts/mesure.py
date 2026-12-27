@@ -6,12 +6,14 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 
+from animeforge import thermal
 from animeforge.comfy import Comfy, service_pid as comfy_pid  # noqa: F401
 from animeforge.engines.base import GpuLost
 from animeforge.gpu import GpuArbiter, GpuBusy
 from animeforge.montage import ffmpeg
 from animeforge.vram import DEVICE, read_vram, spilled
 
+WATTS = 272  # limite de puissance exigée par Lucas le 27/12/2026
 FONT = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
 
 
@@ -105,6 +107,17 @@ def lock(path: Path, minutes: int = 10) -> GpuArbiter:
             print("carte prise par AnimeForge, nouvel essai dans 5 s", flush=True)
             time.sleep(5)
     raise SystemExit(f"la carte est restée prise {minutes} minutes")
+
+
+def power_cap(folder: Path | None = None) -> float:
+    """Limite de puissance de la carte, en watts. Au-dessus de 272 W, ou illisible : rien ne part."""
+    try:
+        watts = int(((folder or thermal.Sensors().folder) / "power1_cap").read_text()) / 1_000_000
+    except (OSError, ValueError) as failure:
+        raise SystemExit(f"REFUS : limite de puissance illisible ({failure}). Prévenir le chef d'équipe.") from failure
+    if not 0 < watts <= WATTS:
+        raise SystemExit(f"REFUS : carte limitée à {watts:.0f} W, {WATTS} W au plus. Prévenir le chef d'équipe.")
+    return watts
 
 
 def board(video: Path, out: Path, frames: int):

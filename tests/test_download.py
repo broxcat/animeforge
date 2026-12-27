@@ -102,7 +102,7 @@ def test_stops_during_a_file_and_resumes(make, server, tmp_path, monkeypatch):
 
 def test_manifest_is_the_approved_list():
     files = dl.Downloader().files
-    assert round(sum(f["size"] for f in files) / 1e9, 1) == 102.0
+    assert round(sum(f["size"] for f in files) / 1e9, 1) == 132.7  # 102,0, puis 30,8 pour l'essai AF-15
     assert all(len(f["sha256"]) == 64 and len(f["revision"]) == 40 for f in files)
     weights = [f["dest"] for f in files if f["size"] > 1e7]
     assert all(name.endswith((".safetensors", ".gguf")) for name in weights)
