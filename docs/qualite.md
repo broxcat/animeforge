@@ -150,6 +150,8 @@ ls tests/test_*.py | xargs -P 6 -I{} sh -c 'n=$(basename {} .py); nice .venv/bin
 - [ ] Même graine, même fichier.
 - [ ] Résultats regardés : visage, mains, couleurs, scintillement, son.
 - [ ] VRAM rendue après déchargement.
+- [ ] Script de mesure : avec de faux capteurs au-dessus de la limite de puissance exigée, chaque point d'entrée refuse de calculer, y compris le script lancé directement, et si la limite change pendant l'attente de la file du site.
+- [ ] Image produite par un collage : regarder à l'œil visage, bras, mains et contours. Un contrôle par le code (teint, pièce gardée) accepte un visage troué.
 
 ## 8. Tests
 
@@ -238,7 +240,7 @@ Pour chacun : gravité, étapes pour le reproduire, preuve (capture, journal ou 
 | `git status --short`, `git log`, `git switch --detach 458b1a9`, `git switch main` | dépannage | essayées dans un clone, avec compilation et `--verifier` de l'ancien commit. Son `install-web.sh --sans-retour` : non essayé, lu seulement |
 | `id`, `ls -l /dev/…`, `cat …vram_total`, `systemctl status, is-active, is-enabled`, `journalctl`, `curl …/system_stats`, `llama-server --list-devices`, `vulkaninfo --summary`, `df -h`, `ss -ltnp` | installation, dépannage, README | essayées en lecture seule |
 | `download-models.py status` | installation, dépannage, CLAUDE | essayée |
-| `download-models.py start, stop, verify` | installation, dépannage, CLAUDE | non essayées : téléchargement interdit ; `verify` relit 102 Go |
+| `download-models.py start, stop, verify` | installation, dépannage, CLAUDE | non essayées : téléchargement interdit ; `verify` relit tous les modèles |
 | `install-comfyui.sh`, `install-llamacpp.sh` | installation, dépannage, CLAUDE | non essayées : vraie installation |
 | `check-*.py`, `bench-video.py`, `compare-video.py`, `make-keyframes.py` | mesures, CLAUDE | non essayées : elles calculent sur la carte. Lancées par moteurs, d'après `docs/mesures.md` |
 | `adduser`, `usermod`, `chown`, `apt`, `git clone` depuis GitHub, réglage de Proxmox | README, installation, dépannage | non essayées : elles changent le système, ou demandent une machine neuve |

@@ -14,7 +14,7 @@ Tout ce qui a été mesuré sur la carte, avec les commandes et les preuves. Ré
 - **Même graine, même fichier** : vérifié à l'octet pour Anima et AniSora.
 - **Chaleur** : point chaud à 107 °C au plus pendant les 20 plans du banc, sans pause ni coupure.
 - **Qualité** : des défauts restent à chaque étape. Ils sont décrits dans chaque section.
-- **Jamais mesurés** : voix, musique, bruitages, agrandissement, interpolation et retouche.
+- **Jamais mesurés** : voix, musique, bruitages, agrandissement, et interpolation.
 
 Conditions communes, sauf mention contraire : RX 7900 XTX, ComfyUI v0.50.0, PyTorch 2.14.1 pour ROCm 7.2, llama.cpp b13708. Limite de puissance de la carte : 303 W, sauf dans les sections qui disent 272 W. Les chemins sous `/srv/projects` désignent les preuves gardées sur la machine, hors du dépôt.
 
@@ -34,6 +34,7 @@ Conditions communes, sauf mention contraire : RX 7900 XTX, ComfyUI v0.50.0, PyTo
 - [Enchaînement des vrais moteurs (AF-10, 26/12/2026)](#enchaînement-des-vrais-moteurs-af-10-26122026)
 - [Durée d'un plan : 2, 4 et 5 s (AF-10, 26/12/2026)](#durée-dun-plan--2-4-et-5-s-af-10-26122026)
 - [Reprise d'un vrai rendu coupé (AF-10, 26/12/2026)](#reprise-dun-vrai-rendu-coupé-af-10-26122026)
+- [Mouvement, teint et découpes automatiques (AF-15 étape 1, 27/12/2026)](#mouvement-teint-et-découpes-automatiques-af-15-étape-1-27122026)
 
 ## llama-server avec Vulkan (AF-04, 25/12/2026)
 
@@ -497,3 +498,114 @@ Vidéo de 81 images en cours, file mise en pause, kill -9, service relancé tout
 - Trois essais au lieu d'un : dans les deux premiers, le script contrôlait la VRAM trop tôt. Le premier a donc été noté en échec.
 
 Non éprouvé en vrai : arrêt pendant le storyboard ou pendant le montage, arrêt de ComfyUI lui-même, coupure de courant.
+
+## Mouvement, teint et découpes automatiques (AF-15 étape 1, 27/12/2026)
+
+Essais sans développement dans l'application. Carte limitée à 272 W : la limite est lue avant chaque série et chaque calcul, et le script refuse de partir au-dessus. Preuves : `/srv/projects/af15-etape1`.
+
+### Mouvement des plans 2 et 4
+
+Même image et même graine que le film v2, un seul changement à la fois, 65 images à 832x480. Dix vidéos calculées ; les deux témoins viennent de la v2 et n'ont pas été recalculés.
+
+Commandes : `.venv/bin/python scripts/essai-mouvement.py b d e c2 c4`, puis `essai-mouvement.py bilan`.
+
+Définitions, fixées avant de regarder : mouvement du visage, caméra retirée, en hauteurs de visage par seconde ; le geste commence quand il dépasse 0,10 pendant deux fenêtres de 0,25 s de suite. Mesure éprouvée sur une image fixe, un panoramique, un zoom et une tête seule en mouvement.
+
+| Essai | p2 mouvement | p2 début | p2 pire teint | p4 mouvement | p4 début | p4 pire teint |
+|---|---|---|---|---|---|---|
+| Témoin : 3 étapes HIGH, score 3 | 0,049 | 1,4 s | 9,5 | 0,063 | 2,25 s | 9,0 |
+| b : geste décrit en premier | 0,337 | 1,4 s | **20,7** | 0,063 | 2,25 s | 9,4 |
+| c : score 2 | 0,050 | 1,4 s | 9,5 | 0,063 | 2,25 s | 9,0 |
+| c : score 4 | 0,049 | 1,4 s | 9,2 | 0,060 | 2,25 s | 9,0 |
+| d : 4 étapes HIGH sur 8 | 0,050 | 1,4 s | 9,3 | 0,060 | 2,25 s | 9,0 |
+| e : image de fin | 0,044 | 1,4 s | 9,0 | 0,068 | 2,25 s | 8,7 |
+
+- **Le début du geste n'a pas changé avec ces réglages.** Sur p4, il commence à 2,25 s, après la moitié du plan (environ 2 s), dans tous les essais. Hypothèse non essayée : la graine ou l'image de départ le fixe.
+- **e est le meilleur essai** : la tête finit dans la pose voulue, nettement sur p4, peu sur p2. Contrepartie : sur p2-e, Yoran ne tourne plus la tête (0,007 contre 0,068).
+- b échoue sur p2 : Delphine marche au lieu de lever la tête et une poignée de porte apparaît dans le mur.
+- Caméra fixe dans les 12 vidéos. Défaut commun sur p2 : les yeux gris tirent vers le brun quand la tête tourne.
+- 285 à 337 s par vidéo, 99 °C au plus, 19,2 Go, rien de débordé.
+
+### Mesure du teint
+
+Une seule méthode pour les vidéos et les images : écart Lab entre la peau telle quelle et sa planche, sur tout le visage, trouvé dans chaque image. Limite 9. **Incertitude : environ 0,3**, selon la zone choisie. Entre 8,7 et 9,3, le verdict n'est donc pas sûr.
+
+La même vidéo p4-2 avait donné trois chiffres :
+
+| Chiffre | Image | Zone et calcul |
+|---|---|---|
+| 9,3 | la dernière | petite zone de joue posée à la main |
+| 8,98 | la dernière, qui est aussi la pire | tout le visage, trouvé par le code : **méthode retenue** |
+| 7,2 | la pire | tout le visage, mais plus petit écart entre la peau telle quelle et la peau corrigée par la couleur du manteau |
+
+La correction par le vêtement est abandonnée : sur la dernière image de p4, elle varie de 6,4 à 9,3 selon l'endroit du manteau. La peau telle quelle n'est jamais plus indulgente que l'ancienne règle, qui gardait le plus petit des deux. Avec elle, le témoin p2 dépasse 9 sur 2 images (9,5), et le témoin p4 passe de justesse.
+
+Les teints annoncés pour le film v2 (essai court d'AF-15) venaient de l'ancienne méthode : zones posées à la main sur quelques images, et plus petit des deux écarts. Elle donnait 7,9 puis 7,8 pour p2-1, et 8,2 puis 9,3 pour p4-2 (première puis dernière image). Avec la nouvelle, sur les 65 images :
+
+| Vidéo du film v2, Delphine | Première image | Dernière image | Pire image | Images au-dessus de 9 |
+|---|---|---|---|---|
+| p2-1 | 9,2 | 7,9 | 9,5 | 2, les deux premières |
+| p4-2 | 8,3 | 9,0 | 9,0 | 0 |
+
+### Correction du teint d'une vidéo
+
+Plans 2 et 4 du film v2, même code et mêmes réglages, processeur seul, environ 5 s par vidéo. AniSora perd du vert et du bleu dans tout le cadre dès la première image. `scripts/couleurs.py` cale la première image sur l'image clé, puis suit la dérive lente sur les points immobiles.
+
+| Mesure | p2 avant | p2 après | p4 avant | p4 après |
+|---|---|---|---|---|
+| Teint de Delphine, première image | 9,2 | 6,7 | 8,3 | 6,6 |
+| Teint de Delphine, dernière image | 7,9 | 6,2 | 9,0 | 7,7 |
+| Teint de Delphine, pire image | 9,5 | 6,8 | 9,0 | 7,7 |
+| Teint de Yoran, pire image | 4,2 | 3,3 | | |
+| Boiserie, écart à l'image clé, dernière image | 1,3 | 0,7 | 4,6 | 3,8 |
+| Lampe, écart à l'image clé, au pire | 3,1 | 3,0 | 3,0 | 2,8 |
+
+- Les deux plans passent sous 9 sur toutes les images, au-delà de l'incertitude de 0,3.
+- Sur les images extraites (début, milieu, fin), aucun défaut ajouté visible à l'œil. Scintillement mesuré : presque stable sur le décor de p2 (0,089 à 0,365 avant, 0,095 à 0,308 après) ; en hausse légère sur p4, surtout la peau (0,215 puis 0,304 niveau sur 255).
+- La lampe est peu corrigée. Légèrement moins justes à la dernière image : le manteau de p4 (2,1 puis 2,4) et la théière de p2 (1,1 puis 1,2).
+- La correction ne ramène pas les détails perdus : sur p2, les yeux de Delphine virent toujours au brun à la fin.
+- Non essayé : un plan où la caméra bouge.
+
+### Petits détails effacés par le VAE d'AniSora
+
+Sur p2, le grain de beauté et les yeux bruns de Yoran sont nets dans l'image clé réduite à 832x480, où son visage fait environ 40 pixels. Dans la première image de la vidéo, le grain de beauté n'est plus qu'une trace et les yeux sont bleu nuit. Aller-retour de la même image par `wan_2.1_vae.safetensors` seul, sur processeur, en 9 s : même perte. **C'est le VAE qui efface ces détails**, avant tout calcul du modèle vidéo. Aucun réglage d'AniSora ne peut donc les garder à cette taille de visage. Pistes non essayées : visage plus grand dans le cadre, ou détail reposé après la vidéo.
+
+### Découpes automatiques
+
+Mise au point en six tours sur trois images d'essai, différentes des cinq images du test. Descriptions et code figés avant le test, trois essais par image. **La méthode échoue au test : 0 image acceptée sur 5** au contrôle à l'aveugle de qualite, alors que le code acceptait ses cinq choix. Il en fallait 4.
+
+Commande : `.venv/bin/python scripts/essai-decoupes.py SCÈNES.json`. Le personnage est ajouté dans la pièce, trouvé par différence, redessiné seul sur un fond uni, puis posé sur la pièce d'origine : hors du personnage, la pièce ne change pas.
+
+- Pièce redessinée par le modèle : reconnue par la part des traits retrouvés, 0,77 à 0,97 quand elle est gardée, 0,25 à 0,37 sinon. Seuil 0,5.
+- Le mot « empty » vide la pièce : ne pas l'écrire. Corriger le corps avec deux planches rend la planche elle-même : une seule planche, sur fond uni demandé.
+- Au sixième tour, les trois images d'essai sont acceptées par le code. À l'œil, l'une a deux grains de beauté et un pantalon qui passe devant le bureau.
+- Ajout à trois images de référence : 7,8 à 8,1 s par étape, environ 33 s par image une fois le modèle chargé, 25,2 Go. Correction à deux références : 5,5 s par étape. 100 °C au plus (sixième tour), rien de débordé.
+
+Test des cinq images, le 27/12/2026, 19:55 UTC. 15 essais calculés, 8 acceptés par le code, 7 écartés pour le teint :
+
+| Image | Essai choisi | Teint | À l'œil (moteurs, avant le contrôle à l'aveugle) |
+|---|---|---|---|
+| n1-foyer | 2 | Yoran 5,1 | deux grains de beauté |
+| n2-vitres | 3 | Delphine 6,4 | pas de défaut net ; yeux plutôt bleus que gris, chignon à peine visible |
+| n3-lampe | 2 | Delphine 7,6 | haut de la tête coupé, épaules rongées, robe posée sur le bureau |
+| n4-ensemble | 3 | Yoran 4,4 ; Delphine 3,9 | tache noire sur le visage de Delphine, épaule trouée, personnages collés |
+| n5-face-a-face | 2 | Yoran 8,2 ; Delphine 3,2 | joue de Yoran trouée, un bras manque, l'autre est coupé ; il regarde la caméra |
+
+Contrôle à l'aveugle (qualite) : les cinq images sont refusées.
+
+- n2-vitres, la seule sans défaut net à mon œil, est refusée : chignon absent, carnet devenu pochette à rabat.
+- n1-foyer est refusée pour ses deux grains de beauté seulement.
+- Constance de la pièce : 5/5 sur les quatre images du même angle, ce qui était acquis d'avance (même planche) ; **3/5 sur les cinq**, car le bureau change de place entre les deux angles de la planche.
+
+Causes et limites :
+
+- **Cause principale, vue sur les images intermédiaires de n3, n4 et n5** : le redessin sur fond uni change la pose, la taille ou l'angle du personnage. Posé à la place de l'ancien, il ne remplit plus la découpe. Le seuil de recouvrement de 0,8 ne l'arrête pas : ces images ont 0,86 à 0,95.
+- Sur les images choisies de n3 et n5, le personnage était entier après le premier ajout, avant le redessin. Piste non essayée : garder cet ajout et ne redessiner que si un défaut est mesuré.
+- Le grain de beauté reporté s'ajoute parfois à celui que le modèle a déjà dessiné.
+- Les contrôles du code (teint, pièce gardée, visage trouvé) ne voient ni un visage troué, ni un bras absent, ni un grain de beauté double. Ils ne remplacent pas un contrôle à l'œil.
+- La pièce est bien gardée : 0,78 à 0,90 des traits retrouvés à l'arrivée de chaque personnage dans les images choisies. C'est acquis en partie par construction, le fond venant de la planche.
+- Une série : 1 828 s pour 15 essais, soit environ 122 s par essai, 272 W, 99 °C au plus, 25,4 Go, rien de débordé, aucune erreur.
+
+### Panne de ComfyUI
+
+Première erreur à 17:28:45.704 UTC le 27/12, pendant la mise au point : « illegal memory access » (`hipErrorIllegalAddress`), pendant l'encodage de nos images de référence, au chargement du VAE sur la carte. Aucun manque de mémoire vive. Les avertissements « allocation failed with OOM » sont habituels (186 depuis le 20 décembre) et n'arrêtent pas les calculs. **Cause : inconnue.** Le processus restait en vie, mais `system_stats` répondait 500. Service redémarré à 18:41 UTC avec l'accord de Lucas ; le calcul de contrôle qui a suivi a réussi (une image, 81 s, 93 °C, 25,2 Go).

@@ -5,7 +5,7 @@
 - **L'interface web** crée de vraies images avec Anima.
 - **La chaîne du film** (AF-10) va d'une idée à une scène muette avec Qwen4, Anima et AniSora, depuis le site ou le terminal. La chaîne complète, avec voix, contrôle, agrandissement et musique, n'existe qu'en simulé (`demo`).
 
-Les modèles de voix, de musique et de finition sont téléchargés, mais n'ont jamais été exécutés. Ceux de retouche (Qwen-Image-Edit-2511) et de bruitages (MMAudio) sont choisis, mais pas téléchargés. Versions, réglages et licences : [moteurs.md](moteurs.md).
+Les modèles de voix, de musique et de finition sont téléchargés, mais n'ont jamais été exécutés. Celui de retouche (Qwen-Image-Edit-2511) est téléchargé et essayé (AF-15), mais pas encore branché dans l'application. Celui de bruitages (MMAudio) est choisi, mais pas téléchargé. Versions, réglages et licences : [moteurs.md](moteurs.md).
 
 ## But
 
@@ -104,7 +104,7 @@ Chaque rôle a une interface Python (charger, produire, décharger) et deux vers
 
 ## Modèles (AF-05)
 
-- `scripts/models.json` est la liste approuvée : 38 fichiers, 102,0 Go. `scripts/download-models.py` ne télécharge rien d'autre.
+- `scripts/models.json` est la liste approuvée : 41 fichiers, 132,7 Go. `scripts/download-models.py` ne télécharge rien d'autre.
 - Un fichier garde le nom `.part` jusqu'à ce que son SHA-256 soit vérifié : aucun moteur ne peut le charger avant. S'il est faux, il est supprimé et repris une fois, puis signalé en échec.
 - Le téléchargement tourne dans un service systemd temporaire, sous `forge` : il survit à la session, mais pas à un redémarrage du container. `start` le reprend au même octet.
 - Il s'arrête si la suite du fichier en cours laissait moins de 30 Go libres sur `/srv/models`.

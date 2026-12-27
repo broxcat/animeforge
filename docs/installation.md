@@ -17,11 +17,11 @@ Voir aussi : [moteurs](moteurs.md), [sécurité](securite.md), [dépannage](depa
 |---|---|---|
 | ComfyUI et PyTorch ROCm | 17 Go sur la racine ; le script demande 25 Go libres avant d'installer PyTorch | 14 min au plus, d'après les dates des fichiers |
 | llama.cpp | 0,64 Go sur la racine ; 5 Go libres demandés | environ 5 min, d'après les dates des fichiers |
-| Modèles | 102,0 Go sur `/srv/models`, plus 30 Go que le script garde libres | 2 h 31 pour 101,7 Go, à 11 Mo/s environ |
+| Modèles | 132,7 Go sur `/srv/models`, plus 30 Go que le script garde libres | 2 h 31 pour les 101,7 premiers Go, à 11 Mo/s environ |
 | AnimeForge (`.venv`) | 0,24 Go | non mesurée |
 | Node et `web/node_modules` | 0,37 Go | non mesurée |
 
-Il faut donc environ 132 Go libres sur `/srv/models`. Les durées de téléchargement dépendent de la connexion.
+Il faut donc environ 163 Go libres sur `/srv/models`. Les durées de téléchargement dépendent de la connexion.
 
 ## 1. Ce que l'hôte doit fournir
 
@@ -126,7 +126,7 @@ On doit voir passer `Vulkan voit la RX 7900 XTX`, `commit 237d0448…`, puis, à
 
 ## 7. Les modèles
 
-38 fichiers, 102,0 Go. La liste est figée dans `scripts/models.json` ; le script ne télécharge rien d'autre. Lis d'abord les licences dans [moteurs](moteurs.md).
+41 fichiers, 132,7 Go. La liste est figée dans `scripts/models.json` ; le script ne télécharge rien d'autre. Lis d'abord les licences dans [moteurs](moteurs.md).
 
 ```
 scripts/download-models.py start
@@ -134,8 +134,8 @@ scripts/download-models.py status
 ```
 
 - `start` travaille en tâche de fond. Il continue si tu fermes la session, mais pas après un redémarrage du container : relance alors `start`, il reprend au même octet.
-- `status` doit afficher `102.0 sur 102.0 Go`, avec `vérifié` devant chaque gros fichier. Il ne montre pas les fichiers de moins de 10 Mo.
-- La dernière ligne du journal, `/srv/models/download.log`, doit être `TERMINÉ : 38 fichiers vérifiés`.
+- `status` doit afficher `132.7 sur 132.7 Go`, avec `vérifié` devant chaque gros fichier. Il ne montre pas les fichiers de moins de 10 Mo.
+- La dernière ligne du journal, `/srv/models/download.log`, doit être `TERMINÉ : 41 fichiers vérifiés`.
 - `scripts/download-models.py stop` arrête le téléchargement.
 
 Le SHA-256 de chaque fichier est vérifié à l'arrivée. Pour tout recalculer plus tard :
@@ -144,7 +144,7 @@ Le SHA-256 de chaque fichier est vérifié à l'arrivée. Pour tout recalculer p
 scripts/download-models.py verify
 ```
 
-Chaque ligne doit commencer par `ok`. La commande relit 102 Go ; sa durée n'est pas mesurée. Ne la lance pas pendant un calcul : elle remplit la RAM de copies de fichiers, ce qui ralentit le chargement des modèles.
+Chaque ligne doit commencer par `ok`. La commande relit 132,7 Go ; sa durée n'est pas mesurée. Ne la lance pas pendant un calcul : elle remplit la RAM de copies de fichiers, ce qui ralentit le chargement des modèles.
 
 ## 8. Les tests
 
@@ -189,7 +189,7 @@ curl -s http://127.0.0.1:8188/api/system_stats
 scripts/download-models.py status
 ```
 
-On doit voir deux fois `active`, deux fois `enabled`, la version de ComfyUI, la carte, et `102.0 sur 102.0 Go`.
+On doit voir deux fois `active`, deux fois `enabled`, la version de ComfyUI, la carte, et `132.7 sur 132.7 Go`.
 
 Puis deux essais qui utilisent la carte, l'un après l'autre :
 

@@ -24,7 +24,8 @@ Le projet est en construction. Aujourd'hui, il crée de vraies images et de vrai
 | File commune, pause, reprise après une coupure | **Marche**, éprouvé en coupant un vrai rendu |
 | Film avec voix et musique (`demo`) | **Factice** : moteurs simulés, pour éprouver la chaîne complète |
 | Voix, musique, agrandissement en 1080p | Pas encore. Modèles téléchargés, jamais exécutés |
-| Bruitages, retouche d'image | Pas encore. Modèles choisis, pas téléchargés |
+| Bruitages | Pas encore. Modèle choisi, pas téléchargé |
+| Retouche d'image, planches de référence | À l'essai (AF-15), par scripts seulement. Pas dans l'application |
 | Vidéo seule, Timeline, Canvas et Agent dans l'interface | Pas encore : grisés « À venir » |
 
 ## Matériel

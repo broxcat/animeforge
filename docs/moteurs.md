@@ -15,7 +15,7 @@ Ce qui calcule dans AnimeForge, avec quelle version, quels réglages et quelle l
 | Agrandissement | SeedVR2 3B | téléchargé, **jamais exécuté** (AF-13) |
 | Images intermédiaires | RIFE v4.26 | téléchargé, **jamais exécuté** (AF-13) |
 | Bruitages | MMAudio | **pas téléchargé** (AF-19) |
-| Retouche d'image | Qwen-Image-Edit-2511 | **pas téléchargé** |
+| Retouche d'image | Qwen-Image-Edit-2511 | téléchargé, **essayé par des scripts seulement** (AF-15) ; aucun moteur dans l'application |
 
 `engines/real.py` réunit Qwen4, Anima et AniSora pour un film muet : ni voix, ni agrandissement, ni musique. Leur enchaînement est [mesuré](mesures.md#enchaînement-des-vrais-moteurs-af-10-26122026) sur un plan.
 
@@ -108,7 +108,17 @@ Fichier exact, taille et SHA-256 de chaque modèle : `scripts/models.json`.
 | ACE-Step 1.5 Turbo | `Comfy-Org/ACE-Step-1.5` | `371bb1680f8c88d8c1083f6ffb6330d3d55bff76` | 10,0 Go |
 | RIFE v4.26 | `Comfy-Org/frame_interpolation` | `aa7009be4d1471ea0bac91d6fe4d7e4b637cbbfc` | 0,02 Go |
 
-Aucun réglage n'est retenu : vitesse, VRAM et qualité sont inconnues sur cette carte. Le programme qui fera tourner Qwen3-TTS n'est pas installé.
+Pour ces modèles, aucun réglage n'est retenu : vitesse, VRAM et qualité sont inconnues sur cette carte. Le programme qui fera tourner Qwen3-TTS n'est pas installé.
+
+### Téléchargé, essayé par des scripts (AF-15)
+
+Qwen-Image-Edit-2511, 30,8 Go en trois fichiers. Mesures et limites : [AF-15, étape 1](mesures.md#mouvement-teint-et-découpes-automatiques-af-15-étape-1-27122026).
+
+| Fichier | Source | Révision | Taille |
+|---|---|---|---|
+| Modèle, fp8 | `Comfy-Org/Qwen-Image-Edit_ComfyUI` | `f68ace85e60b4a02a323e394253731947657b7d2` | 20,5 Go |
+| Encodeur Qwen2.5-VL 7B, fp8 | `Comfy-Org/Qwen-Image_ComfyUI` | `1f12b17be14c89b026c51a91d67c32f84bb047bc` | 9,4 Go |
+| LoRA Lightning, 4 étapes | `lightx2v/Qwen-Image-Edit-2511-Lightning` | `107d238d68b8387e32843d0b4a2e24ceb0d3ad86` | 0,8 Go |
 
 ## Licences
 
@@ -125,7 +135,7 @@ Lues le 26/12/2026 dans les fichiers sur le disque, ou sur les pages officielles
 | ACE-Step 1.5 | MIT à l'origine ; Apache 2.0 annoncé par la version téléchargée | [origine](https://huggingface.co/ACE-Step/Ace-Step1.5), [fiche](https://huggingface.co/Comfy-Org/ACE-Step-1.5) | pas de limite dans les deux cas |
 | RIFE v4.26 | MIT | [origine](https://github.com/hzwer/Practical-RIFE) ; la [version téléchargée](https://huggingface.co/Comfy-Org/frame_interpolation) annonce « MIT et Apache 2.0 » pour l'ensemble du dépôt | pas de limite |
 | **MMAudio** (pas téléchargé) | code MIT, **poids CC BY-NC 4.0** | [dépôt](https://github.com/hkchengrex/MMAudio), [poids](https://huggingface.co/hkchengrex/MMAudio) | **poids : non** |
-| Qwen-Image-Edit-2511 (pas téléchargé) | Apache 2.0 | [fiche](https://huggingface.co/Qwen/Qwen-Image-Edit-2511) | pas de limite |
+| Qwen-Image-Edit-2511, son encodeur et sa LoRA Lightning | Apache 2.0 | fiches d'origine : [modèle](https://huggingface.co/Qwen/Qwen-Image-Edit-2511), [encodeur](https://huggingface.co/Qwen/Qwen2.5-VL-7B-Instruct), [Lightning](https://huggingface.co/lightx2v/Qwen-Image-Edit-2511-Lightning) ; encodeur et Lightning lus le 27/12/2026 | pas de limite |
 | ComfyUI | GPL v3 | `/home/forge/ComfyUI/LICENSE` | permis ; obligations si on le redistribue |
 | PyTorch | Apache 2.0, BSD, MIT et autres licences libres, selon les parties | paquet installé | pas de limite |
 | Bibliothèques ROCm livrées avec PyTorch | **non vérifiée** | | |
