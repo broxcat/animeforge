@@ -12,6 +12,7 @@ import sqlite3
 import sys
 import time
 from contextlib import closing, suppress
+from http.client import HTTPException
 from pathlib import Path
 
 import pytest
@@ -136,7 +137,7 @@ def test_serveur_tue_pendant_une_suppression(alone, stage):
     alone.stop()
     (alone.folder / "mort").write_text(stage)
     warned(alone)
-    with suppress(RuntimeError):  # il peut mourir avant d'avoir fini de démarrer
+    with suppress(RuntimeError, HTTPException):  # il peut mourir avant d'avoir fini de démarrer, ou en pleine réponse
         alone.start()
     alone.process.wait(30)
     assert alone.process.returncode == -9
