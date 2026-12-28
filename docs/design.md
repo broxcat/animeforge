@@ -110,7 +110,12 @@ Largeurs de contrôle : 1440, 1024 et 390 px.
 
 **Téléchargement** : le serveur prépare le fichier et dit s'il refuse ; le navigateur l'enregistre ensuite. Après 0,6 s d'attente, un message dit que le téléchargement se prépare. Rien ne reste dans la page.
 
-**Temps annoncé** sur Générer : nombre d'images × temps par image, plus le chargement du modèle seulement s'il n'est pas chargé. Il suit l'état de la carte en direct.
+**Réglages d'une image** : 480p, 720p (au départ) et 1080p, pour les 8 formats.
+- La vraie taille est écrite sur la pastille des réglages et sous chaque format du panneau. Sur téléphone, la pastille donne la résolution (« 1080p · 16:9 · 4 ») et les pastilles perdent leur signe de gauche, pour que les réglages restent visibles sans faire défiler.
+- Un brouillon gardé dont la résolution ou le format n'existe plus revient à 720p et 16:9.
+- Conseil sur les passants : une ampoule à droite du texte ouvre une bulle. Rien ne s'affiche sans la demander. La bulle dit ce qui a été mesuré (« solo », 2 images sur 3), sans promettre plus, et n'a aucun bouton : l'interface ne modifie jamais le texte écrit par Lucas.
+
+**Temps annoncé** sur Générer : nombre d'images × temps par image (`model.seconds[résolution][format]`), plus le chargement du modèle seulement s'il n'est pas chargé. Il suit l'état de la carte en direct.
 
 ## Variables
 

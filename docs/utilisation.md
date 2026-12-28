@@ -68,6 +68,7 @@ En vue Grille, la barre du bas tient sur une ligne. Clique dessus pour l'ouvrir.
 - Écris en anglais : le modèle d'images, Anima, suit mal le français. Un message te prévient si le texte semble être en français.
 - Dis le cadrage, le personnage, l'action, le décor et la lumière.
 - 4000 caractères au plus.
+- Des passants non demandés ? Pour une image avec un seul personnage, ajoute « solo » au début de la description. Cela retire souvent les passants, sans garantie : 2 images sur 3 lors de nos essais. L'ampoule à droite du texte rappelle ce conseil ; elle n'écrit jamais à ta place.
 - La gomme (**Vider la barre**) efface le texte et la graine.
 
 ### Citer un personnage avec @
@@ -80,20 +81,37 @@ AnimeForge remplace l'étiquette par la description du personnage, toujours mot 
 
 ### Choisir les réglages
 
-Le bouton qui affiche la taille, comme `1248×720 · 16:9 · 4`, ouvre les réglages. Sur téléphone, il affiche seulement `16:9 · 4`.
+Le bouton qui affiche la taille, comme `1248×720 · 16:9 · 4`, ouvre les réglages. Sur téléphone, il affiche la résolution à la place de la taille : `720p · 16:9 · 4`.
 
 | Réglage | Choix |
 |---|---|
-| **Résolution** | 480p, plus rapide, ou 720p |
-| **Format** | 16:9, 9:16, 1:1, 4:3, 3:4, 3:2, 2:3, 21:9 |
+| **Résolution** | 480p, 720p (au départ) ou 1080p |
+| **Format** | 16:9, 9:16, 1:1, 4:3, 3:4, 3:2, 2:3, 21:9 ; la taille exacte est écrite sous chaque format |
 | **Nombre de résultats** | 1 à 4 images par demande |
 | **Graine et réglages avancés** | la graine, ou « Au hasard » si le champ est vide |
+
+Taille de l'image et temps de calcul d'une image, modèle déjà chargé :
+
+| Format | 480p | 720p | 1080p |
+|---|---|---|---|
+| 16:9 | 832×480, 1,6 s | 1248×720, 3,6 s | 1920×1080, 9,0 s |
+| 9:16 | 480×832, 1,6 s | 720×1248, 3,6 s | 1080×1920, 9,0 s |
+| 1:1 | 640×640, 1,6 s | 944×944, 3,6 s | 1080×1080, 4,9 s |
+| 4:3 | 736×544, 1,6 s | 1088×816, 3,6 s | 1440×1080, 6,5 s |
+| 3:4 | 544×736, 1,6 s | 816×1088, 3,6 s | 1080×1440, 6,5 s |
+| 3:2 | 768×512, 1,6 s | 1152×768, 3,6 s | 1620×1080, 7,6 s |
+| 2:3 | 512×768, 1,6 s | 768×1152, 3,6 s | 1080×1620, 7,6 s |
+| 21:9 | 960×416, 1,6 s | 1456×624, 3,6 s | 2310×990, 10,2 s |
+
+- La 1080p est dessinée directement à cette taille, pas agrandie après coup. Elle demande plus de mémoire à la carte graphique : si la mémoire manque, l'échec dit quelle résolution choisir.
+- La résolution choisie est gardée pour la prochaine fois. **Modifier** et **Réutiliser** reprennent celle de l'image.
+- Changer de résolution change aussi le dessin, même avec la même graine.
 
 La **graine** est le nombre de départ du dessin. Même texte, mêmes réglages et même graine redonnent la même image. Si tu demandes plusieurs images, les suivantes prennent les graines d'après.
 
 ### Lancer
 
-Clique sur **Générer**, ou fais Ctrl+Entrée dans le texte. Le temps affiché sur le bouton est une estimation pour cette demande. Il compte le chargement du modèle si nécessaire, mais pas les demandes déjà en attente. Les mesures sont dans [mesures.md](mesures.md).
+Clique sur **Générer**, ou fais Ctrl+Entrée dans le texte. Le temps affiché sur le bouton est une estimation pour cette demande. Il suit la résolution, le format et le nombre d'images. Il compte le chargement du modèle si nécessaire, mais pas les demandes déjà en attente. Les mesures sont dans [mesures.md](mesures.md).
 
 ## Films
 

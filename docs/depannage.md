@@ -41,12 +41,14 @@ Une panne générale (carte perdue, ComfyUI arrêté, disque plein, surchauffe) 
 | Message | Cause | Solution |
 |---|---|---|
 | « La carte graphique est occupée par un autre programme (… libres). La file attend et réessaie. » | pas assez de mémoire libre sur la carte | arrêter l'autre programme (container Ollama, par exemple) ; la file repart seule, sans rien à relancer |
+| « Cette image demande … de mémoire graphique, mais un autre programme en prend : … sont libres. La file attend et réessaie ; pour la débloquer, annule cette image et recrée-la en 720p. » | image en 1080p, pas assez de mémoire libre, mais assez pour une 720p | arrêter l'autre programme (la file repart seule), ou annuler l'image et la recréer en 720p |
+| « Cette image demande … de mémoire graphique, mais un autre programme en prend : … sont libres. La file attend et réessaie. » | image en 1080p, et pas assez de place même pour une 720p (ou place libre illisible) | arrêter l'autre programme ; la file repart seule |
 | « Un autre rendu AnimeForge utilise la carte graphique. La file attend et réessaie. » | `demo` ou un script de mesure tient la carte | attendre : la file repart seule |
 | « La carte graphique manque de place (…). Redémarre le service… » | un modèle d'AnimeForge ne rend pas la carte, ou n'y tient pas | `sudo systemctl restart animeforge-web`, puis « Relancer la file » |
 | « Le modèle ne se charge pas… » ou « Qwen4 ne démarre pas… » | modèle ou moteur en panne | `journalctl -u animeforge-web`, corriger, puis « Relancer la file » |
 | « Le moteur d'images est arrêté. Lance « sudo systemctl restart comfyui » dans le container, puis clique sur « Relancer la file ». » | ComfyUI ne répond pas | la commande du message |
 | « La carte graphique ne répond plus. Redémarre le container, puis clique sur « Relancer la file ». » ou « La carte ne répond pas. Redémarre le container. » | le pilote ne répond pas | redémarrer le container ; si cela revient, redémarrer l'hôte (non essayé) |
-| « La carte graphique a manqué de mémoire. Choisis 480p, ou réessaie. » | image trop grande pour la place libre | 480p, ou libérer la carte |
+| « La carte graphique a manqué de mémoire. Choisis 720p ou 480p, ou réessaie. » (ou « Choisis 480p… » depuis la 720p, ou « Ferme les autres programmes… » en 480p et pour un film) | image trop grande pour la place libre | une résolution plus basse, ou libérer la carte |
 | « L'image n'a pas pu être créée… », « La vidéo n'a pas pu être créée… », « Le film n'a pas pu être monté… », « Qwen4 n'a pas écrit un storyboard valable… » | deux essais (trois pour le storyboard) ont échoué | lire le journal, puis relancer le plan ou le film |
 | « L'état de cette création n'a pas pu être enregistré. Vérifie l'espace disque, puis réessaie. » | écriture de la base impossible | `df -h /srv/projects`, puis « Réessayer » |
 | « La base des projets est illisible. Vérifie l'espace disque, puis clique sur « Relancer la file ». » | base occupée ou abîmée | vérifier le disque ; base abîmée : [restaurer](sauvegarde.md) |
@@ -203,7 +205,7 @@ Après un arrêt brutal d'AnimeForge, ComfyUI continue son calcul sans surveilla
 | « ComfyUI est arrêté : … » ou « ComfyUI ne répond pas (…) : … » (testé) | service arrêté ou en démarrage | `systemctl status comfyui`, `journalctl -u comfyui -n 50`, `sudo systemctl restart comfyui` |
 | « ComfyUI n'a pas répondu en 60 s : … » | mémoire vive remplie par de grosses lectures de fichiers : un modèle se charge très lentement | attendre la fin du chargement ; éviter `download-models.py verify` en même temps ; puis relancer |
 | « workflow refusé : … », suivi d'une liste (testé) | fichier de modèle absent, ou autre version de ComfyUI | `scripts/download-models.py status`, puis `start` ; sinon `scripts/install-comfyui.sh`, sans calcul en cours (il peut redémarrer ComfyUI) |
-| « échec dans ComfyUI, … » (testé) | erreur pendant le calcul | `journalctl -u comfyui -n 50` ; avec « out of memory », prendre 480p |
+| « échec dans ComfyUI, … » (testé) | erreur pendant le calcul | `journalctl -u comfyui -n 50` ; avec « out of memory », prendre une résolution plus basse |
 | « ComfyUI garde … Go de VRAM après le déchargement » (testé) | mémoire non rendue | `sudo systemctl restart comfyui`, sans calcul en cours |
 | « ComfyUI n'a pas fini en 1800 s » | un calcul dépasse 30 minutes | lire le journal |
 | « le processus … n'est pas le ComfyUI du port 8188 : calcul refusé… » (testé) | ComfyUI lancé à la main, ou service modifié | fermer ce ComfyUI, puis `sudo systemctl restart comfyui` |
@@ -223,7 +225,7 @@ Après un arrêt brutal d'AnimeForge, ComfyUI continue son calcul sans surveilla
 
 | Message | Cause | Solution |
 |---|---|---|
-| « VRAM insuffisante pour … : … libres, … nécessaires. … » (testé) | la carte est occupée, par exemple par un autre container | libérer la carte, puis relancer (`resume` pour un film). Besoins : Anima 13,0 Go, Qwen4 20,8 Go, AniSora 21,0 Go. AnimeForge n'arrête jamais le programme d'un autre |
+| « VRAM insuffisante pour … : … libres, … nécessaires. … » (testé) | la carte est occupée, par exemple par un autre container | libérer la carte, puis relancer (`resume` pour un film). Besoins : Anima 13,0 Go jusqu'en 720p (15 à 24,3 Go en 1080p, selon le format), Qwen4 20,8 Go, AniSora 21,0 Go. AnimeForge n'arrête jamais le programme d'un autre |
 | « … ne tient plus en VRAM : … Un autre programme a pris la carte. » (testé) | un programme est arrivé après le chargement. Contrôlé pour llama-server seulement, pas pour ComfyUI | idem |
 | « VRAM illisible : … » (testé) | carte perdue, ou non transmise au container | `ls -l /dev/kfd /dev/dri`, redémarrer le container, puis vérifier l'hôte |
 | « Un rendu est déjà en cours sur cette machine. » | le site garde la carte jusqu'à 5 minutes après la dernière image | attendre. Ne pas supprimer `/var/lock/animeforge-gpu.lock` |

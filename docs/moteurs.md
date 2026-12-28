@@ -12,7 +12,7 @@ Ce qui calcule dans AnimeForge, avec quelle version, quels réglages et quelle l
 | Contrôle des images et des vidéos | Qwen4, avec son module d'image | module téléchargé, **jamais exécuté** (AF-12) |
 | Voix | Qwen3-TTS 1.7B | téléchargé, **jamais exécuté** (AF-11) |
 | Musique | ACE-Step 1.5 Turbo | téléchargé, **jamais exécuté** (AF-13) |
-| Agrandissement | SeedVR2 3B | téléchargé, **jamais exécuté** (AF-13) |
+| Agrandissement | SeedVR2 3B | téléchargé, essayé par un script **sur des images seulement**, non retenu pour elles (AF-32) ; vidéo jamais essayée (AF-13) |
 | Images intermédiaires | RIFE v4.26 | téléchargé, **jamais exécuté** (AF-13) |
 | Bruitages | MMAudio | **pas téléchargé** (AF-19) |
 | Retouche d'image | Qwen-Image-Edit-2511 | téléchargé, **essayé par des scripts seulement** (AF-15) ; aucun moteur dans l'application |
@@ -25,13 +25,16 @@ La carte a 25,75 Go. Un seul gros modèle y tient à la fois.
 
 | Moteur | Au plus haut, sur toute la carte | Libre exigé avant de charger |
 |---|---|---|
-| Anima, 1248x720 | 12,3 Go | 13,0 Go |
+| Anima, jusqu'à 1248x720 | 12,4 Go | 13,0 Go |
+| Anima, 1080p | 14,4 à 24,5 Go selon le format | 15 à 24,3 Go, avant chaque image |
 | Qwen4, contexte de 16384 tokens | 21,3 Go | 20,8 Go |
 | AniSora, 832x480, 65 images | 19,5 Go | 21,0 Go |
 | AniSora, 832x480, 81 images (5 s) | 20,2 Go | 21,0 Go |
-| Qwen3-TTS, ACE-Step, SeedVR2, RIFE | non mesuré | aucun |
+| Qwen3-TTS, ACE-Step, RIFE | non mesuré | aucun |
 
 Le chiffre de Qwen4 compte aussi ce qui occupait déjà la carte (1,08 Go lors de cette mesure).
+
+Anima est contrôlé avant chaque image, selon sa taille (`need`, dans `engines/anima.py`). Ce que ComfyUI tient déjà compte comme disponible, car il le réutilise. Un refus n'est cru qu'après 2 s : le compteur de la carte baisse un peu après ComfyUI. Chiffres par format : [AF-32](mesures.md#images-en-1080p-af-32-27-et-28122026).
 
 ### Passage d'un moteur au suivant
 
@@ -75,7 +78,7 @@ Fichier exact, taille et SHA-256 de chaque modèle : `scripts/models.json`.
 ### Anima Turbo v1.2 (images clés)
 
 - Source : `circlestone-labs/Anima`, révision `1bb9a04f43992ebb2ad28bcdb79bf14fc6ddf101`. Trois fichiers : modèle, encodeur de texte Qwen3 0.6B, VAE de Qwen-Image. 5,6 Go.
-- Réglages : 1248x720, 10 étapes, CFG 1, `euler`, `simple`. Un préfixe de style est ajouté à chaque texte.
+- Réglages : 1248x720 par défaut, 10 étapes, CFG 1, `euler`, `simple`. En 1080p, calcul au multiple de 16 supérieur, puis recadrage au centre. Un préfixe de style est ajouté à chaque texte.
 - Les textes doivent être en anglais : le français est mal suivi. Avec CFG 1, un texte négatif n'a aucun effet.
 - Limites vues : le visage, l'âge et la taille d'un personnage changent d'une image à l'autre.
 - Code : `engines/anima.py`, `workflows/anima.json`.
@@ -98,7 +101,7 @@ Fichier exact, taille et SHA-256 de chaque modèle : `scripts/models.json`.
 - Limites vues : fautes de français et répliques maladroites. Un storyboard accepté est à relire.
 - Code : `engines/qwen4.py`, `llama.py`.
 
-### Téléchargés, jamais exécutés
+### Téléchargés, sans moteur dans l'application
 
 | Modèle | Source | Révision | Taille |
 |---|---|---|---|
@@ -108,7 +111,7 @@ Fichier exact, taille et SHA-256 de chaque modèle : `scripts/models.json`.
 | ACE-Step 1.5 Turbo | `Comfy-Org/ACE-Step-1.5` | `371bb1680f8c88d8c1083f6ffb6330d3d55bff76` | 10,0 Go |
 | RIFE v4.26 | `Comfy-Org/frame_interpolation` | `aa7009be4d1471ea0bac91d6fe4d7e4b637cbbfc` | 0,02 Go |
 
-Pour ces modèles, aucun réglage n'est retenu : vitesse, VRAM et qualité sont inconnues sur cette carte. Le programme qui fera tourner Qwen3-TTS n'est pas installé.
+Pour ces modèles, aucun réglage n'est retenu. Vitesse, VRAM et qualité sont inconnues sur cette carte, sauf SeedVR2 sur des images ([AF-32](mesures.md#images-en-1080p-af-32-27-et-28122026)). Le programme qui fera tourner Qwen3-TTS n'est pas installé.
 
 ### Téléchargé, essayé par des scripts (AF-15)
 

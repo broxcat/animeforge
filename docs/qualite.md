@@ -57,14 +57,14 @@ ls tests/test_*.py | xargs -P 6 -I{} sh -c 'n=$(basename {} .py); nice .venv/bin
 - `DOSSIER_JETABLE/horloge` avance l'heure du serveur, en secondes : durée des sessions et des attentes.
 - `ANIMEFORGE_E2E_RENEW=2` : certificat vérifié toutes les 2 s au lieu de chaque jour.
 - Sans `ANIMEFORGE_E2E`, `.venv/bin/pytest` ignore ces tests.
-- `DOSSIER_JETABLE/mode` provoque les pannes : `fast`, `slow`, `hold`, `comfy`, `vram`, `lost`, `error`, `burn` (111 °C à chaque calcul).
+- `DOSSIER_JETABLE/mode` provoque les pannes : `fast`, `slow`, `hold`, `sourd` (comme `hold`, mais l'annulation n'est vue qu'au changement de mode), `comfy`, `vram`, `vram-ours` (place tenue par nos moteurs), `oom` (mémoire épuisée pendant le calcul), `lost`, `error`, `burn` (111 °C à chaque calcul).
 - Un mode peut viser une étape ou un plan : `hold:video`, `error:image:p2`. Ailleurs, le moteur va vite (`flash`).
 - `DOSSIER_JETABLE/calculs.jsonl` : chaque chargement et chaque calcul des moteurs, avec processus, graine, texte et VRAM. `films.faults` y cherche deux modèles ou deux processus à la fois, une VRAM non rendue, un calcul refait ; `test_films_outils.py` prouve qu'il les trouve.
 - `DOSSIER_JETABLE/plans` : nombre de plans du storyboard simulé (`5`, `10 long`) ; `long` porte les textes près des limites du schéma.
 - `ANIMEFORGE_E2E_FAUTIFS=DOSSIER` : une vidéo à la cadence irrégulière y est gardée ; le message donne les écarts, l'empreinte reçue et celle du disque.
 - `ANIMEFORGE_E2E_CAPTURES=DOSSIER` avec `test_films_longs.py` : une capture par état et par largeur, à regarder une par une.
 - `DOSSIER_JETABLE/comfyui` : adresse d'un faux ComfyUI, sur lequel tourne la vraie reprise de la carte au démarrage. Le port 8188 est refusé.
-- `DOSSIER_JETABLE/externe` : octets pris par un programme extérieur. `ANIMEFORGE_E2E_RETRY=1` : nouvel essai après 1 s, au lieu de 30.
+- `DOSSIER_JETABLE/externe` : octets pris par un programme extérieur. La vraie règle d'Anima selon la taille (`need`) est appliquée à la carte simulée : au-delà d'environ 0,85 Go, un 1080p 21:9 attend. `ANIMEFORGE_E2E_RETRY=1` : nouvel essai après 1 s, au lieu de 30.
 - `DOSSIER_JETABLE/tue` : le serveur se tue net pendant un film, à l'étape écrite (`load video`, `milieu image p2`, `apres video p2`, `montage`).
 - `.venv/bin/python tests/e2e/terminal_essai.py DOSSIER_JETABLE resume PROJET` : la commande `animeforge`, avec les moteurs simulés de l'instance. Ne jamais lancer la vraie commande sur un film d'essai : service arrêté, elle chargerait les vrais modèles.
 - `DOSSIER_JETABLE/chaleur` : point chaud lu par la vraie protection thermique ; un faux processus peut être tué, `coupes.txt` le note.
@@ -92,6 +92,7 @@ ls tests/test_*.py | xargs -P 6 -I{} sh -c 'n=$(basename {} .py); nice .venv/bin
 - [ ] Grille, liste, vue agrandie, favori, téléchargement, variante, même graine.
 - [ ] Téléchargement, d'une image et de plusieurs : une seule demande, rien d'ajouté à la page, flux direct intact, aucun `zip-*` restant dans `media/`.
 - [ ] Temps annoncé : chargement compté seulement si le modèle n'est pas chargé, puis recompté après son déchargement.
+- [ ] Résolutions : les 24 tailles et temps à trois largeurs, puis en 1080p créer, recharger, refaire, varier, Modifier, Réutiliser, ZIP ; ancien brouillon ; conseil au clavier et au toucher (`test_resolutions.py`).
 - [ ] Projets : créer, renommer, déplacer une image, supprimer.
 - [ ] Ressources : chaque onglet, recherche, filtres, sélection multiple, import.
 - [ ] Personnages : créer, citer avec @, modifier, supprimer.
@@ -104,6 +105,9 @@ ls tests/test_*.py | xargs -P 6 -I{} sh -c 'n=$(basename {} .py); nice .venv/bin
 - [ ] Disque plein (petit système de fichiers d'essai) : message clair, rien ne reste bloqué.
 - [ ] ComfyUI injoignable (adresse d'essai) : message clair, « Réessayer » aboutit ensuite.
 - [ ] VRAM prise ou verrou de la carte pris : message clair, « Réessayer » aboutit ensuite.
+- [ ] Annuler à chaque moment (`test_annulation.py`) : en attente de la carte, pendant un essai, à la dernière seconde, pendant une panne générale ; image seule, plusieurs images, film. Ni phrase, ni ligne, ni fichier qui reste ; la suite part sans attendre 30 s ; une panne générale garde la file arrêtée.
+  Défaut mineur connu, présent avant AF-32 : `cancel_one` annonce l'image après avoir rendu le verrou. Si le calcul finit dans les mêmes millisecondes, une tuile « En attente » reste affichée jusqu'au rechargement. La base et les fichiers sont justes.
+- [ ] Place insuffisante pour une grande image, avec et sans programme extérieur : le message dit ce qui manque et comment s'en sortir ; annuler libère la file (`test_resolutions.py`).
 - [ ] Carte trop chaude, avec de faux capteurs : pause, coupure, trois coupures de suite, annulation et arrêt du service pendant l'attente (`tests/e2e/test_thermique.py`).
 - [ ] Protection thermique : relevé bloqué puis débloqué, capteurs muets, 109 °C atteint avant que le moteur soit lancé, jamais un autre processus tué.
 - [ ] Renouvellement du certificat raté : l'ancien reste servi, alerte dans l'app et dans le journal.
@@ -147,7 +151,7 @@ ls tests/test_*.py | xargs -P 6 -I{} sh -c 'n=$(basename {} .py); nice .venv/bin
 ## 7. Moteurs, si le lot les touche
 
 - [ ] Temps, pic de VRAM et mémoire débordée mesurés et notés dans `docs/mesures.md`.
-- [ ] Même graine, même fichier.
+- [ ] Même graine, même fichier. Calculer une autre image entre les deux : sinon ComfyUI rend son résultat gardé, en moins d'une seconde, et rien n'est prouvé.
 - [ ] Résultats regardés : visage, mains, couleurs, scintillement, son.
 - [ ] VRAM rendue après déchargement.
 - [ ] Script de mesure : avec de faux capteurs au-dessus de la limite de puissance exigée, chaque point d'entrée refuse de calculer, y compris le script lancé directement, et si la limite change pendant l'attente de la file du site.

@@ -48,7 +48,7 @@ Dans cet ordre, les contrôles passent avant le 404 : une adresse inconnue sous 
 
 ## Objets
 
-**Modèle** (dans `GET /api/studio`) : `id`, `name`, `kind`, `available` ; pour un modèle disponible, aussi `references`, `languages`, `seconds` (par résolution) et `load_seconds`. `sizes` donne `[largeur, hauteur]` par résolution (`480p`, `720p`) et par format.
+**Modèle** (dans `GET /api/studio`) : `id`, `name`, `kind`, `available` ; pour un modèle disponible, aussi `references`, `languages`, `seconds` et `load_seconds`. `sizes` donne `[largeur, hauteur]` par résolution (`480p`, `720p`, `1080p`) et par format (voir [Résolutions](#résolutions-des-images)). `seconds` a la même forme, `{résolution: {format: secondes}}` : le temps mesuré d'une image, modèle chargé. `load_seconds` s'ajoute au premier calcul.
 
 **Échec** (`failures`) : `project`, `shot`, `step`, `error`. **Prise** (`takes`) : `id`, `project`, `step`, `shot`, `part`, `number`, `path`, `prompt`, `seed`, `model`, `seconds`, `score`, `cause`, `source`, `active`, `created`. `path` est relatif au dossier du projet et n'est jamais renvoyé au serveur.
 
@@ -59,6 +59,28 @@ Dans cet ordre, les contrôles passent avant le 404 : une adresse inconnue sous 
 **Personnage** : `id`, `name`, `description`, `portrait` (identifiant d'un média ou `null`), et `created` sauf dans la réponse à une modification. Dans un texte, il est cité par `@[Nom](perso:identifiant)` ; le serveur le remplace par sa description, mot pour mot.
 
 **Carte graphique** : `used` et `total` en Go (`null` si elle ne répond pas), `loaded` (modèle chargé), `working` (image ou film en cours de calcul), `external` (rendu lancé dans le terminal), `short` (un autre programme occupe la carte).
+
+## Résolutions des images
+
+`720p` par défaut. Une résolution ou un format inconnu rend 422 : « Ce modèle ou ce format n'est pas disponible. »
+
+| Format | 480p | 720p | 1080p | Secondes en 1080p |
+|---|---|---|---|---|
+| `16:9` | 832x480 | 1248x720 | 1920x1080 | 9,0 |
+| `9:16` | 480x832 | 720x1248 | 1080x1920 | 9,0 |
+| `1:1` | 640x640 | 944x944 | 1080x1080 | 4,9 |
+| `4:3` | 736x544 | 1088x816 | 1440x1080 | 6,5 |
+| `3:4` | 544x736 | 816x1088 | 1080x1440 | 6,5 |
+| `3:2` | 768x512 | 1152x768 | 1620x1080 | 7,6 |
+| `2:3` | 512x768 | 768x1152 | 1080x1620 | 7,6 |
+| `21:9` | 960x416 | 1456x624 | 2310x990 | 10,2 |
+
+En 480p une image prend 1,6 s et en 720p 3,6 s, quel que soit le format.
+
+- Ces tailles sont les tailles **livrées** : `width` et `height` du média, et taille du fichier. En 1080p, quand un côté n'est pas un multiple de 16, le moteur calcule un peu plus grand puis recadre au centre, sans étirer.
+- La 1080p est calculée directement, sans agrandissement après coup. Elle demande plus de mémoire graphique (jusqu'à toute la carte en 21:9) ; la place est contrôlée avant chaque image.
+- Mémoire insuffisante pendant le calcul : la création échoue avec « La carte graphique a manqué de mémoire. » suivi de ce qu'il faut choisir (720p ou 480p depuis la 1080p, 480p depuis la 720p).
+- Les images clés des films restent en 1248x720.
 
 ## Routes
 
@@ -113,7 +135,7 @@ Pages de l'interface servies sans session (AF-10 ajoute `/films` et `/films/{id}
 
 ## Films (AF-10)
 
-Un film est un projet : même identifiant. Étapes : storyboard, images clés, vidéos, film. Muet, 832x480, 16 images/s constantes. Voix, musique et 1080p viendront avec AF-11 et AF-13.
+Un film est un projet : même identifiant. Étapes : storyboard, images clés, vidéos, film. Muet, 832x480, 16 images/s constantes. Voix, musique et film en 1080p viendront avec AF-11 et AF-13.
 
 ### Parcours
 
@@ -201,7 +223,7 @@ Une seule file pour les films et les images de la page Générer, pour le site e
 - **Un calcul à la fois**, une prise par calcul. La demande commencée finit son étape avant qu'une autre prenne son tour (tous les plans d'une étape avant de changer de modèle) : un changement d'ordre vaut à la fin de l'étape en cours.
 - **Pause** (globale ou d'un film) : le calcul en cours finit (une vidéo de 5 s : environ 7 minutes, 9 pour la première), puis rien de nouveau ; en pause globale le modèle est déchargé. Pause et ordre survivent à un redémarrage. **Annuler** arrête le calcul en cours.
 - **Arrêt du service, même brutal** : rien de fini n'est perdu ni refait ; le calcul coupé recommence avec la même graine. Au démarrage, avant tout (même file vide, en pause ou arrêtée), un calcul resté dans ComfyUI est arrêté ; seulement s'il vient d'AnimeForge.
-- **Carte prise par un autre programme** : rien n'échoue. `waiting` porte la phrase (« La carte graphique est occupée par un autre programme. La file attend et réessaie. ») et la file réessaie toutes les 30 s.
+- **Carte prise par un autre programme** : rien n'échoue. `waiting` porte la phrase (« La carte graphique est occupée par un autre programme (… libres). La file attend et réessaie. ») et la file réessaie toutes les 30 s. Pour une image en 1080p, la phrase est : « Cette image demande … de mémoire graphique, mais un autre programme en prend : … sont libres. La file attend et réessaie ; pour la débloquer, annule cette image et recrée-la en 720p. » La fin, depuis « ; pour la débloquer », n'est là que si une 720p tiendrait dans la place libre ; si la place libre est illisible, « : … sont libres » disparaît aussi. Annuler ou supprimer ce qui attend la carte, même pendant un nouvel essai, efface `waiting` et la file passe à la suite.
 - **Panne générale** (ComfyUI arrêté, carte perdue, surchauffe, disque plein, modèle qui ne se charge pas) : la file s'arrête, `error` dit quoi faire, rien n'est mis en échec ; `PATCH /api/queue {"paused": false}` reprend.
 
 ### Événements ajoutés

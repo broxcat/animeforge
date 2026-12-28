@@ -7,6 +7,7 @@ Tout ce qui a été mesuré sur la carte, avec les commandes et les preuves. Ré
 | Calcul | Temps | VRAM de la carte au plus haut |
 |---|---|---|
 | Une image Anima, 1248x720 | environ 3,5 s ; première image 8 à 21 s, chargement compris | 12,3 Go |
+| Une image Anima, 1920x1080, à 272 W | 8,5 à 9 s ; première image 24 à 26 s, chargement compris | 22,4 Go |
 | Une vidéo AniSora de 4 s, 832x480 | 290 s de médiane ; 365 s pour la première | 19,5 Go |
 | Un storyboard Qwen4, commande entière | 49 à 100 s | 21,3 Go |
 
@@ -14,7 +15,7 @@ Tout ce qui a été mesuré sur la carte, avec les commandes et les preuves. Ré
 - **Même graine, même fichier** : vérifié à l'octet pour Anima et AniSora.
 - **Chaleur** : point chaud à 107 °C au plus pendant les 20 plans du banc, sans pause ni coupure.
 - **Qualité** : des défauts restent à chaque étape. Ils sont décrits dans chaque section.
-- **Jamais mesurés** : voix, musique, bruitages, agrandissement, et interpolation.
+- **Jamais mesurés** : voix, musique, bruitages, agrandissement d'une vidéo, et interpolation.
 
 Conditions communes, sauf mention contraire : RX 7900 XTX, ComfyUI v0.50.0, PyTorch 2.14.1 pour ROCm 7.2, llama.cpp b13708. Limite de puissance de la carte : 303 W, sauf dans les sections qui disent 272 W. Les chemins sous `/srv/projects` désignent les preuves gardées sur la machine, hors du dépôt.
 
@@ -35,6 +36,7 @@ Conditions communes, sauf mention contraire : RX 7900 XTX, ComfyUI v0.50.0, PyTo
 - [Durée d'un plan : 2, 4 et 5 s (AF-10, 26/12/2026)](#durée-dun-plan--2-4-et-5-s-af-10-26122026)
 - [Reprise d'un vrai rendu coupé (AF-10, 26/12/2026)](#reprise-dun-vrai-rendu-coupé-af-10-26122026)
 - [Mouvement, teint et découpes automatiques (AF-15 étape 1, 27/12/2026)](#mouvement-teint-et-découpes-automatiques-af-15-étape-1-27122026)
+- [Images en 1080p (AF-32, 27 et 28/12/2026)](#images-en-1080p-af-32-27-et-28122026)
 
 ## llama-server avec Vulkan (AF-04, 25/12/2026)
 
@@ -80,7 +82,7 @@ Même modèle et mêmes réglages, une image à la fois, modèle déjà chargé 
 | 1536x864 | 5,0 s | 15,3 Go |
 | 1536x1536 | 9,2 s | 24,8 Go |
 
-- L'interface propose les surfaces de 832x480 (« 480p ») et de 1248x720 (« 720p »). Au-delà, le besoin annoncé de 13 Go ne suffit plus.
+- L'interface propose les surfaces de 832x480 (« 480p ») et de 1248x720 (« 720p »). Au-delà, le besoin annoncé de 13 Go ne suffit plus. Le 1080p a été ajouté depuis, avec un besoin selon la taille : [AF-32](#images-en-1080p-af-32-27-et-28122026).
 - Temps annoncé sur le bouton Générer : 1,7 ou 3,4 s par image, plus 6 s si Anima n'est pas chargé. Essais réels de 4 images en 720p dans le navigateur : 14,3 s modèle chargé (13,6 annoncées), 20,8 s chargement compris (19,6 annoncées).
 - Français : 3 textes traduits mot à mot, même graine. En anglais, les éléments demandés sont là. En français, presque tout est perdu (écharpe, pluie, pêcheur, chat, couleur des cheveux). La fiche du modèle ne dit rien des langues.
 
@@ -609,3 +611,77 @@ Causes et limites :
 ### Panne de ComfyUI
 
 Première erreur à 17:28:45.704 UTC le 27/12, pendant la mise au point : « illegal memory access » (`hipErrorIllegalAddress`), pendant l'encodage de nos images de référence, au chargement du VAE sur la carte. Aucun manque de mémoire vive. Les avertissements « allocation failed with OOM » sont habituels (186 depuis le 20 décembre) et n'arrêtent pas les calculs. **Cause : inconnue.** Le processus restait en vie, mais `system_stats` répondait 500. Service redémarré à 18:41 UTC avec l'accord de Lucas ; le calcul de contrôle qui a suivi a réussi (une image, 81 s, 93 °C, 25,2 Go).
+
+## Images en 1080p (AF-32, 27 et 28/12/2026)
+
+Limite 272 W, même graine et même texte pour chaque méthode. Preuves : `/srv/projects/af32-essai`. Commande : `.venv/bin/python scripts/essai-1080p.py DOSSIER ÉTAPE`.
+
+### Trois méthodes
+
+| Méthode | Temps par image, modèle chargé | Première image, modèle relu sur le disque | VRAM au plus haut |
+|---|---|---|---|
+| a. 1248x720, comme avant | 3,6 s | 19 à 21 s | 12,4 Go |
+| **b. calcul direct en 1920x1088, recadré en 1920x1080** | 8,5 s | 24 à 26 s | 22,4 Go |
+| c. image a agrandie par SeedVR2 3B | 5,9 s, plus l'image a | 19 à 22 s, plus l'image a | 25,7 Go |
+
+Rien de débordé en RAM, aucune pause thermique, 102 °C au plus au point chaud. SeedVR2 remplit la carte.
+
+**Décision de Lucas : b.** SeedVR2 n'est pas retenu pour les images.
+
+### Notes à l'aveugle
+
+qualite a noté 46 images sans connaître la méthode (`qualite/notes.md`). Images avec un défaut, grave ou mineur :
+
+| Critère | a, 20 images | b, 20 images | c, 6 images |
+|---|---|---|---|
+| Visage | 2 mineurs | 2 mineurs | 1 mineur |
+| Mains | 4 mineurs | 3 mineurs | 0 |
+| Netteté | 9 mineurs | 3 mineurs | 4 mineurs |
+| Respect de la description | 2 graves, 4 mineurs | 2 graves, 2 mineurs | 1 mineur |
+| Personne en plus | 1 | 4 | 1 |
+
+- b est plus net. Il ajoute plus souvent des passants ou des silhouettes au fond. Lucas a jugé que ces figurants et reflets ne sont pas des doubles du personnage : aucun double certain sur les 46 images.
+- c efface les taches de rousseur et déforme des boucles d'oreilles quand le visage est moyen ou petit.
+- Limites : c n'a que 6 images, et les deux passages de notation ne sont pas indépendants.
+
+### Temps et mémoire par format
+
+La taille livrée est recadrée au centre d'un calcul au multiple de 16 supérieur.
+
+| Format | Livré | Calculé | Temps, modèle chargé | VRAM au plus haut | Libre exigé |
+|---|---|---|---|---|---|
+| 1:1 | 1080x1080 | 1088x1088 | 4,6 à 4,8 s | 14,4 Go | 15 Go |
+| 4:3, 3:4 | 1440x1080 | 1440x1088 | 6,0 à 6,3 s | 17,6 Go | 18 Go |
+| 3:2, 2:3 | 1620x1080 | 1632x1088 | 7,0 à 7,3 s | 19,4 Go | 20 Go |
+| 16:9, 9:16 | 1920x1080 | 1920x1088 | 8,5 à 8,7 s | 22,4 Go | 23 Go |
+| 21:9 | 2310x990 | 2320x992 | 9,6 s | 24,5 Go | 24,3 Go |
+
+- Le 21:9 occupe presque toute la carte. Le pic compte toute la carte, dont environ 0,3 Go de fond : l'image demande donc environ 24,2 Go. Il reste moins de 1 Go de marge au repos : un petit programme extérieur suffit à le faire attendre.
+- Un carré calculé juste après un autre format montre 17,2 Go : ComfyUI garde alors de la mémoire du calcul d'avant.
+
+### Le moteur du site (28/12/2026)
+
+`AnimaEngine` à la suite : une 720p, les huit formats 1080p, une 720p (`moteur-final/`). Les 10 fichiers sont identiques à l'octet à ceux de l'essai, et de la taille annoncée. Recadrage et contrôle compris : 4,9 s en 1:1, 6,3 à 6,5 s en 4:3 et 3:4, 7,4 à 7,6 s en 3:2 et 2:3, 9,0 s en 16:9 et 9:16, 10,2 s en 21:9. Une seule image par format. 24,3 Go au plus, rien de débordé, 102 °C au plus.
+
+**Faux manque de VRAM, vu puis corrigé.** Au premier lancement, la grande image a été refusée juste après la petite : ComfyUI venait de rendre 6 Go, mais le compteur de la carte les montrait encore, et ils passaient pour un programme extérieur. Mesuré : le compteur se corrige en 0,1 à 0,5 s. Un refus n'est donc cru qu'après 2 s.
+
+### Figurants
+
+Même graine, un seul changement au texte. Planche : `decision/figurants-avant-apres.png`.
+
+| Image | Changement | Résultat |
+|---|---|---|
+| Portrait, graine 3212 | « solo » ajouté au début | les deux passants ont disparu |
+| Portrait, graine 3213 | « solo » ajouté au début | le couple a disparu ; reste une petite forme sombre et floue près du bateau, peut-être une personne |
+| Rue verticale, graine 3271 | « solo » ajouté au début | **sans effet** : les silhouettes des deux vitrines sont les mêmes |
+| Restaurant, graine 3231 | non essayé | deux personnages voulus : « solo » ne convient pas |
+| Décor, graines 3251 à 3253 | « no humans » **retiré** | personne avec ou sans : ces images ne montrent pas qu'il serve |
+
+- Le visage, la tenue et la lumière restent très proches ; le décor, les plis et les cheveux changent un peu. Dans la rue, la main monte et le parapluie change. Aucun dégât nouveau vu.
+- Trois images ne prouvent pas une règle : « solo » a retiré les passants de deux promenades, pas les reflets d'une vitrine.
+
+### Départ d'une vidéo
+
+Le nœud `WanImageToVideo` de ComfyUI v0.50.0 recadre l'image au centre, puis la réduit (`common_upscale(..., "bilinear", "center")`). Vérifié avec ce nœud, sur le processeur, sans modèle : un disque de 240 pixels attendus en mesure 240x240 depuis 1920x1080 et 2310x990, et 241x241 depuis 1248x720. Rien n'est étiré. Un 21:9 perd environ 26 % de sa largeur.
+
+Défaut possible : cette réduction ne lisse pas. Sur un portrait 1920x1080 réduit en 832x480, les traits fins sont un peu plus crénelés qu'avec une réduction Lanczos (écart moyen de 1,0 sur 255, contre 0,55 depuis du 720p). Effet sur une vidéo : non mesuré. Les films gardent leurs images clés en 1248x720.

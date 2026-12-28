@@ -2,7 +2,7 @@
 
 Un studio d'animation anime qui tourne entièrement sur ta machine, pour un usage privé. Le but : partir d'une idée et arriver à une courte scène animée, avec voix et musique, sans aucun service en ligne pendant le calcul.
 
-Le projet est en construction. Aujourd'hui, il crée de vraies images et de vraies scènes muettes de quelques plans. Voix, musique et 1080p viendront ensuite.
+Le projet est en construction. Aujourd'hui, il crée de vraies images et de vraies scènes muettes de quelques plans. Voix, musique et vidéos en 1080p viendront ensuite.
 
 ![L'Accueil de l'interface](docs/captures/accueil-1440.webp)
 
@@ -16,14 +16,15 @@ Le projet est en construction. Aujourd'hui, il crée de vraies images et de vrai
 
 | Fonction | État |
 |---|---|
-| Images anime depuis un texte (Anima) | **Marche**, dans l'interface web |
+| Images anime depuis un texte (Anima) | **Marche**, dans l'interface web, en 480p, 720p ou 1080p et en 8 formats |
 | Projets, bibliothèque, personnages, favoris, téléchargement | **Marche**, dans l'interface web |
 | Suppression automatique des anciennes créations | **Livrée désactivée** : à activer dans les Réglages après avoir vu la liste |
 | Compte, HTTPS, protection contre la chaleur | **Marche** |
 | Scène muette depuis une idée (Qwen4, Anima, AniSora) | **Marche**, dans l'écran Films. Tu valides le storyboard, puis choisis une image sur trois par plan. En 832x480. Personnages et objets changent encore d'un plan à l'autre |
 | File commune, pause, reprise après une coupure | **Marche**, éprouvé en coupant un vrai rendu |
 | Film avec voix et musique (`demo`) | **Factice** : moteurs simulés, pour éprouver la chaîne complète |
-| Voix, musique, agrandissement en 1080p | Pas encore. Modèles téléchargés, jamais exécutés |
+| Voix, musique | Pas encore. Modèles téléchargés, jamais exécutés |
+| Agrandissement (vidéos en 1080p, 2K, 4K) | Pas encore. SeedVR2 essayé sur des images seulement (AF-32), jamais sur une vidéo |
 | Bruitages | Pas encore. Modèle choisi, pas téléchargé |
 | Retouche d'image, planches de référence | À l'essai (AF-15), par scripts seulement. Pas dans l'application |
 | Vidéo seule, Timeline, Canvas et Agent dans l'interface | Pas encore : grisés « À venir » |

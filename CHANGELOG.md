@@ -2,6 +2,15 @@
 
 Une entrée par carte Trello, la plus récente en haut. Le détail est dans les commits (`git log --grep AF-09`), les chiffres dans [docs/mesures.md](docs/mesures.md).
 
+## AF-32 · Images en 1080p (28/12/2026)
+
+- Page Image : 480p, 720p (par défaut) ou **1080p**, pour les 8 formats. La vraie taille et le temps estimé sont affichés avant de lancer.
+- Calcul direct par Anima au multiple de 16 supérieur, puis recadrage : rien n'est étiré. Environ 9 s par image en 16:9, contre 3,6 s en 720p.
+- Choisi par Lucas après un essai noté à l'aveugle contre le 720p et l'agrandissement par SeedVR2.
+- La place sur la carte est contrôlée avant chaque image, selon sa taille. En 21:9, le 1080p occupe presque toute la carte.
+- Conseil dans la barre : « solo » peut retirer les passants non demandés, sans garantie.
+- Images clés des films inchangées, en 1248x720. Vidéos en 1080p, 2K et 4K : pas encore.
+
 ## AF-10 · D'une idée à une scène muette (26/12/2026)
 
 - Nouvel écran **Films** : idée, storyboard, images clés, vidéos, film. Le film s'arrête après le storyboard, puis pour choisir une image sur trois par plan. « Sans arrêt » pour la nuit.

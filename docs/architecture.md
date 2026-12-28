@@ -124,7 +124,7 @@ Chaque rôle a une interface Python (charger, produire, décharger) et deux vers
 
 - `comfy.py` parle à l'API de ComfyUI : contrôle du workflow, exécution, récupération du fichier, déchargement. `engines/anima.py` est le moteur ; son workflow est `workflows/anima.json`.
 - Avant tout chargement, chaque nœud, entrée et fichier de modèle est comparé à `/object_info`. Une différence est refusée avec sa liste.
-- Pour un film : images en 1248x720, au même format que la vidéo (832x480), qui les réduira. L'interface propose 480p et 720p, dans 8 formats.
+- Pour un film : images en 1248x720, au même format que la vidéo (832x480), qui les réduira. L'interface propose 480p, 720p et 1080p, dans 8 formats. En 1080p, le moteur calcule au multiple de 16 supérieur, puis recadre au centre (AF-32).
 - Un préfixe de style est ajouté à chaque prompt. Avec CFG 1, un prompt négatif n'a aucun effet.
 - Mesures : `docs/mesures.md`, à refaire avec `scripts/check-anima.py`.
 - Anima ne prend que du texte, et suit mal le français : les prompts sont à écrire en anglais.
