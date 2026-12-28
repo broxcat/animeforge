@@ -16,16 +16,16 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from animeforge import thermal
+from animeforge import catalog, thermal
 from animeforge.api import create_app
 from animeforge.certs import Certificates
 from animeforge.comfy import ComfyDown
 from animeforge.db import Database
-from animeforge.engines.base import Cancelled, Overheated
+from animeforge.engines.base import Cancelled, GpuLost, Overheated
 from animeforge.engines.fake import FakeImage
 from animeforge.gpu import GpuArbiter
 from animeforge.studio import DEFAULT_PROJECT, explain
-from animeforge.vram import VramShortage
+from animeforge.vram import Vram, VramShortage
 
 USER, SECRET = "testeur", "un mot de passe d'essai"
 URL = "https://192.168.0.128:8443"
@@ -275,6 +275,92 @@ def test_card_taken_by_another_program_is_waited_for_not_failed(client, engine, 
     assert client.get("/api/queue").json()["waiting"] is None
 
 
+def waiting_phrase(client) -> str:
+    for _ in range(500):
+        if said := client.get("/api/queue").json()["waiting"]:
+            return said
+        time.sleep(0.01)
+    raise AssertionError(client.get("/api/queue").json())
+
+
+def test_a_waiting_1080p_image_says_what_it_needs_and_cancelling_it_frees_the_queue(client, engine, settings, monkeypatch):
+    object.__setattr__(settings, "busy_retry", 600)  # seule l'annulation peut faire repartir la file
+    monkeypatch.setattr("animeforge.studio.read_vram", lambda: Vram(25_750_000_000, 1_480_000_000))
+    engine.error = VramShortage("x")
+    client.patch("/api/queue", json={"paused": True})
+    [large] = ask(client, resolution="1080p", ratio="21:9")
+    [small] = ask(client, resolution="720p")
+    client.patch("/api/queue", json={"paused": False})
+    assert waiting_phrase(client) == (
+        "Cette image demande 24,3 Go de mémoire graphique, mais un autre programme en prend : 24,2 Go sont libres. "
+        "La file attend et réessaie ; pour la débloquer, annule cette image et recrée-la en 720p.")
+    wait(client, large, "queued")
+    engine.error = None
+    assert client.post(f"/api/media/{large}/cancel").status_code == 200
+    wait(client, small, "done")
+    assert client.get("/api/queue").json()["waiting"] is None
+
+
+@pytest.mark.parametrize("used, said", [(20_650_000_000, " : 5,1 Go sont libres"), (None, "")])
+def test_a_waiting_1080p_image_does_not_promise_720p_when_it_would_not_fit(client, engine, monkeypatch, used, said):
+    def card():
+        if used is None:
+            raise GpuLost("VRAM illisible")
+        return Vram(25_750_000_000, used)
+
+    monkeypatch.setattr("animeforge.studio.read_vram", card)
+    engine.error = VramShortage("x")
+    ask(client, resolution="1080p", ratio="21:9")
+    assert waiting_phrase(client) == (
+        f"Cette image demande 24,3 Go de mémoire graphique, mais un autre programme en prend{said}. "
+        "La file attend et réessaie.")
+
+
+@pytest.mark.parametrize("error, stops", [
+    (VramShortage("x"), False), (ComfyDown("x"), True), (RuntimeError("panne"), False)])
+@pytest.mark.parametrize("retrying", [False, True])
+def test_cancelling_during_an_attempt_that_then_fails_removes_the_image(
+        client, engine, settings, monkeypatch, error, stops, retrying):
+    object.__setattr__(settings, "busy_retry", 0.05 if retrying else 600)
+    real, tries = Engine.produce, []
+
+    def produce(self, job):
+        if job.prompt != "annulee":
+            return real(self, job)
+        tries.append(job)
+        if retrying and len(tries) == 1:
+            raise VramShortage("x")
+        self.entered.set()
+        assert self.go.wait(5)
+        raise error  # l'essai finit en erreur, jamais en Cancelled
+
+    monkeypatch.setattr(Engine, "produce", produce)
+    engine.go.clear()
+    [cancelled] = ask(client, prompt="annulee")
+    [following] = ask(client)
+    assert engine.entered.wait(5)
+    object.__setattr__(settings, "busy_retry", 600)
+    assert client.get(f"/api/media/{cancelled}").json()["status"] == "running"
+    assert client.post(f"/api/media/{cancelled}/cancel").status_code == 200
+    engine.go.set()
+    wait_gone(client, cancelled)
+    if stops:  # la panne arrête toujours la file, avec sa phrase
+        assert "systemctl restart comfyui" in stopped(client)
+        assert client.get(f"/api/media/{following}").json()["status"] == "queued"
+        client.patch("/api/queue", json={"paused": False})
+    wait(client, following, "done")
+    assert client.get("/api/queue").json()["waiting"] is None
+    assert not list(settings.media_dir.glob(f"{cancelled}*"))
+
+
+def test_the_waiting_phrase_of_720p_is_unchanged(client, engine, monkeypatch):
+    monkeypatch.setattr("animeforge.studio.read_vram", lambda: Vram(25_750_000_000, 13_750_000_000))
+    engine.error = VramShortage("x")
+    ask(client, resolution="720p")
+    assert waiting_phrase(client) == (
+        "La carte graphique est occupée par un autre programme (12,0 Go libres). La file attend et réessaie.")
+
+
 def test_creation_whose_end_was_not_saved_is_done_again_after_resume(client, app, monkeypatch):
     studio, broken = app.state.studio, [True]
     update = studio.update
@@ -345,6 +431,114 @@ def test_real_connector_reports_a_stopped_comfyui(settings, account):
 def test_bad_requests_are_refused(client, bad):
     assert client.post("/api/creations", json={"prompt": "a", **bad}).status_code == 422
     assert client.get("/api/media").json()["items"] == []
+
+
+# --- résolutions (AF-32)
+
+LARGE = {"16:9": (1920, 1080), "9:16": (1080, 1920), "1:1": (1080, 1080), "4:3": (1440, 1080), "3:4": (1080, 1440),
+         "3:2": (1620, 1080), "2:3": (1080, 1620), "21:9": (2310, 990)}
+
+
+def size(reply) -> tuple[int, int]:
+    return Image.open(io.BytesIO(reply.content)).size
+
+
+@pytest.mark.parametrize("ratio", LARGE)
+def test_1080p_is_delivered_at_the_exact_size(client, engine, ratio):
+    [ident] = ask(client, resolution="1080p", ratio=ratio)
+    item = wait(client, ident, "done")
+    assert (item["resolution"], item["width"], item["height"]) == ("1080p", *LARGE[ratio])
+    assert engine.jobs[-1].params == {"width": LARGE[ratio][0], "height": LARGE[ratio][1]}
+    assert size(client.get(f"/api/media/{ident}/file")) == LARGE[ratio]
+
+
+def test_a_1080p_image_is_redone_varied_retried_shown_and_downloaded(client, engine):
+    [ident] = ask(client, resolution="1080p", ratio="9:16", seed=5)
+    wait(client, ident, "done")
+    copies = [client.post(f"/api/media/{ident}/redo", json={"same_seed": same}).json()["items"][0]
+              for same in (True, False)]  # refaire, puis varier
+    for copy in copies:
+        assert (copy["resolution"], copy["width"], copy["height"]) == ("1080p", 1080, 1920)
+        wait(client, copy["id"], "done")
+        assert size(client.get(f"/api/media/{copy['id']}/file")) == (1080, 1920)
+    width, height = size(client.get(f"/api/media/{ident}/thumb"))
+    assert width == 640 and abs(height - 1138) <= 1
+    download = client.get(f"/api/media/{ident}/file?download=1")
+    assert "attachment" in download.headers["content-disposition"] and size(download) == (1080, 1920)
+    url = client.post("/api/media/downloads", json={"ids": [ident, copies[0]["id"]]}).json()["url"]
+    with zipfile.ZipFile(io.BytesIO(client.get(url).content)) as archive:
+        assert [Image.open(io.BytesIO(archive.read(n))).size for n in archive.namelist()] == [(1080, 1920)] * 2
+
+
+def test_a_failed_1080p_image_can_be_retried(client, engine, monkeypatch):
+    real = Engine.produce
+
+    def broken(self, job):
+        raise RuntimeError("CUDA out of memory")
+
+    monkeypatch.setattr(Engine, "produce", broken)
+    [ident] = ask(client, resolution="1080p", ratio="21:9")
+    assert wait(client, ident, "failed")["error"] == (
+        "La carte graphique a manqué de mémoire. Choisis 720p ou 480p, ou réessaie.")
+    monkeypatch.setattr(Engine, "produce", real)
+    assert client.post(f"/api/media/{ident}/retry").status_code == 200
+    wait(client, ident, "done")
+    assert size(client.get(f"/api/media/{ident}/file")) == (2310, 990)
+
+
+@pytest.mark.parametrize("resolution, kind, advice", [
+    ("1080p", "image", "Choisis 720p ou 480p, ou réessaie."), ("720p", "image", "Choisis 480p, ou réessaie."),
+    ("480p", "image", "Ferme les autres programmes qui utilisent la carte, puis réessaie."),
+    ("", "video", "Ferme les autres programmes qui utilisent la carte, puis réessaie.")])
+def test_lack_of_memory_only_suggests_a_smaller_size(resolution, kind, advice):
+    said = explain(RuntimeError("HIP out of memory"), kind, resolution)
+    assert said == (f"La carte graphique a manqué de mémoire. {advice}", False)
+
+
+def test_a_1080p_image_that_never_fits_says_to_choose_720p():
+    error = VramShortage("24,3 Go nécessaires", False)
+    assert "choisis 720p" in explain(error, resolution="1080p")[0]
+    assert "720p" not in explain(error, resolution="720p")[0]
+
+
+def test_720p_stays_the_default(client):
+    reply = client.post("/api/creations", json={"prompt": "a girl"})
+    item = reply.json()["items"][0]
+    assert (item["resolution"], item["width"], item["height"]) == ("720p", 1248, 720)
+
+
+@pytest.mark.parametrize("values", [{"resolution": "2160p"}, {"resolution": ""}, {"resolution": "1080P"}])
+def test_an_unknown_resolution_is_refused(client, values):
+    reply = client.post("/api/creations", json={"prompt": "a", **values})
+    assert (reply.status_code, reply.json()["detail"]) == (422, "Ce modèle ou ce format n'est pas disponible.")
+    assert client.get("/api/media").json()["items"] == []
+
+
+def test_every_size_has_a_time(client):
+    studio = client.get("/api/studio").json()
+    assert set(studio["sizes"]) == {"480p", "720p", "1080p"}
+    assert {res: {ratio: tuple(found) for ratio, found in ratios.items()}
+            for res, ratios in studio["sizes"].items()}["1080p"] == LARGE
+    seconds = next(m for m in studio["models"] if m["id"] == "anima-turbo-v1.2")["seconds"]
+    assert {(res, ratio) for res, ratios in seconds.items() for ratio in ratios} == \
+           {(res, ratio) for res, ratios in studio["sizes"].items() for ratio in ratios}
+    assert all(value > 0 for ratios in seconds.values() for value in ratios.values())
+    assert set(seconds["480p"].values()) == {1.6} and set(seconds["720p"].values()) == {3.6}
+    assert seconds["1080p"] == {"1:1": 4.9, "4:3": 6.5, "3:4": 6.5, "3:2": 7.6, "2:3": 7.6, "16:9": 9.0,
+                                "9:16": 9.0, "21:9": 10.2}
+    assert catalog.seconds("disparu", "720p", "16:9") == 0
+
+
+def test_the_queue_estimates_from_the_size_and_reads_old_rows(client, engine, settings):
+    client.patch("/api/queue", json={"paused": True})
+    ask(client, resolution="1080p", ratio="21:9", count=2)
+    assert [e["estimate"] for e in client.get("/api/queue").json()["entries"]] == [20]
+    old = ask(client, resolution="720p")[0]
+    with sqlite3.connect(settings.db_path) as conn:  # ligne d'une version plus ancienne, résolution non notée
+        conn.execute("UPDATE media SET resolution = '' WHERE id = ?", (old,))
+    assert [e["estimate"] for e in client.get("/api/queue").json()["entries"]] == [20, 0]
+    client.patch("/api/queue", json={"paused": False})
+    assert wait(client, old, "done")["resolution"] == ""
 
 
 # --- disque plein

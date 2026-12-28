@@ -35,9 +35,9 @@ class Camera:
         if password == PASSWORD and username == USER:
             self.page.locator("nav.sidebar").wait_for()
 
-    def go(self, path: str, project: str = "toits", tab: str = "creations", prompt: str = "", **display):
+    def go(self, path: str, project: str = "toits", tab: str = "creations", prompt: str = "", draft: dict | None = None, **display):
         saved = {"project": project, "display": {**DISPLAY, **display}, "seen": 1_798_209_000,
-                 "draft": {"prompt": prompt, "model": "anima-turbo-v1.2", "resolution": "720p", "ratio": "16:9", "count": 4, "seed": None}}
+                 "draft": {"prompt": prompt, "model": "anima-turbo-v1.2", "resolution": "720p", "ratio": "16:9", "count": 4, "seed": None} | (draft or {})}
         self.page.goto("about:blank")  # sinon la page réécrit ses réglages en se fermant
         self.page.goto(self.site.url + "/logo.svg")
         self.page.evaluate("""([saved, tab]) => { for (const [k, v] of Object.entries(saved)) localStorage.setItem('animeforge.' + k, JSON.stringify(v));

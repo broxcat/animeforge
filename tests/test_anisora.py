@@ -3,6 +3,7 @@
 import io
 import os
 import subprocess
+from pathlib import Path
 
 import pytest
 from PIL import Image
@@ -85,6 +86,27 @@ def test_official_settings_are_sent(engine, server, job, monkeypatch):  # noqa: 
     assert job.source.read_bytes() in server.uploads[0]
     assert sent["positive"]["inputs"]["text"] == (
         "a girl runs aesthetic score: 5.5. motion score: 3.0. There is no text in the video.")
+
+
+@pytest.mark.parametrize("size", [(1920, 1080), (2310, 990)])
+def test_large_start_image_is_left_to_comfyui(engine, server, job, monkeypatch, size):  # noqa: F811
+    """Envoyée entière : c'est WanImageToVideo qui la recadre au centre puis la réduit."""
+    frames(engine, monkeypatch, 1)
+    Image.new("RGB", size, "red").save(job.source)
+    engine.run(job)
+    sent = next(body["prompt"] for path, body in server.posts if path == "/api/prompt")
+    assert job.source.read_bytes() in server.uploads[0] and sent["start"]["inputs"]["start_image"] == ["image", 0]
+    assert (sent["start"]["inputs"]["width"], sent["start"]["inputs"]["height"]) == (832, 480)
+
+
+NODE = Path("/home/forge/ComfyUI/comfy_extras/nodes_wan.py")
+
+
+@pytest.mark.skipif(not NODE.exists(), reason="ComfyUI n'est pas installé ici")
+def test_installed_comfyui_crops_the_start_image_without_stretching():
+    """Mesuré avec le vrai nœud le 28/12/2026 (docs/mesures.md). À refaire si cette ligne change."""
+    code = NODE.read_text().split("class WanImageToVideo(")[1].split("\nclass ")[0]
+    assert 'common_upscale(start_image[:length].movedim(-1, 1), width, height, "bilinear", "center")' in code
 
 
 def test_switch_matches_the_official_boundary(engine):

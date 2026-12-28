@@ -2,6 +2,7 @@
 
 import errno
 import hashlib
+import io
 import json
 import signal
 import sqlite3
@@ -10,21 +11,25 @@ import sys
 import threading
 import time
 from contextlib import closing
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
+from PIL import Image
 
 from animeforge import cleanup, filmqueue, films, terminal, thermal
 from animeforge.api import create_app
 from animeforge.cli import main
 from animeforge.comfy import Comfy, ComfyDown
+from animeforge.config import Settings
 from animeforge.db import Database
 from animeforge.engines.base import Overheated
 from animeforge.engines.fake import Scenario, fake_engines
 from animeforge.gpu import GpuArbiter, GpuBusy
 from animeforge.studio import RECLAIM_TRIES, Studio
+from animeforge.vram import VramShortage
 
 USER, SECRET = "testeur", "un mot de passe d'essai"
 URL = "https://192.168.0.128:8443"
@@ -127,6 +132,22 @@ def prints(settings, ident):
 
 
 # --- parcours
+
+def test_key_images_of_a_film_stay_in_1248x720(settings, engines, tmp_path, account):
+    """La 1080p ne concerne que la page Générer : les réglages réels des films, et non ceux des essais."""
+    assert (Settings().image_width, Settings().image_height) == (1248, 720)
+    real = replace(settings, image_width=Settings().image_width, image_height=Settings().image_height)
+    (tmp_path / "mem_info_vram_total").write_text(str(24 * 10**9))
+    (tmp_path / "mem_info_vram_used").write_text(str(2 * 10**9))
+    client = browser(create_app(real, engines, device=tmp_path))
+    try:
+        ident = to_images(client)
+        for plan in film(client, ident)["plans"]:
+            for take in plan["images"]:
+                found = Image.open(io.BytesIO(client.get(f"/api/takes/{take['id']}/file").content))
+                assert found.size == (1248, 720)
+    finally:
+        client.__exit__(None, None, None)
 
 def test_a_film_stops_after_the_storyboard_and_after_the_images(client, log, settings):
     ident = new(client)
@@ -973,3 +994,27 @@ def test_the_queue_is_never_said_stopped_while_a_calculation_is_still_running(cl
     assert reply.status_code == 201, reply.text
     until(lambda: len(running) > 1)
     assert set(running) == {0}
+
+
+@pytest.mark.parametrize("during", [True, False])
+def test_cancelling_a_film_that_waits_for_the_card_frees_the_queue(client, settings, engines, during):
+    """Pendant l'essai, ou entre deux essais : le film reste annulé, et plus rien n'attend pour lui."""
+    object.__setattr__(settings, "busy_retry", 600)
+    entered, go = threading.Event(), threading.Event()
+
+    def produce(job):
+        entered.set()
+        assert go.wait(5)
+        raise VramShortage("x")
+
+    engines.llm.produce = produce
+    ident = new(client)
+    assert entered.wait(5)
+    if not during:
+        go.set()
+        until(lambda: client.get("/api/queue").json()["waiting"])
+    assert client.post(f"/api/films/{ident}/cancel").status_code == 200
+    go.set()
+    until(lambda: film(client, ident)["state"] == "cancelled" and client.get("/api/queue").json()["waiting"] is None)
+    client.post("/api/creations", json={"prompt": "a girl", "resolution": "480p"})
+    until(lambda: client.get("/api/media").json()["items"][0]["status"] == "done", "la demande suivante")

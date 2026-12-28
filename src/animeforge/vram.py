@@ -126,14 +126,18 @@ def usage(read=None, processes=our_processes, proc: Path = Path("/proc")) -> Usa
     return Usage(last.total, last.used, last.card, ours, external)
 
 
-def require_vram(needed: int, model: str, read=read_vram) -> Vram:
-    """À appeler avant de charger un modèle. `needed` est en octets."""
+def require_vram(needed: int, model: str, read=read_vram, held: int = 0) -> Vram:
+    """À appeler avant de charger un modèle. `needed` est en octets.
+
+    `held` : ce que le moteur tient déjà et réutilisera, donc à ne pas compter comme manquant.
+    """
     vram = read()
-    if vram.free < needed:
+    if vram.free + held < needed:
         found = vram if isinstance(vram, Usage) else usage(read)
         # Extérieur seulement si, même nos moteurs déchargés, la place manquerait encore.
         external = found.external > 0 and found.total - RESTING - found.external < needed
-        raise VramShortage(f"VRAM insuffisante pour {model} : {gb(vram.free)} libres, {gb(needed)} nécessaires. "
+        kept = f" et {gb(held)} déjà tenus par ce moteur" if held > RESTING else ""
+        raise VramShortage(f"VRAM insuffisante pour {model} : {gb(vram.free)} libres{kept}, {gb(needed)} nécessaires. "
                            f"{found.blame()}", external)
     return vram
 

@@ -19,6 +19,7 @@ from animeforge import catalog, filmqueue, films, pictures, thermal
 from animeforge.comfy import ComfyDown
 from animeforge.config import Settings
 from animeforge.db import Database
+from animeforge.engines.anima import AnimaEngine, need
 from animeforge.engines.base import Cancelled, Engine, Engines, GpuLost, Job, Overheated
 from animeforge.filmrun import LoadFailed, Runner, TaskFailed
 from animeforge.films import Refused, new_id
@@ -50,9 +51,25 @@ FAILED = {"image": "L'image n'a pas pu être créée", "video": "La vidéo n'a p
           "film": "Le film n'a pas pu être monté"}
 
 
-def waits(error: Exception) -> str | None:
+def waiting_large(width: int, height: int) -> str:
+    """Attente d'une image en 1080p : ce qu'elle demande, ce qui reste, et la 720p seulement si elle tiendrait."""
+    said, advice = "", "."
+    try:
+        free = read_vram().free
+        said = f" : {gb(free // 10**8 * 10**8)} sont libres"  # arrondi vers le bas, jamais « assez »
+        if free >= AnimaEngine.needed:
+            advice = " ; pour la débloquer, annule cette image et recrée-la en 720p."
+    except GpuLost:
+        pass
+    return (f"Cette image demande {gb(need(width, height))} de mémoire graphique, mais un autre programme en prend{said}. "
+            f"La file attend et réessaie{advice}")
+
+
+def waits(error: Exception, row=None) -> str | None:
     """La phrase d'attente si la carte est prise par un autre : rien n'échoue, la file réessaiera."""
     if isinstance(error, VramShortage) and error.external:
+        if row is not None and row["resolution"] == "1080p":
+            return waiting_large(row["width"], row["height"])
         try:
             return WAITING_CARD.replace(". ", f" ({gb(read_vram().free)} libres). ", 1)
         except GpuLost:
@@ -62,17 +79,25 @@ def waits(error: Exception) -> str | None:
     return None
 
 
-def explain(error: Exception, kind: str = "image") -> tuple[str, bool]:
+def out_of_memory(resolution: str) -> str:
+    """Ce qu'il faut choisir, selon la résolution demandée. Vide : un calcul de film, sans choix à faire."""
+    advice = {"1080p": "Choisis 720p ou 480p, ou réessaie.", "720p": "Choisis 480p, ou réessaie."}.get(
+        resolution, "Ferme les autres programmes qui utilisent la carte, puis réessaie.")
+    return f"La carte graphique a manqué de mémoire. {advice}"
+
+
+def explain(error: Exception, kind: str = "image", resolution: str = "") -> tuple[str, bool]:
     """Phrase qui dit quoi faire, et vrai si la panne est générale : la file s'arrête."""
     if isinstance(error, LoadFailed):
-        text, general = explain(error.__cause__, kind)
+        text, general = explain(error.__cause__, kind, resolution)
         if not general:
             text = ("Le modèle ne se charge pas. Lance « journalctl -u animeforge-web » dans le container, "
                     "corrige la cause, puis clique sur « Relancer la file ».")
         return text, True
     if isinstance(error, VramShortage):
+        smaller = " Si cela revient, annule l'image en 1080p et choisis 720p." if resolution == "1080p" else ""
         return (f"La carte graphique manque de place ({error}). Redémarre le service avec « sudo systemctl restart "
-                "animeforge-web », puis clique sur « Relancer la file »."), True
+                f"animeforge-web », puis clique sur « Relancer la file ».{smaller}"), True
     if isinstance(error, ComfyDown):
         return ("Le moteur d'images est arrêté. Lance « sudo systemctl restart comfyui » dans le container, "
                 "puis clique sur « Relancer la file »."), True
@@ -91,7 +116,7 @@ def explain(error: Exception, kind: str = "image") -> tuple[str, bool]:
         return f"Panne générale ({error}). Corrige la cause, puis clique sur « Relancer la file ».", True
     cause = error.__cause__ if isinstance(error, TaskFailed) and error.__cause__ else error
     if "out of memory" in str(cause).lower():
-        return "La carte graphique a manqué de mémoire. Choisis 480p, ou réessaie.", False
+        return out_of_memory(resolution), False
     if isinstance(cause, DraftError):
         return f"{FAILED[kind]} : {str(cause).splitlines()[0]} Clique sur « Réessayer », ou change l'idée.", False
     return (f"{FAILED[kind]}. Réessaie ; si l'erreur revient, lance « journalctl -u animeforge-web » "
@@ -113,6 +138,7 @@ class Studio:
         self.live: dict = {}
         self.resumed: str | None = None
         self.retry_at = 0.0  # carte prise : pas avant
+        self.blocked: str | None = None  # image ou film qui attend la carte
         self.fault: str | None = None  # file arrêtée, quand la base n'a pas pu l'écrire (disque plein)
         self.cleaner = None  # suppression automatique, qui ajoute `keep` et `delete_at` à chaque média
         self.thread: threading.Thread | None = None
@@ -338,6 +364,8 @@ class Studio:
             self._unlink(rows)
             self._erase(idents)
         self._unlink(rows)
+        if self.blocked in idents:
+            self._unblock()
         self._sync_queue()
         self.publish("removed", {"ids": idents})
 
@@ -492,34 +520,45 @@ class Studio:
                 Job("image", row["full_prompt"], row["seed"], part,
                     params={"width": row["width"], "height": row["height"]}, progress=self._progress,
                     paused=self._paused, cancelled=lambda: self.cancel.is_set() or self.stopping.is_set()))
-            if self.cancel.is_set():
-                raise Cancelled("demande annulée")
             pictures.write_thumb(part, self.path(row, thumb=True))
-            part.replace(self.path(row))
-            self._set_queue(waiting=None)
-            self._finish(ident, status="done", seconds=round(time.monotonic() - started - (thermal.guard().stopped - rested), 2),
-                         finished=time.time())
+            with self.lock:  # une annulation arrive avant ou après : jamais entre sa lecture et l'écriture
+                if self.cancel.is_set():
+                    raise Cancelled("demande annulée")
+                part.replace(self.path(row))
+                self._set_queue(waiting=None)
+                self._finish(ident, status="done", finished=time.time(),
+                             seconds=round(time.monotonic() - started - (thermal.guard().stopped - rested), 2))
         except Cancelled:
             with self.lock:
                 self.current = None
                 if self.cancel.is_set():
+                    self.path(row, thumb=True).unlink(missing_ok=True)
                     self._forget([row])
                 else:  # arrêt du service : la demande reprendra au redémarrage
                     self.update([ident], status="queued")
         except Exception as error:
             log.exception("création %s en échec", ident)
             self._release()  # la prochaine demande rechargera le moteur et recontrôlera la VRAM
-            text, general = explain(error)
-            if waiting := waits(error):
-                self._wait(waiting)
-                self._finish(ident, status="queued")
-            elif general:  # d'abord en attente, puis l'arrêt annoncé : jamais « arrêtée » avec un calcul en cours
-                try:
-                    self._finish(ident, status="queued")
+            text, general = explain(error, resolution=row["resolution"])
+            waiting = waits(error, row)
+            stop = general and not waiting
+            with self.lock:  # même règle qu'à la réussite : l'annulation se décide sous le verrou
+                try:  # d'abord retirée ou en attente, puis l'arrêt annoncé : jamais « arrêtée » avec un calcul en cours
+                    if self.cancel.is_set():  # demandée pendant l'essai : elle l'emporte sur l'erreur
+                        self.current = None
+                        self._forget([row])
+                        self._unblock()
+                    elif waiting:
+                        self._wait(waiting)
+                        self.blocked = ident
+                        self._finish(ident, status="queued")
+                    elif general:
+                        self._finish(ident, status="queued")
+                    else:
+                        self._finish(ident, status="failed", error=text, finished=time.time())
                 finally:
-                    self._set_queue(error=text)
-            else:
-                self._finish(ident, status="failed", error=text, finished=time.time())
+                    if stop:
+                        self._set_queue(error=text)
         finally:
             part.unlink(missing_ok=True)
             with self.lock:
@@ -549,7 +588,12 @@ class Studio:
             self._release()
             status = "queued"
             if waiting := waits(error):
-                self._wait(waiting)
+                with self.lock:
+                    if self.cancel.is_set():  # film annulé pendant l'essai : rien à attendre pour lui
+                        self._unblock()
+                    else:
+                        self._wait(waiting)
+                        self.blocked = task["project"]
             else:
                 stop = explain(error, task["kind"])[0]
         finally:
@@ -589,6 +633,8 @@ class Studio:
         with self.lock:
             if self.task and self.task["project"] == ident:
                 self.cancel.set()
+            if self.blocked == ident:
+                self._unblock()
         self.wake.set()
 
     def _set_queue(self, **values):
@@ -615,6 +661,12 @@ class Studio:
     def queue_view(self, db: Database) -> dict:
         found = filmqueue.public(db)
         return {**found, "error": found["error"] or self.fault}
+
+    def _unblock(self):
+        """Ce qui attendait la carte est retiré : son message part, et la suite de la file est essayée tout de suite."""
+        self.blocked, self.retry_at = None, 0.0
+        self._set_queue(waiting=None)
+        self.wake.set()
 
     def _wait(self, phrase: str):
         self.retry_at = time.monotonic() + self.settings.busy_retry

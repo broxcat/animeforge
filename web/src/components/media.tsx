@@ -121,7 +121,7 @@ function useTurn(m: Media) {
   const { queue } = useFilms();
   if (queue.error) return "File arrêtée";
   if (queue.paused) return "File en pause";
-  if (queue.waiting) return "Carte occupée, la file réessaie";
+  if (queue.waiting) return <>Carte occupée<i>, la file réessaie</i></>;
   const before = queue.entries.findIndex((e) => e.batch === m.batch);
   return before > 0 ? `${many(before, "demande")} avant` : "Son tour arrive";
 }
@@ -129,10 +129,12 @@ function useTurn(m: Media) {
 /** Ce qui occupe la place d'une création tant qu'elle n'est pas finie. */
 export function Pending({ m, actions }: { m: Media; actions: MediaActions }) {
   const turn = useTurn(m);
+  const { queue } = useFilms();
+  const busy = !queue.error && !queue.paused && !!queue.waiting;
   if (m.status === "failed") return <Failed m={m} actions={actions} />;
   const live = m.status === "running" ? m.live : undefined;
   const percent = live?.max ? Math.round(100 * live.value / live.max) : 0;
-  return <div className={cx("pending", live && "running")}>
+  return <div className={cx("pending", live ? "running" : busy && "busy")}>
     <div className="pending-text">{live ? <LoaderCircle size={16} className="spin" aria-hidden /> : <Clock size={16} aria-hidden />}
       <b title={live?.step}>{live ? live.step : "En attente"}{live && live.max > 0 && live.value < live.max ? ` ${live.value}/${live.max}` : ""}</b>
       <span>{live ? <Elapsed m={m} /> : turn}</span></div>

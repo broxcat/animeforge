@@ -9,11 +9,14 @@ Le fichier DOSSIER/mode décide de ce que fait le moteur, à chaque pas :
     fast (défaut)  huit pas rapides            slow     huit pas de 0,5 s
     hold           s'arrête au pas 5           comfy    ComfyUI arrêté
     vram           carte prise                 lost     carte perdue        error  erreur inconnue
+    oom            mémoire épuisée au calcul   vram-ours  place prise par nos propres moteurs
+    sourd          comme hold, mais une annulation n'est vue qu'au changement de mode
     burn           chaque calcul monte à 111 °C, la carte refroidit pendant l'attente
     flash          huit pas presque immédiats, pour les longs parcours
 Un mode peut ne viser qu'une étape, ou un plan : « hold:video », « error:image:p2 ». Ailleurs, le moteur va vite (flash).
 DOSSIER/calculs.jsonl : chaque chargement et chaque calcul des moteurs (Qwen4, Anima et AniSora simulés), écrit aussitôt.
-DOSSIER/externe : octets pris sur la carte par un programme extérieur.
+DOSSIER/externe : octets pris sur la carte par un programme extérieur. Avant chaque image, la vraie règle d'Anima (`need`)
+est appliquée à la carte simulée, avec les 0,6 Go que le fond et ComfyUI au repos y tiennent en vrai.
 DOSSIER/tue : « moment étape plan » ; le serveur se tue (SIGKILL) à ce moment, une seule fois. Moments : load (étape
 seule, avant de charger), milieu (pas 5), apres (fichier écrit, pas encore enregistré), montage (sans étape ni plan).
 DOSSIER/plans : nombre de plans du prochain storyboard (3 sans ce fichier) ; « 10 long » remplit chaque texte au plus long.
@@ -44,6 +47,7 @@ import sys
 import threading
 import time
 from contextlib import closing, contextmanager, suppress
+from dataclasses import replace
 from pathlib import Path
 
 ROOT = Path(__file__).parents[2]
@@ -51,6 +55,7 @@ USER, PASSWORD = "essayeur", "essai-jetable"
 HOST = "192.168.0.128"  # seule adresse admise par le certificat
 COOKIE = "__Host-animeforge"
 TOTAL = 25_753_026_560
+REST = 600_000_000  # relevé le 28/12/2026 : carte sans calcul, ComfyUI lancé
 START = 1_798_200_000  # date fixe : les captures d'avant et d'après montrent les mêmes données
 COOL = float(os.environ.get("ANIMEFORGE_E2E_COOL", 3))  # attente au froid, 30 s en vrai
 SAMPLES = Path("/srv/projects/af06-anima")  # lues, jamais modifiées
@@ -366,7 +371,8 @@ def engines(folder: Path):
     from animeforge.comfy import ComfyDown
     from animeforge.engines.base import Cancelled, Engines, GpuLost
     from animeforge.engines.fake import FakeCard, FakeImage, FakeLLM, FakeVideo, Scenario
-    from animeforge.vram import VramShortage
+    from animeforge.engines.anima import need
+    from animeforge.vram import VramShortage, require_vram
 
     guard = thermal._guard = thermal.Guard(Heat(folder), thermal.Limits(hot_seconds=2, cool_seconds=COOL))
     heat = guard.sensors.file
@@ -425,9 +431,17 @@ def engines(folder: Path):
 
             def fail(self, job=None):
                 problem = {"comfy": ComfyDown("arrêté"), "vram": VramShortage("prise"), "lost": GpuLost("perdue"),
-                           "error": RuntimeError("essai")}.get(self.mode(job))
+                           "error": RuntimeError("essai"), "oom": RuntimeError("HIP out of memory"),
+                           "vram-ours": VramShortage("24,3 Go nécessaires", False)}.get(self.mode(job))
                 if problem:
                     raise problem
+
+            def room(self, job):
+                """La place exigée selon la taille, comme AnimaEngine : ce que le modèle tient déjà compte comme libre."""
+                if job.step == "image":
+                    card = scenario.card.usage()
+                    require_vram(need(job.params["width"], job.params["height"]), self.model, held=self.size,
+                                 read=lambda: replace(card, used=min(card.total, card.used + REST)))
 
             def load(self):
                 armed(folder, "load", step) and die()
@@ -445,6 +459,7 @@ def engines(folder: Path):
                 was and note("unload", self)
 
             def produce(self, job):
+                self.room(job)
                 note("start", self, job)
                 try:
                     for value in range(1, 9):
@@ -468,9 +483,9 @@ def engines(folder: Path):
                     guard.check()
                     if self.process.poll() is not None:
                         raise ComfyDown("processus tué")
-                    if job.cancelled and job.cancelled():
+                    if mode != "sourd" and job.cancelled and job.cancelled():
                         raise Cancelled("demande annulée")
-                    if not (mode == "hold" and value > 5 or mode == "burn" and value > 3):
+                    if not (mode in ("hold", "sourd") and value > 5 or mode == "burn" and value > 3):
                         break
                     time.sleep(.05)
                 time.sleep({"slow": .5, "flash": .005}.get(mode, .05))
@@ -664,7 +679,9 @@ def main():
     folder.mkdir(parents=True, exist_ok=True)
 
     shift_clock(folder)
-    from animeforge import api
+    from animeforge import api, studio
+    from animeforge.vram import read_vram
+    studio.read_vram = lambda: read_vram(folder / "device")  # la phrase d'attente donne la place libre
     config = settings(folder)
     if not config.projects_dir.exists():
         if args.tls:

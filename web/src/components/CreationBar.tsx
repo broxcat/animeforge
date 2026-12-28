@@ -1,7 +1,7 @@
 /** Barre de création, la même partout. `compact` : une ligne, agrandie au clic. */
 import {
-  ArrowUp, Bot, Box, ChevronDown, ChevronRight, Clapperboard, Eraser, Images, ImageIcon, Info, MessagesSquare, PersonStanding, Plus,
-  SlidersHorizontal,
+  ArrowUp, Bot, Box, ChevronDown, ChevronRight, Clapperboard, Eraser, Images, ImageIcon, Info, Lightbulb, MessagesSquare, PersonStanding,
+  Plus, SlidersHorizontal,
 } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type AnimationEvent } from "react";
 import { call, emit, events, many, received, seconds, type Media } from "../api";
@@ -38,7 +38,7 @@ export function CreationBar({ compact = false, onCreated }: { compact?: boolean;
   const ratios = studio.sizes[resolution];
   const ratio = draft.ratio in ratios ? draft.ratio : "16:9";
   const [width, height] = ratios[ratio];
-  const estimate = draft.count * (model.seconds?.[resolution] ?? 0) + (gpu.loaded ? 0 : model.load_seconds ?? 0);
+  const estimate = draft.count * (model.seconds?.[resolution]?.[ratio] ?? 0) + (gpu.loaded ? 0 : model.load_seconds ?? 0);
   const englishOnly = model.languages?.join() === "en";
   const french = englishOnly && FRENCH.test(draft.prompt);
 
@@ -113,7 +113,11 @@ export function CreationBar({ compact = false, onCreated }: { compact?: boolean;
     <div className="bar-top">
       {plus}
       <PromptInput handle={input} value={draft.prompt} onChange={(prompt) => setDraft({ prompt })} onSubmit={submit} references={!!model.references}
-        placeholder="Décris l'image en anglais : le cadrage, le personnage, l'action, le décor, la lumière. Tape @ pour citer un personnage." />
+        placeholder="Décris l'image en anglais : cadrage, action, décor, lumière. @ pour un personnage." />
+      <Popover className="icon-button" label="Conseil pour la description" button={<Lightbulb size={17} aria-hidden />}>
+        {() => <div className="settings"><h3>Des passants non demandés ?</h3>
+          <p className="muted">Pour une image avec un seul personnage, ajoute « solo » au début de la description. Cela retire souvent les passants, sans garantie : 2 images sur 3 lors de nos essais.</p></div>}
+      </Popover>
     </div>
     {waits && <p className="language quiet"><Info size={13} aria-hidden />{queue.error || queue.paused ? `La ${waits.slice(2)} : tes images attendront.` : `Tes images passeront${waits.slice(1)}.`}</p>}
     {french && <p className="language" role="status"><Info size={13} aria-hidden />Ce texte semble être en français. Anima le suit mal : écris-le en anglais.</p>}
@@ -127,7 +131,7 @@ export function CreationBar({ compact = false, onCreated }: { compact?: boolean;
             id: m.id, label: m.name, note: m.kind === "video" ? "Vidéo" : "Images d'anime, rapide", soon: !m.available,
             checked: m.id === model.id, run: () => setDraft({ model: m.id }) }))} />}
         </Popover>
-        <Popover className="pill" label="Réglages" width="lg" button={<><SlidersHorizontal size={15} aria-hidden /><span><span className="pill-size">{width}×{height} · </span>{ratio} · {draft.count}</span><ChevronDown size={14} aria-hidden /></>}>
+        <Popover className="pill" label="Réglages" width="lg" button={<><SlidersHorizontal size={15} aria-hidden /><span><span className="pill-size">{width}×{height}</span><span className="pill-short">{resolution}</span> · {ratio} · {draft.count}</span><ChevronDown size={14} aria-hidden /></>}>
           {() => <Settings resolution={resolution} ratio={ratio} />}
         </Popover>
         <Popover className="pill dim" label="Mode de référence, à venir" button={<><Images size={15} aria-hidden /><span>Références multiples</span><ChevronDown size={14} aria-hidden /></>}>
@@ -157,8 +161,8 @@ function Settings({ resolution, ratio }: { resolution: string; ratio: string }) 
       options={Object.keys(studio.sizes).map((id) => ({ id, label: id }))} />
     <h3>Format</h3>
     <div className="ratios" role="group" aria-label="Format">
-      {Object.entries(studio.sizes[resolution]).map(([id, [w, h]]) => <button key={id} type="button" aria-pressed={id === ratio} title={`${w}×${h}`} onClick={() => setDraft({ ratio: id })}>
-        <i style={{ width: 20 * Math.min(1, w / h), height: 20 * Math.min(1, h / w) }} aria-hidden />{id}</button>)}
+      {Object.entries(studio.sizes[resolution]).map(([id, [w, h]]) => <button key={id} type="button" aria-pressed={id === ratio} onClick={() => setDraft({ ratio: id })}>
+        <i style={{ width: 20 * Math.min(1, w / h), height: 20 * Math.min(1, h / w) }} aria-hidden /><span>{id}</span><small>{w}×{h}</small></button>)}
     </div>
     <h3>Nombre de résultats</h3>
     <Segmented label="Nombre de résultats" value={String(draft.count)} onChange={(v) => setDraft({ count: Number(v) })}

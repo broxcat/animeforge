@@ -112,8 +112,7 @@ def _public(db: Database, summary) -> dict:
                                    (entry["ref"],)).fetchall()
             if not rows:
                 continue
-            seconds = round(sum(catalog.model(r["model"])["seconds"].get(r["resolution"], 0) for r in rows
-                                if catalog.model(r["model"])))
+            seconds = round(sum(catalog.seconds(r["model"], r["resolution"], r["ratio"]) for r in rows))
             shown = {"film": None, "batch": entry["ref"], "name": rows[0]["prompt"][:80], "paused": False,
                      "running": any(r["status"] == "running" for r in rows)}
         shown = {"id": str(entry["id"]), "kind": entry["kind"], **shown, "estimate": seconds, "starts_in": before}

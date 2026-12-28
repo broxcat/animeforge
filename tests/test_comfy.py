@@ -1,15 +1,19 @@
 """Connecteur ComfyUI et moteur Anima, avec un faux serveur."""
 
+import io
 import json
 import threading
 from contextlib import ExitStack
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
+from PIL import Image
 
 from animeforge import comfy, vram
+from animeforge.catalog import SIZES
 from animeforge.comfy import Comfy, ComfyDown, ComfyError
-from animeforge.engines.anima import AnimaEngine
+from animeforge.engines import anima
+from animeforge.engines.anima import NEEDS, WHOLE_CARD, AnimaEngine, computed, need
 from animeforge.engines.base import Cancelled, Job
 from animeforge.vram import VramShortage
 from test_thermal import heat  # noqa: F401 : fausse carte, jamais la vraie
@@ -246,3 +250,99 @@ def test_orphan_that_never_stops_is_reported(engine, monkeypatch):
     monkeypatch.setattr(engine.comfy, "_orphans", lambda: ["mort"])
     with pytest.raises(ComfyError, match="ancien calcul"):
         engine.comfy.reclaim(timeout=0)
+
+
+def drawn(width, height):
+    """Image de la taille calculée, où chaque pixel dit sa place : rouge pour la colonne, vert pour la ligne."""
+    image = Image.merge("RGB", [Image.linear_gradient("L").rotate(turn).resize((width, height)) for turn in (90, 0, 0)])
+    image.save(png := io.BytesIO(), "PNG", compress_level=1)
+    return image, png.getvalue()
+
+
+@pytest.mark.parametrize("ratio, made", {
+    "16:9": (1920, 1088), "9:16": (1088, 1920), "1:1": (1088, 1088), "4:3": (1440, 1088), "3:4": (1088, 1440),
+    "3:2": (1632, 1088), "2:3": (1088, 1632), "21:9": (2320, 992)}.items())
+def test_large_image_is_computed_then_cropped_in_the_middle(engine, server, tmp_path, monkeypatch, ratio, made):
+    monkeypatch.setattr(vram, "require_vram", lambda *a, **k: None)
+    asked, (whole, png) = job(tmp_path), drawn(*made)
+    width, height = SIZES["1080p"][ratio]
+    asked.params = {"width": width, "height": height}
+    monkeypatch.setattr(engine.comfy, "file", lambda entry, node: png)
+    engine.run(asked)
+    sent = next(body["prompt"] for path, body in server.posts if path == "/api/prompt")["latent"]["inputs"]
+    assert (sent["width"], sent["height"]) == computed(width, height) == made
+    left, top = (made[0] - width) // 2, (made[1] - height) // 2
+    with Image.open(asked.out) as image:
+        assert image.size == (width, height)
+        assert image.tobytes() == whole.crop((left, top, left + width, top + height)).tobytes()
+    found = engine.settings(asked)
+    assert (found["width"], found["height"], found["computed"]) == (width, height, list(made))
+
+
+@pytest.mark.parametrize("size", [*SIZES["480p"].values(), *SIZES["720p"].values()])
+def test_small_image_stays_the_file_of_comfyui(engine, server, tmp_path, size):
+    asked = job(tmp_path)
+    asked.params = dict(zip(("width", "height"), size))
+    engine.run(asked)
+    sent = next(body["prompt"] for path, body in server.posts if path == "/api/prompt")["latent"]["inputs"]
+    assert (sent["width"], sent["height"]) == size and need(*size) == engine.needed == 13 * 10**9
+    assert asked.out.read_bytes() == b"view?filename=a+b.png&subfolder=&type=temp"
+    assert "computed" not in engine.settings(asked)
+
+
+def test_wrong_size_from_comfyui_is_refused(engine, server, tmp_path, monkeypatch):
+    monkeypatch.setattr(vram, "require_vram", lambda *a, **k: None)
+    asked = job(tmp_path)
+    asked.params = {"width": 1920, "height": 1080}
+    monkeypatch.setattr(engine.comfy, "file", lambda entry, node: drawn(1248, 720)[1])
+    with pytest.raises(ComfyError, match="1248x720 pour une image de 1920x1080"):
+        engine.run(asked)
+    assert not asked.out.exists()
+
+
+def test_need_follows_the_size():
+    needs = {ratio: need(*size) / 1e9 for ratio, size in SIZES["1080p"].items()}
+    assert needs == {"16:9": 23, "9:16": 23, "1:1": 15, "4:3": 18, "3:4": 18, "3:2": 20, "2:3": 20, "21:9": 24.3}
+    assert [size for _, size in NEEDS] == sorted(size for _, size in NEEDS)
+    assert need(2080, 1200) == WHOLE_CARD > NEEDS[-1][1]
+
+
+def test_large_image_after_a_small_one_is_checked(engine, server, tmp_path, monkeypatch):
+    """Anima est chargé et tient 12 Go : ils comptent, mais 3 Go pris ailleurs suffisent à refuser le 1920x1080."""
+    monkeypatch.setattr(anima, "SETTLE", 0)
+    card, total = tmp_path / "mem_info_vram_used", 25_750_000_000
+    (tmp_path / "mem_info_vram_total").write_text(str(total))
+    engine.load()
+    small, large = job(tmp_path), job(tmp_path)
+    large.params = {"width": 1920, "height": 1080}
+    large.out = tmp_path / "grande.png"
+    server.held = 12 * 10**9
+    card.write_text(str(15 * 10**9 + vram.BACKGROUND))
+    engine.run(small)
+    asked = len(server.posts)
+    with pytest.raises(VramShortage, match="10,6 Go libres et 12,0 Go déjà tenus par ce moteur, 23,0 Go nécessaires") as error:
+        engine.run(large)
+    assert error.value.external  # la file attend et réessaie
+    assert len(server.posts) == asked and not large.out.exists()  # rien n'est parti vers ComfyUI
+    card.write_text(str(12 * 10**9 + vram.BACKGROUND))
+    server.polls = 1
+    engine.comfy.file = lambda entry, node: drawn(1920, 1088)[1]
+    engine.run(large)
+    assert large.out.exists()
+
+
+def test_memory_being_given_back_is_not_a_shortage(engine, monkeypatch):
+    """Mesuré : ComfyUI n'a plus que 5,7 Go, mais le compteur de la carte en montre encore 11,9 un court instant."""
+    readings = iter([(11_850_000_000, 5_730_000_000), (6_300_000_000, 5_730_000_000)])
+    held = []
+
+    def read():
+        used, kept = next(readings)
+        held.append(kept)
+        return vram.Usage(25_753_026_560, used, "", {"ComfyUI": 6_180_000_000}, max(0, used - 6_330_000_000))
+
+    real = vram.require_vram
+    monkeypatch.setattr(vram, "require_vram", lambda needed, model, held: real(needed, model, read, held))
+    monkeypatch.setattr(engine.comfy, "held", lambda: 5_730_000_000)
+    engine._room(23 * 10**9)
+    assert len(held) == 2

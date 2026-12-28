@@ -179,7 +179,7 @@ def test_temps_annonce(frees_quickly, alone, open_page):
     page = c.page
     c.go("/generer", project="vide", prompt="a girl on a roof")
     model = page.evaluate("() => fetch('/api/studio').then(r => r.json()).then(d => d.models[0])")
-    drawing = {r: 4 * model["seconds"][r] for r in ("480p", "720p")}
+    drawing = {r: 4 * model["seconds"][r]["16:9"] for r in ("480p", "720p", "1080p")}
 
     def said(value):
         s = int(value + .5)
@@ -196,6 +196,8 @@ def test_temps_annonce(frees_quickly, alone, open_page):
     page.locator(".compact-text").click()
     expect(page.locator(".estimate")).to_have_text(f"≈ {said(drawing['720p'])}")
     page.locator(".pill", has_text="16:9").click()
+    page.get_by_role("button", name="1080p").click()
+    expect(page.locator(".estimate")).to_have_text(f"≈ {said(drawing['1080p'])}")
     page.get_by_role("button", name="480p").click()
     expect(page.locator(".estimate")).to_have_text(f"≈ {said(drawing['480p'])}")
     expect(page.locator(".estimate")).to_have_text(f"≈ {said(drawing['480p'] + model['load_seconds'])}", timeout=15000)  # déchargé

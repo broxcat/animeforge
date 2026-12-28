@@ -13,7 +13,7 @@ export interface Character { id: string; name: string; description: string; port
 export interface Gpu { used: number | null; total: number | null; loaded: boolean; working: boolean; external: boolean; short: boolean }
 export interface Model {
   id: string; name: string; kind: string; available: boolean; references?: boolean; languages?: string[];
-  seconds?: Record<string, number>; load_seconds?: number;
+  seconds?: Record<string, Record<string, number>>; load_seconds?: number; // temps d'une image : résolution, puis format
 }
 export interface Studio {
   models: Model[]; max_count: number; sizes: Record<string, Record<string, [number, number]>>; gpu: Gpu; import_bytes: number;
