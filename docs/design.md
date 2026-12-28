@@ -34,9 +34,10 @@ Largeurs de contrôle : 1440, 1024 et 390 px.
 | `/films/{id}` | Un film, étape par étape | `web/src/pages/Film.tsx` |
 | `/ressources` | Ressources | `web/src/pages/Resources.tsx` |
 | `/canvas` | Canvas, « À venir » (lot C) | `web/src/lots/Canvas.tsx` |
-| `/compte` | Compte, depuis le menu « … » | `web/src/pages/Account.tsx` |
+| `/compte` | Compte, depuis le menu « … » ; seule page d'un utilisateur | `web/src/pages/Account.tsx` |
+| toutes, avec un mot de passe provisoire | Première connexion | `web/src/pages/FirstPassword.tsx` |
 
-**Barre latérale** (tous les écrans sauf Connexion) : logo, Accueil, Générer, Films, Canvas, Ressources ; en bas, notifications (une par demande d'images terminée, et une par film qui attend un accord, se termine ou se bloque, avec pastille), état de la carte graphique (Libre, Calcul, Occupée, Absente), menu « … » : compte, réglages, déconnexion. Un point signale un certificat à vérifier.
+**Barre latérale** (administrateur, tous les écrans sauf Connexion) : logo, Accueil, Générer, Films, Canvas, Ressources ; en bas, notifications (une par demande d'images terminée, et une par film qui attend un accord, se termine ou se bloque, avec pastille), état de la carte graphique (Libre, Calcul, Occupée, Absente), menu « … » : compte, réglages, déconnexion. Un point signale un certificat à vérifier.
 
 **Connexion** : identifiant, mot de passe (« Afficher » ou « Masquer »), case « Rester connecté » (30 jours ; sinon 12 heures au plus, ou jusqu'à la fermeture du navigateur), décochée au départ.
 - Le bouton reste actif quand un champ est vide : un gestionnaire de mots de passe peut remplir les champs sans prévenir la page. Un champ vide est signalé à l'envoi ; ici comme dans Compte, l'erreur d'un champ disparaît dès qu'on y écrit.
@@ -47,12 +48,19 @@ Largeurs de contrôle : 1440, 1024 et 390 px.
 
 **Session finie** (expirée, ou fermée ailleurs) : la Connexion se pose par-dessus la page, opaque, sans la fermer. Adresse, vue, défilement, boîtes ouvertes et textes saisis sont donc retrouvés tels quels après la connexion ; il n'existe aucune adresse de retour à contrôler. Échap ne la ferme pas. L'identifiant est déjà écrit. Une action refusée pendant ce temps est signalée au retour, jamais rejouée.
 - Quand le direct se coupe, la page demande d'abord si la session vaut encore : « Connexion perdue » ne s'affiche que si le serveur ne répond pas.
-- Déconnexion volontaire : brouillons effacés, dans tous les onglets, et retour à l'Accueil. Autre compte : tout ce que l'interface gardait dans le navigateur est effacé.
+- Déconnexion volontaire, dans tous les onglets : tout ce que l'interface gardait dans le navigateur est effacé, sauf trois réglages sans contenu (affichage, côte à côte, date des notifications lues). Autre compte : tout est effacé, ces réglages compris. Dans les deux cas la page se recharge, pour vider aussi la mémoire. Pour un utilisateur, seul son identifiant est gardé.
+
+**Rôles** (AF-36) : `admin` et `must_change_password` choisissent l'écran montré. Ils ne donnent aucun droit : le serveur vérifie chaque demande.
+- **Utilisateur** : une bande haute (logo, « Se déconnecter ») et la page Compte, sans certificat ni comptes. Une phrase dit que la création arrivera plus tard. Toute adresse de l'application mène à `/compte`. Pas de flux direct, donc jamais de « Connexion perdue » : la page est relue quand on y revient.
+- **Première connexion** : dans le cadre de la Connexion, le mot de passe provisoire, le nouveau, la confirmation, et « Se déconnecter ». Rien d'autre. Refus sous le champ en cause ; attente avec compte à rebours ; session perdue : retour à la Connexion. Si le mot de passe est changé mais que le serveur ne répond plus, l'écran le dit et propose « Continuer ».
 
 **Compte** : à gauche, mot de passe (actuel, nouveau, confirmation) puis certificat ; à droite, sessions. Sur une colonne : mot de passe, certificat, sessions, car la liste peut être longue (dix, puis « Afficher les autres »).
 - Mot de passe : l'erreur se place sous le champ en cause. Réussi : champs vidés, message, autres sessions fermées.
 - Sessions : appareil, adresse, dernière activité ; la session en cours en premier, marquée « Cette session » et sans bouton. En fermer une est immédiat ; fermer toutes les autres demande une confirmation.
 - Certificat : date de fin, ou cause de l'échec du renouvellement.
+- **Comptes** (administrateur), sous les deux colonnes : identifiant, état, date de création, menu « … ». L'état est toujours écrit : « Actif » (vert), « Désactivé », « Mot de passe provisoire jusqu'au… », « Mot de passe provisoire expiré le… » (jaune). Dix comptes, puis « Afficher les autres ». Vide, chargement et erreur dans la carte ; si une relecture échoue, la liste reste et le dit.
+- Créer, redonner un mot de passe et supprimer passent par une boîte qui demande le mot de passe de l'administrateur ; supprimer fait aussi retaper l'identifiant. Pendant l'envoi, la boîte ne se ferme pas : la réponse porte le mot de passe provisoire. Désactiver demande une confirmation, réactiver est direct. Compte supprimé ailleurs : la boîte se ferme, la liste est relue, un message le dit.
+- **Mot de passe provisoire** : montré une fois, avec « Copier » (qui a le focus). Exception à la règle d'Échap : tant qu'il n'est pas copié, ni Échap, ni la croix, ni un clic à côté ne ferment la boîte ; seul « C'est noté, fermer » le fait. Copie refusée : il est sélectionné. Il ne va ni dans le stockage, ni dans l'adresse, ni dans la console, et il est effacé de la mémoire à la fermeture.
 
 **Alerte de certificat** : bande en tête de page, avec « Voir » vers Compte. Elle est dans le flux, pas flottante : elle peut durer des semaines et ne doit recouvrir aucun bouton. Fermée, elle ne revient qu'au prochain chargement ou si la cause change ; le point du menu « … » reste.
 
@@ -160,7 +168,7 @@ Icônes : tailles données à Lucide, de 13 à 28 px selon le bouton.
 | Bouton icône `.icon-button` | `app.css` | normal, survol, ouvert, désactivé, `glass` (sur image), `framed`, `on` ; toujours un `aria-label` |
 | `Segmented` | `ui.tsx` | choix actif par `aria-pressed` |
 | `Popover`, `Menu` | `ui.tsx` | ouvert, élément coché, « À venir », dangereux ; Échap ferme et rend le focus ; flèches dans le menu |
-| `Dialog`, `Confirm`, `NameDialog` | `ui.tsx` | ouvert, demande en cours ; focus sur Annuler avant une suppression |
+| `Dialog`, `Confirm`, `NameDialog` | `ui.tsx` | ouvert, demande en cours ; focus sur Annuler avant une suppression ; `firm` : un clic à côté ne ferme pas |
 | `Empty`, `Failure` | `ui.tsx` | vide, erreur avec « Réessayer » |
 | `Loading` | `ui.tsx` | tuiles vides à la place des images ; visibles seulement après 170 ms d'attente |
 | `Picture` | `ui.tsx` | invisible, puis en fondu une fois chargée |
@@ -175,6 +183,9 @@ Icônes : tailles données à Lucide, de 13 à 28 px selon le bouton.
 | `KeepBadge`, `KeepLine`, `CleanupNotice` | `Cleanup.tsx` | datée, bientôt supprimée, gardée, protégée ; avertissement affiché, fermé |
 | `CertificateNotice` | `ui.tsx` | absente, affichée, fermée |
 | `PasswordField` | `Access.tsx` | masqué, affiché, en erreur, Verr. Maj |
+| `PasswordForm` | `Access.tsx` | vide, en cours, refus par champ, trop d'essais ; page Compte et première connexion |
+| `Accounts` | `Accounts.tsx` | chargement, erreur, vide, liste, longue liste ; boîtes : saisie, envoi, refus, trop d'essais, mot de passe provisoire (affiché, copié, copie refusée) |
+| `UserBand` | `Sidebar.tsx` | bande haute d'un utilisateur |
 | `Login` | `Login.tsx` | page ou par-dessus l'app ; vide, en cours, refusé, trop d'essais, serveur injoignable |
 | `CharacterDialog` | `CharacterDialog.tsx` | nouveau, modification, avec ou sans portrait |
 | `FilmsProvider`, `useFilms` | `films.tsx` | films et file tenus à jour en direct ; chargement, erreur |

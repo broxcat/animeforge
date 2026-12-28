@@ -1,6 +1,6 @@
 /** État partagé : session, connexion en direct, projets, personnages, carte graphique et réglages gardés. */
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { ApiError, call, emit, events, received, type Certificate, type Character, type Cleanup, type Gpu, type Media, type Project, type Studio } from "./api";
+import { ApiError, call, emit, events, received, type Certificate, type Character, type Cleanup, type Gpu, type Media, type Project, type Session, type Studio } from "./api";
 
 export function useSaved<T>(key: string, initial: T) {
   const [value, setValue] = useState<T>(() => {
@@ -20,17 +20,23 @@ const isRecord = (v: unknown): v is object => typeof v === "object" && v !== nul
 
 /** Ce que l'interface garde dans le navigateur. Le nom du compte sert à savoir si c'est le même qui revient. */
 const OWNER = "animeforge.account";
+/** Seules clés gardées après une déconnexion : des réglages d'affichage, sans texte, projet ni image. */
+const HABITS = ["animeforge.display", "animeforge.compare-side", "animeforge.seen"];
+function wipe(store: Storage, spare: string[] = []) {
+  for (const key of Object.keys(store)) if (key.startsWith("animeforge.") && !spare.includes(key)) store.removeItem(key);
+}
 export const owner = () => { try { return localStorage.getItem(OWNER); } catch { return null; } };
-export function keepOwner(username: string) {
-  const before = owner();
-  if (before && before !== username) for (const store of [localStorage, sessionStorage])
-    for (const key of Object.keys(store)) if (key.startsWith("animeforge.")) store.removeItem(key);
-  try { localStorage.setItem(OWNER, username); } catch { /* stockage refusé */ }
+/** Autre compte : tout est effacé. Un utilisateur ne garde rien ici, sauf son nom. */
+export function keepOwner({ username, admin }: Session) {
+  try {
+    const before = owner(), other = !!before && before !== username;
+    if (other || !admin) { wipe(localStorage, other ? [] : [OWNER]); wipe(sessionStorage); }
+    localStorage.setItem(OWNER, username);
+  } catch { /* stockage refusé */ }
 }
 /** Déconnexion volontaire. Les autres onglets l'apprennent par la disparition du compte. */
-export function forgetDrafts() {
-  try { localStorage.removeItem("animeforge.draft"); localStorage.removeItem("animeforge.film-draft"); localStorage.removeItem(OWNER); } catch { /* stockage refusé */ }
-}
+export function forget() { try { wipe(localStorage, HABITS); } catch { /* stockage refusé */ } forgetTab(); }
+export function forgetTab() { try { wipe(sessionStorage); } catch { /* stockage refusé */ } }
 export const isSignOut = (e: StorageEvent) => (e.key === OWNER || e.key === null) && e.newValue === null;
 
 /** Vrai sous une largeur. Les limites sont celles d'app.css : 1240, 1000 et 760 px. */
@@ -44,41 +50,33 @@ export interface Draft { prompt: string; model: string; resolution: string; rati
 export interface Display { view: "grid" | "list"; size: "small" | "medium" | "large"; fit: "cover" | "contain"; sort: "new" | "old"; panel: boolean }
 export interface Toast { id: number; text: string; error: boolean }
 
-interface Store {
-  studio: Studio; gpu: Gpu; online: boolean; certificate: Certificate | null; cleanup: Cleanup | null;
-  projects: Project[]; project: Project; setProject: (id: string) => void; reloadProjects: () => Promise<void>;
-  characters: Character[];
-  draft: Draft; setDraft: (change: Partial<Draft>) => void;
-  display: Display; setDisplay: (change: Partial<Display>) => void;
+/** Ce que tout compte connecté utilise : messages, déconnexion. */
+interface Base {
+  online: boolean; certificate: Certificate | null;
   notify: (text: string, error?: boolean) => void;
   /** Lance une action ; en cas d'échec, dit quoi faire. */
   attempt: <T>(action: () => Promise<T>) => Promise<T | undefined>;
   toasts: Toast[]; dismiss: (id: number) => void;
   signOut: () => Promise<void>;
 }
+/** Le studio : administrateur seulement. */
+interface Store extends Base {
+  studio: Studio; gpu: Gpu; cleanup: Cleanup | null;
+  projects: Project[]; project: Project; setProject: (id: string) => void; reloadProjects: () => Promise<void>;
+  characters: Character[];
+  draft: Draft; setDraft: (change: Partial<Draft>) => void;
+  display: Display; setDisplay: (change: Partial<Display>) => void;
+}
 const Context = createContext<Store | null>(null);
 export const useStore = () => useContext(Context)!;
+const BaseContext = createContext<Base | null>(null);
+export const useBase = () => useContext(BaseContext)!;
 
 export const EMPTY: Draft = { prompt: "", model: "anima-turbo-v1.2", resolution: "720p", ratio: "16:9", count: 4, seed: null };
 
-export function StoreProvider({ children, loading, failed, lapsed, onSignedOut }: {
-  children: ReactNode; loading: ReactNode; failed: (text: string, retry: () => void) => ReactNode; lapsed: boolean; onSignedOut: () => void;
-}) {
-  const [studio, setStudio] = useState<Studio>();
-  const [gpu, setGpu] = useState<Gpu>();
-  const [projects, setProjects] = useState<Project[]>();
-  const [characters, setCharacters] = useState<Character[]>([]);
-  const [online, setOnline] = useState(true);
-  const [certificate, setCertificate] = useState<Certificate | null>(null);
-  const [cleanup, setCleanup] = useState<Cleanup | null>(null);
-  const shown = useRef<Cleanup>(null); // dernier état reçu
-  const [problem, setProblem] = useState("");
-  const [current, setProject] = useSaved("project", "defaut");
-  const [draft, saveDraft] = useSaved<Draft>("draft", EMPTY);
-  const [display, saveDisplay] = useSaved<Display>("display", { view: "grid", size: "medium", fit: "cover", sort: "new", panel: false });
+function useMessages(lapsed: boolean, onSignedOut: () => void) {
   const [toasts, setToasts] = useState<Toast[]>([]);
   const counter = useRef(0);
-  const lost = useRef(false); // le direct a été coupé : tout relire à son retour
   const refused = useRef(false); // une action a été refusée, session finie
 
   const dismiss = useCallback((id: number) => setToasts((all) => all.filter((t) => t.id !== id)), []);
@@ -93,6 +91,50 @@ export function StoreProvider({ children, loading, failed, lapsed, onSignedOut }
       else notify((error as Error).message, true);
     }
   }, [notify]);
+  const signOut = useCallback(async () => {
+    try { await call("DELETE", "session"); } catch (error) {
+      if ((error as ApiError).status !== 401) return notify(`Tu es encore connecté. ${(error as Error).message}`, true);
+    }
+    onSignedOut();
+  }, [notify, onSignedOut]);
+
+  useEffect(() => {
+    const onVerified = () => {
+      if (refused.current) notify("Ta dernière action n'a pas été faite : la session était finie. Recommence.", true);
+      refused.current = false;
+    };
+    events.addEventListener("verified", onVerified);
+    return () => events.removeEventListener("verified", onVerified);
+  }, [notify]);
+  useEffect(() => { if (lapsed) setToasts([]); }, [lapsed]);
+
+  return useMemo(() => ({ toasts, notify, attempt, dismiss, signOut }), [toasts, notify, attempt, dismiss, signOut]);
+}
+
+/** Un utilisateur : ni studio, ni flux direct. Rien ici n'appelle une route de l'administrateur. */
+export function UserProvider({ children, lapsed, onSignedOut }: { children: ReactNode; lapsed: boolean; onSignedOut: () => void }) {
+  const messages = useMessages(lapsed, onSignedOut);
+  const value = useMemo<Base>(() => ({ ...messages, online: true, certificate: null }), [messages]);
+  return <BaseContext.Provider value={value}>{children}</BaseContext.Provider>;
+}
+
+export function StoreProvider({ children, loading, failed, lapsed, onSignedOut }: {
+  children: ReactNode; loading: ReactNode; failed: (text: string, retry: () => void) => ReactNode; lapsed: boolean; onSignedOut: () => void;
+}) {
+  const messages = useMessages(lapsed, onSignedOut);
+  const [studio, setStudio] = useState<Studio>();
+  const [gpu, setGpu] = useState<Gpu>();
+  const [projects, setProjects] = useState<Project[]>();
+  const [characters, setCharacters] = useState<Character[]>([]);
+  const [online, setOnline] = useState(true);
+  const [certificate, setCertificate] = useState<Certificate | null>(null);
+  const [cleanup, setCleanup] = useState<Cleanup | null>(null);
+  const shown = useRef<Cleanup>(null); // dernier état reçu
+  const [problem, setProblem] = useState("");
+  const [current, setProject] = useSaved("project", "defaut");
+  const [draft, saveDraft] = useSaved<Draft>("draft", EMPTY);
+  const [display, saveDisplay] = useSaved<Display>("display", { view: "grid", size: "medium", fit: "cover", sort: "new", panel: false });
+  const lost = useRef(false); // le direct a été coupé : tout relire à son retour
 
   // Un film sans image de Générer n'a sa place que dans Films.
   const reloadProjects = useCallback(async () => setProjects((await call<Project[]>("GET", "projects")).filter((p) => !p.film || p.count > 0)), []);
@@ -105,16 +147,7 @@ export function StoreProvider({ children, loading, failed, lapsed, onSignedOut }
   }, [reloadProjects, reloadCharacters]);
 
   useEffect(() => {
-    const onVerified = () => {
-      if (refused.current) notify("Ta dernière action n'a pas été faite : la session était finie. Recommence.", true);
-      refused.current = false;
-    };
-    events.addEventListener("verified", onVerified);
-    return () => events.removeEventListener("verified", onVerified);
-  }, [notify]);
-
-  useEffect(() => {
-    if (lapsed) { lost.current = true; setOnline(true); setToasts([]); return; }
+    if (lapsed) { lost.current = true; setOnline(true); return; }
     if (!lost.current) load();
     let source: EventSource, retry: number, timer: number, failures = 0, closed = false;
     const later = () => { clearTimeout(timer); timer = window.setTimeout(() => reloadProjects().catch(() => {}), 400); };
@@ -167,19 +200,13 @@ export function StoreProvider({ children, loading, failed, lapsed, onSignedOut }
 
   const project = projects?.find((p) => p.id === current) ?? projects?.[0];
   const value = useMemo<Store | null>(() => studio && gpu && projects && project ? {
-    studio, gpu, online, certificate, cleanup, projects, project, setProject, reloadProjects, characters, draft, display, notify, attempt, toasts, dismiss,
+    ...messages, studio, gpu, online, certificate, cleanup, projects, project, setProject, reloadProjects, characters, draft, display,
     setDraft: (change) => saveDraft((d) => ({ ...d, ...change })),
     setDisplay: (change) => saveDisplay((d) => ({ ...d, ...change })),
-    signOut: async () => {
-      try { await call("DELETE", "session"); } catch (error) {
-        if ((error as ApiError).status !== 401) return notify(`Tu es encore connecté. ${(error as Error).message}`, true);
-      }
-      onSignedOut();
-    },
-  } : null, [studio, gpu, online, certificate, cleanup, projects, project, characters, draft, display, toasts, setProject, reloadProjects, notify, attempt, dismiss, saveDraft, saveDisplay, onSignedOut]);
+  } : null, [messages, studio, gpu, online, certificate, cleanup, projects, project, characters, draft, display, setProject, reloadProjects, saveDraft, saveDisplay]);
 
   if (!value) return problem ? failed(problem, load) : loading;
-  return <Context.Provider value={value}>{children}</Context.Provider>;
+  return <BaseContext.Provider value={value}><Context.Provider value={value}>{children}</Context.Provider></BaseContext.Provider>;
 }
 
 export interface Query { project?: string; origin?: string; favorite?: boolean; status?: string; ratio?: string; q?: string; sort?: "new" | "old"; limit?: number }

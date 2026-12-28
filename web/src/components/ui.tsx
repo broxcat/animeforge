@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type FocusEvent, type Img
 import { createPortal } from "react-dom";
 import { emit, events } from "../api";
 import { go, usePath } from "../router";
-import { useStore } from "../store";
+import { useBase, useStore } from "../store";
 
 export const cx = (...names: (string | false | null | undefined)[]) => names.filter(Boolean).join(" ");
 /** Défilement doux, sauf si le système demande moins de mouvement. */
@@ -105,7 +105,13 @@ export function useModal(ref: RefObject<HTMLDialogElement | null>) {
 export function Dialog({ title, children, onClose, wide, firm }: { title: string; children: ReactNode; onClose: () => void; wide?: boolean; firm?: boolean }) {
   const ref = useRef<HTMLDialogElement>(null);
   useModal(ref);
-  return createPortal(<dialog ref={ref} className={cx("dialog", wide && "wide")} aria-label={title}
+  // Un deuxième Échap ferme sans prévenir, même si `onClose` a refusé : la boîte revient.
+  const reopen = () => {
+    if (!ref.current || ref.current.open) return;
+    ref.current.showModal();
+    ref.current.querySelector<HTMLElement>("[data-autofocus]")?.focus();
+  };
+  return createPortal(<dialog ref={ref} className={cx("dialog", wide && "wide")} aria-label={title} onClose={reopen}
     onCancel={(e) => { if (e.target === ref.current) { e.preventDefault(); onClose(); } }}
     onPointerDown={(e) => { if (!firm && e.target === ref.current) onClose(); }}>
     <div className="dialog-body">
@@ -181,7 +187,7 @@ export function CertificateNotice() {
 }
 
 export function Messages() {
-  const { online, toasts, dismiss } = useStore();
+  const { online, toasts, dismiss } = useBase();
   const [host, setHost] = useState<Element>(document.body);
   useEffect(() => {
     const look = () => setHost([...document.querySelectorAll("dialog[open]")].at(-1) ?? document.body);

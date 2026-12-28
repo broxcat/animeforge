@@ -54,7 +54,7 @@ export function Login({ ended, username, remember = false, note, onDone }: Props
       {ready && <p className="form-note" role="status">Tu peux réessayer.</p>}
       <button className="button primary" disabled={busy || wait.left > 0}>{busy && <LoaderCircle size={16} className="spin" aria-hidden />}
         {wait.left ? `Réessayer dans ${wait.clock}` : busy ? "Connexion…" : "Se connecter"}</button>
-      {refused && <div className="form-note"><p>Mot de passe perdu ? Réinitialise-le dans le terminal :</p>
+      {refused && <div className="form-note"><p>Mot de passe perdu, ou provisoire expiré ? Demandes-en un nouveau à l'administrateur. Si c'est toi, réinitialise-le dans le terminal :</p>
         <code className="command">/home/forge/animeforge/.venv/bin/<wbr />animeforge account reset</code></div>}
     </form>
   </main>;

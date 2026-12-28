@@ -5,7 +5,7 @@ import { go, usePath, type Path } from "../router";
 import { events } from "../api";
 import { CleanupSettings } from "./Cleanup";
 import { label as filmLabel, nameOf, useFilms } from "../films";
-import { useBelow, useMedia, useSaved, useStore } from "../store";
+import { useBase, useBelow, useMedia, useSaved, useStore } from "../store";
 import { QueueDialog } from "./Queue";
 import { cx, Dialog, Menu, Popover, Segmented } from "./ui";
 
@@ -44,6 +44,13 @@ export function Sidebar() {
     </div>
     {settings && <SettingsDialog onClose={() => setSettings(false)} />}
   </nav>;
+}
+
+/** Un utilisateur n'a que sa page Compte : pas de navigation, seulement la déconnexion. */
+export function UserBand() {
+  const { signOut } = useBase();
+  return <header className="user-band"><img src="/logo.svg" alt="" width={28} height={28} /><b>AnimeForge</b>
+    <button type="button" className="button" onClick={signOut}><LogOut size={16} aria-hidden />Se déconnecter</button></header>;
 }
 
 function Notifications() {

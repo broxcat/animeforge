@@ -61,9 +61,15 @@ export interface CleanupPreview {
 }
 export interface CleanupLog extends Omit<CleanupItem, "delete_at"> { seq: number; at: number; days: number | null; files: string[]; state: "deleted" | "refused" | "pending" | "error" }
 
-export interface Session { username: string; expires: number; remember: boolean }
+/** `admin` et `must_change_password` choisissent ce que l'écran montre. Les droits, eux, sont vérifiés par le serveur à chaque demande. */
+export interface Session { username: string; expires: number; remember: boolean; admin: boolean; must_change_password: boolean }
 export interface Certificate { expires: number | null; error: string | null }
 export interface OpenSession { id: string; device: string; address: string; created: number; last_seen: number; expires: number; current: boolean }
+/** Un compte utilisateur, vu par l'administrateur. */
+export interface Managed {
+  uid: string; username: string; created: number; disabled: boolean; password_changed: number;
+  must_change_password: boolean; password_expires: number | null; password_expired: boolean;
+}
 export interface Account { username: string; password_changed: number; sessions: OpenSession[]; certificate: Certificate }
 
 export class ApiError extends Error {

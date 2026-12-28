@@ -21,11 +21,11 @@ Rien n'est encore installé ? Commence par [installation.md](installation.md). U
 *L'écran de connexion, sur téléphone.*
 
 - L'adresse ne répond que depuis le réseau local. Chaque appareil doit d'abord faire confiance au certificat d'AnimeForge : [securite.md](securite.md).
-- Il n'y a pas d'inscription. Le compte se crée une fois, dans le terminal : [securite.md](securite.md).
+- Il n'y a pas d'inscription. Le compte de l'administrateur se crée une fois, dans le terminal : [securite.md](securite.md). Il crée ensuite les autres : [Comptes des autres personnes](#comptes-des-autres-personnes).
 - Écris ton **Identifiant** et ton **Mot de passe**, puis clique sur **Se connecter**. **Afficher** montre le mot de passe.
 - **Rester connecté** garde la session 30 jours sur cet appareil. Sinon, elle dure 12 heures au plus, ou jusqu'à la fermeture du navigateur.
 - Après plusieurs erreurs, le bouton se bloque et affiche un compte à rebours.
-- Mot de passe perdu : il se réinitialise dans le terminal. L'écran affiche la commande après un refus.
+- Mot de passe perdu : demandes-en un nouveau à l'administrateur. Le sien se réinitialise dans le terminal ; l'écran affiche la commande après un refus.
 
 Si la session se termine pendant que tu travailles, la connexion s'affiche par-dessus la page. Reconnecte-toi : ton texte est toujours là. Si une action a été refusée entre-temps, un message te demande de la refaire.
 
@@ -371,7 +371,22 @@ Ouvre le menu **…** de la barre, puis **Compte**.
 - **Sessions ouvertes** : les appareils connectés. **Fermer** en déconnecte un, **Fermer les autres** ne garde que celui-ci.
 - **Certificat HTTPS** : sa date de fin. Il se renouvelle seul ; si cela échoue, une alerte s'affiche en haut de la page.
 
-**Se déconnecter** est dans le même menu. Le texte en cours dans la barre de création est alors effacé. Les images et la file restent.
+**Se déconnecter** est dans le même menu. Les textes en cours et le projet choisi sont alors oubliés par le navigateur, dans tous les onglets. Les images et la file restent.
+
+### Comptes des autres personnes
+
+Pour l'administrateur seulement, en bas de la page **Compte**.
+
+- **Créer un compte** : choisis un identifiant et écris ton propre mot de passe. Un mot de passe provisoire s'affiche **une seule fois** : copie-le ou note-le, puis donne-le de la main à la main. Il est valable 7 jours.
+- **Redonner un mot de passe** (menu **…** du compte) : s'il est perdu ou expiré. L'ancien ne marche plus et les sessions du compte se ferment.
+- **Désactiver** : la personne est déconnectée et ne peut plus entrer. Ses créations restent. **Réactiver** lui rend l'accès.
+- **Supprimer** : c'est définitif. Il faut retaper l'identifiant du compte et ton mot de passe. Ses créations restent.
+
+### Première connexion
+
+Connecte-toi avec l'identifiant et le mot de passe provisoire reçus. L'écran demande ensuite d'écrire le provisoire, puis deux fois ton nouveau mot de passe (12 caractères au moins).
+
+Pour l'instant, le compte d'un utilisateur n'ouvre que la page **Compte** : changer son mot de passe et fermer ses sessions. La création arrivera plus tard.
 
 ## Sur téléphone
 

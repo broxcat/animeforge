@@ -3,7 +3,7 @@ import { StrictMode, useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { call, emit, events, type ApiError, type Session } from "./api";
 import { CleanupNotice } from "./components/Cleanup";
-import { Sidebar } from "./components/Sidebar";
+import { Sidebar, UserBand } from "./components/Sidebar";
 import { CertificateNotice, Failure, Messages } from "./components/ui";
 import { Canvas } from "./lots/Canvas";
 import { FilmsProvider } from "./films";
@@ -14,8 +14,9 @@ import { Generate } from "./pages/Generate";
 import { Home } from "./pages/Home";
 import { Login, LoginOver } from "./pages/Login";
 import { Resources } from "./pages/Resources";
+import { FirstPassword } from "./pages/FirstPassword";
 import { usePath } from "./router";
-import { forgetDrafts, isSignOut, keepOwner, owner, StoreProvider } from "./store";
+import { forget, forgetTab, isSignOut, keepOwner, owner, StoreProvider, UserProvider } from "./store";
 import "./styles/variables.css";
 import "./styles/app.css";
 
@@ -26,17 +27,23 @@ const Wait = () => <LoaderCircle size={24} className="spin" role="status" aria-l
 function App() {
   const [session, setSession] = useState<Session | null>(); // undefined : pas encore su ; null : personne
   const [lapsed, setLapsed] = useState(false); // session finie pendant que l'app est ouverte
-  const [round, setRound] = useState(0); // un autre compte repart d'une app neuve
+  const [gone, setGone] = useState(false); // déconnexion : la page se recharge
   const [problem, setProblem] = useState("");
   const known = useRef<Session | null>(null);
   const checking = useRef<Promise<boolean>>(null);
   const path = usePath();
 
+  /** Déconnexion, ou autre compte : l'app se ferme puis la page se recharge, pour que rien du compte précédent ne reste en mémoire. */
+  const leave = useCallback(() => {
+    known.current = null;
+    setGone(true);
+    location.replace("/");
+  }, []);
   const check = useCallback(() => checking.current ??= (async () => {
     try {
       const now = await call<Session>("GET", "session", undefined, 15_000);
-      keepOwner(now.username);
-      if (known.current && known.current.username !== now.username) setRound((n) => n + 1);
+      keepOwner(now);
+      if (known.current && known.current.username !== now.username) { leave(); return true; }
       known.current = now;
       if (location.pathname === "/connexion") history.replaceState(null, "", "/");
       setSession(now); setLapsed(false); setProblem("");
@@ -46,16 +53,12 @@ function App() {
       const { status, message } = error as ApiError;
       if (status !== 401) { setProblem(message); throw error; }
       setProblem("");
-      if (known.current) setLapsed(true); else setSession(null);
+      // Par-dessus l'app, qui garde ce qui est écrit. L'écran de première connexion n'a rien à garder.
+      if (known.current && !known.current.must_change_password) setLapsed(true); else { known.current = null; setSession(null); }
       return false;
     } finally { checking.current = null; }
-  })(), []);
-  const leave = useCallback(() => {
-    known.current = null;
-    history.replaceState(null, "", "/");
-    setSession(null); setLapsed(false);
-  }, []);
-  const signedOut = useCallback(() => { forgetDrafts(); leave(); }, [leave]);
+  })(), [leave]);
+  const signedOut = useCallback(() => { forget(); leave(); }, [leave]);
   const entered = useCallback(async () => {
     await checking.current?.catch(() => {}); // une vérification partie avant la connexion répondrait « personne »
     if (!await check()) throw new Error("Le navigateur a refusé le cookie de connexion. Autorise les cookies pour cette adresse.");
@@ -64,28 +67,43 @@ function App() {
 
   useEffect(() => {
     retry();
-    const other = (e: StorageEvent) => { if (isSignOut(e) && known.current) leave(); };
+    const other = (e: StorageEvent) => { if (isSignOut(e) && known.current) { forgetTab(); leave(); } };
     events.addEventListener("signed-out", retry);
     addEventListener("storage", other);
     return () => { events.removeEventListener("signed-out", retry); removeEventListener("storage", other); };
   }, [retry, leave]);
   const out = session === null || lapsed;
-  useEffect(() => { // reconnecté dans un autre onglet
-    if (!out) return;
+  const choosing = !!session?.must_change_password;
+  useEffect(() => { // reconnecté, ou mot de passe choisi, dans un autre onglet
+    if (!out && !choosing) return;
     addEventListener("focus", retry);
     return () => removeEventListener("focus", retry);
-  }, [out, retry]);
-  useEffect(() => { const title = TITLES[path.startsWith("/films/") ? "/films" : path]; document.title = title && session && !lapsed ? `${title} · AnimeForge` : "AnimeForge"; }, [path, session, lapsed]);
+  }, [out, choosing, retry]);
+  const user = !!session && !choosing && !session.admin;
+  useEffect(() => { // un utilisateur n'a que sa page Compte, quelle que soit l'adresse
+    if (user && path !== "/compte") { history.replaceState(null, "", "/compte"); dispatchEvent(new PopStateEvent("popstate")); }
+  }, [user, path]);
+  useEffect(() => {
+    const title = TITLES[user ? "/compte" : path.startsWith("/films/") ? "/films" : path];
+    document.title = title && session && !choosing && !lapsed ? `${title} · AnimeForge` : "AnimeForge";
+  }, [path, session, user, choosing, lapsed]);
 
+  if (gone) return <main className="alone"><Wait /></main>;
   if (session === undefined) return <main className="alone">{problem ? <Failure text={problem} retry={retry} /> : <Wait />}</main>;
   if (!session) return <Login ended={!!owner()} username={owner() ?? ""} onDone={entered} />;
-  const page = path === "/films" ? <Films /> : path.startsWith("/films/") ? <FilmPage key={path} id={path.slice(7)} /> : path === "/generer" ? <Generate /> : path === "/ressources" ? <Resources /> : path === "/canvas" ? <Canvas /> : path === "/compte" ? <Account /> : <Home />;
+  if (choosing) return <FirstPassword username={session.username} onDone={entered} onSignedOut={signedOut} />;
+  const over = lapsed && <LoginOver username={session.username} remember={session.remember} note="Reconnecte-toi : tout est resté en place." onDone={entered} />;
+  if (user) return <>
+    <UserProvider lapsed={lapsed} onSignedOut={signedOut}><div className="app user"><UserBand /><Account admin={false} /><Messages /></div></UserProvider>
+    {over}
+  </>;
+  const page = path === "/films" ? <Films /> : path.startsWith("/films/") ? <FilmPage key={path} id={path.slice(7)} /> : path === "/generer" ? <Generate /> : path === "/ressources" ? <Resources /> : path === "/canvas" ? <Canvas /> : path === "/compte" ? <Account admin /> : <Home />;
   return <>
-    <StoreProvider key={round} lapsed={lapsed} onSignedOut={signedOut} loading={<main className="alone"><Wait /></main>}
+    <StoreProvider lapsed={lapsed} onSignedOut={signedOut} loading={<main className="alone"><Wait /></main>}
       failed={(text, again) => <main className="alone"><Failure text={text} retry={again} /></main>}>
       <FilmsProvider><div className="app"><Sidebar /><CertificateNotice /><CleanupNotice />{page}<Messages /></div></FilmsProvider>
     </StoreProvider>
-    {lapsed && <LoginOver username={session.username} remember={session.remember} note="Reconnecte-toi : tout est resté en place." onDone={entered} />}
+    {over}
   </>;
 }
 
