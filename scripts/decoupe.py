@@ -9,7 +9,7 @@ DEMANDE.json est une liste. Chaque demande a une « action » :
           « dans » : [boîte, masque connu] quand « apres » ne refait qu'une découpe de « avant ».
   redessine {"fond", "vu", "apres", "sortie", "masque", "dans"} : le sujet refait seul sur un fond uni, posé à la place de l'ancien sur « fond »,
           la pièce d'avant lui ; « vu » est l'image où il a été ajouté. Refusé si la silhouette n'est plus la même.
-  visage  {"image", "masque", "peau", "tissu", "planche"} : visage du sujet et écart de teint avec la planche.
+  visage  {"image", "masque", "peau", "tissu", "planche", "tete"?} : visage du sujet et écart de teint avec la planche.
   couleurs  {"image", "masque", "peau", "tissu", "planche", "sortie"} : couleurs du sujet ramenées vers sa planche.
   marque    {"image", "visage", "tourne", "marques": [[planche, [x, y, rayon], tête]], "sortie"} : grain de beauté reporté de la planche.
 Rend pour chaque demande la boîte du sujet, celle de son visage, et ce qui permet de juger l'essai.
@@ -204,8 +204,9 @@ def subject(before, after, fixed=None):
     return ndimage.binary_fill_holes(np.isin(names, body[body > 0])), gap
 
 
-def kept(before, after):
-    """Part de la pièce encore là : blocs dont les traits se retrouvent à quelques pixels près. 0,8 si elle est gardée, 0,3 si elle est redessinée."""
+def kept(before, after, but=None):
+    """Part de la pièce encore là : blocs dont les traits se retrouvent à quelques pixels près. 0,8 si elle est gardée, 0,3 si elle est redessinée.
+    `but` : le sujet, dont les blocs ne comptent pas ; dans une découpe serrée il en couvre la moitié."""
     def lines(image):
         grey = ndimage.gaussian_filter(image.astype(np.float32) @ np.array([0.299, 0.587, 0.114], np.float32), 2)
         return np.hypot(ndimage.sobel(grey, 0), ndimage.sobel(grey, 1))
@@ -214,7 +215,7 @@ def kept(before, after):
     for y in range(reach, old.shape[0] - side - reach, side):
         for x in range(reach, old.shape[1] - side - reach, side):
             block = old[y:y + side, x:x + side].ravel()
-            if block.std() > 4:
+            if block.std() > 4 and (but is None or but[y:y + side, x:x + side].mean() < 0.1):
                 seen.append(max(np.corrcoef(block, new[y + dy:y + dy + side, x + dx:x + dx + side].ravel())[0, 1]
                                 for dy in range(-reach, reach + 1, 2) for dx in range(-reach, reach + 1, 2)) > 0.5)
     return round(float(np.mean(seen)), 2) if seen else 1.0
@@ -346,6 +347,8 @@ def face(asked):
     colors, wanted = lab(image.astype(np.float32)), lab(np.array(asked["peau"]))
     far = (colors - wanted) * (0.45, 1, 1)  # une peau à l'ombre garde sa teinte et perd de la clarté
     skin = mask & (np.linalg.norm(far, axis=-1) < FACE_NEAR) & (colors[..., 0] > 30)
+    if asked.get("tete"):  # un manteau beige éclairé ressemble à une peau : la tête est dans le haut du corps
+        skin[top + round(max(0.22 * (bottom - top), 0.9 * (right - left))):] = False
     names, count = ndimage.label(ndimage.binary_opening(skin, disc(1)))
     best, found = 0, None
     for number, where in enumerate(ndimage.find_objects(names), 1):
