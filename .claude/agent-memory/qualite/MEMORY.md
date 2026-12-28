@@ -10,3 +10,4 @@
 - [Préparation des films AF-10](preparation-films-af10.md) — essais prêts en simulation, pas de verdict ; pièges du dossier commun et du terminal
 - [Contrôle des films, AF-10](controle-films-af10.md) — accord sur le simulé, défauts vus seulement avec deux onglets et 10 plans
 - [Images et lot d'AF-15](controle-images-af15.md) — images refusées, lot accepté au 2e contrôle ; faux échec « temps [] » de ffprobe par tuyau
+- [Contrôle 1080p, AF-32](controle-1080p-af32.md) — refus puis accord ; tuile fantôme après annulation, piège du cache de ComfyUI
