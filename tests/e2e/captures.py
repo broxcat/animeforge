@@ -9,6 +9,8 @@ import argparse
 import tempfile
 from pathlib import Path
 
+from playwright.sync_api import Error
+
 from instance import PASSWORD, USER, Instance, chromium
 
 SIZES = {"1440": {"viewport": {"width": 1440, "height": 900}},
@@ -48,8 +50,12 @@ class Camera:
     def until(self, script: str):
         """Attend sans wait_for_function : la politique de sécurité de la page interdit eval."""
         for _ in range(100):
-            if self.page.evaluate(script):
-                return
+            try:
+                if self.page.evaluate(script):
+                    return
+            except Error as error:  # la page se recharge (déconnexion, autre compte) : on regarde la suivante
+                if "Execution context was destroyed" not in str(error):
+                    raise
             self.page.wait_for_timeout(100)
         raise AssertionError(f"Jamais vrai : {script}")
 

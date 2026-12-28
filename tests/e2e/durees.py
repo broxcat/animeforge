@@ -1,8 +1,10 @@
 """Durée d'une connexion refusée : identifiant connu, inconnu ou malformé. À lancer seul, sans autre essai en parallèle.
 
-    python tests/e2e/durees.py [ESSAIS_PAR_CAS] [--adresses]
+    python tests/e2e/durees.py [ESSAIS_PAR_CAS] [--adresses | --etats]
 
 --adresses : identifiant connu ou inconnu, depuis une adresse déjà connectée ou neuve.
+
+--etats : mot de passe faux, inconnu, désactivé et provisoire expiré (avec leur bon mot de passe), supprimé.
 
 Ordre mélangé, une connexion neuve par essai, horloge avancée pour ne jamais tomber sur une attente.
 """
@@ -16,6 +18,7 @@ import tempfile
 import time
 from pathlib import Path
 
+from comptes import SECRET, Admin
 from instance import HOST, USER, Instance
 
 CASES = {"connu": USER, "inconnu": "personne", "vide": "", "long": "n" * 5000, "accents": "éèà" * 20, "nul": "a\0b", "liste": ["a"], "absent": None}
@@ -30,18 +33,27 @@ def main():
     if places:
         CASES = {"connu": USER, "inc.": "personne", "connu/n": USER, "inc./n": "personne"}  # /n : adresse neuve
         source = {name: "127.0.0.99" if name.endswith("/n") else "127.0.0.98" for name in CASES}
+    states = "--etats" in sys.argv
+    if states:
+        CASES = {"connu": USER, "inconnu": "personne", "désact.": "desactive", "expiré": "expire", "supprimé": "supprime"}
     order = [name for name in CASES for _ in range(count)]
     random.Random(29).shuffle(order)
     took = {name: [] for name in CASES}
     with tempfile.TemporaryDirectory(prefix="animeforge-durees-") as folder, Instance(Path(folder), empty=True) as site:
+        right = {}
         if places:
             site.token(source="127.0.0.98")
+        if states:
+            admin = Admin(site)
+            for what, name in (("désactiver", "desactive"), ("supprimer", "supprime")):
+                admin.act(what, admin.user(name)[0], name)
+            right = {"désact.": SECRET, "supprimé": SECRET, "expiré": admin.create("expire")[1]}
         for i, name in enumerate(order):
             if places:
                 site.later(4_000 * (i + 1))  # reste sous 90 jours : l'adresse demeure connue
             elif i % 4 == 0:
-                site.later(100_000 * (i // 4 + 1))
-            body = {"password": "faux mot de passe", "remember": False}
+                site.later(100_000 * (i // 4 + 8))  # au-delà de sept jours : le provisoire a expiré
+            body = {"password": right.get(name, "faux mot de passe"), "remember": False}
             if CASES[name] is not None:
                 body["username"] = CASES[name]
             link = site.link(source.get(name, HOST))

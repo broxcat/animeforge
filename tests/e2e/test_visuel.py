@@ -282,3 +282,75 @@ def test_cause_lisible_sur_telephone(site, open_page, way):
     expect(tile.get_by_role("button", name="Réessayer")).to_be_in_viewport()
     assert c.page.evaluate(CLIPPED) == []
     assert c.page.evaluate("() => document.documentElement.scrollWidth - innerWidth") <= 0
+
+
+# Couleur au survol : fond opaque et voile par-dessus ; rend (rouge, vert, bleu) et le contraste du texte.
+RED = """e => { const s = getComputedStyle(e), n = t => (t.match(/[\\d.]+/g) || []).map(Number), veil = n(s.backgroundImage).slice(0, 4), base = n(s.backgroundColor);
+  const back = base.slice(0, 3).map((v, i) => veil.length === 4 ? veil[i] * veil[3] + v * (1 - veil[3]) : v), ink = n(s.color);
+  const lum = c => { const [r, g, b] = c.map(v => { v /= 255; return v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }); return .2126 * r + .7152 * g + .0722 * b; };
+  const a = lum(ink), z = lum(back); return [back.map(Math.round), (Math.max(a, z) + .05) / (Math.min(a, z) + .05)]; }"""
+
+
+@pytest.mark.parametrize("width", ["1440", "390"])
+def test_boutons_rouges_au_survol(alone, open_page, width):
+    """Chaque confirmation qui supprime ou arrête reste rouge et lisible au survol. Rien n'est confirmé."""
+    import os
+    import re
+    from pathlib import Path
+
+    from comptes import Admin
+    from films import Films
+    alone.mode("flash")
+    f = Films(alone)
+    ident = f.make("Un film à supprimer.")
+    f.until(ident, "waiting", "storyboard")
+    Admin(alone).user("copain")
+    c = open_page(alone, width)
+    page, seen = c.page, {}
+
+    def red(what):
+        button = page.locator("dialog[open] .button.danger-solid")
+        expect(button).to_have_count(1)
+        page.mouse.move(0, 0)
+        page.wait_for_timeout(300)
+        calm = button.evaluate(RED)
+        button.hover()
+        page.wait_for_timeout(300)
+        seen[what] = button.inner_text(), calm, button.evaluate(RED)
+        if folder := os.environ.get("ANIMEFORGE_E2E_CAPTURES"):
+            page.screenshot(path=Path(folder) / f"rouge-{what}-{width}.png")
+        page.keyboard.press("Escape")
+        expect(page.get_by_role("dialog")).to_have_count(0)
+
+    def menu(button, item):
+        button.click()
+        page.get_by_role("menuitem", name=item).click()
+    c.go("/ressources")
+    page.get_by_role("button", name="Sélectionner", exact=True).click()
+    page.locator(".tile-open").first.click()
+    page.get_by_role("toolbar", name="Sélection").get_by_role("button", name="Supprimer").click()
+    red("image")
+    c.go("/ressources", tab="characters")
+    menu(page.get_by_role("button", name=re.compile("^Actions.*Mika")).first, "Supprimer")
+    red("personnage")
+    c.go("/generer", project="decors", panel=True)
+    menu(page.get_by_role("button", name=re.compile("^Actions.*Décors")).first, "Supprimer")
+    red("projet")
+    page.goto(f"{alone.url}/films/{ident}")
+    page.get_by_role("button", name="Supprimer le plan 1").click()
+    red("plan")
+    menu(page.get_by_role("button", name="Actions du film"), "Supprimer le film")
+    red("film")
+    page.goto(alone.url + "/compte")
+    page.get_by_role("button", name="Fermer les autres").click()
+    red("sessions")
+    menu(page.get_by_role("button", name="Actions pour copain"), "Désactiver")
+    red("desactiver")
+    menu(page.get_by_role("button", name="Actions pour copain"), "Supprimer")
+    red("compte")
+    print(seen)
+    assert len(seen) == 8
+    for what, (text, calm, over) in seen.items():
+        for (r, g, b), contrast in (calm, over):
+            assert r > 150 and r > 2 * max(g, b) and contrast >= 4.5, (what, text, calm, over)
+        assert calm != over, f"{what} : le survol ne se voit pas"

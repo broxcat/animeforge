@@ -41,6 +41,7 @@ import random
 import shutil
 import signal
 import sqlite3
+import socket
 import ssl
 import subprocess
 import sys
@@ -218,6 +219,7 @@ def chromium(folder: Path):
     os.environ["NODE_EXTRA_CA_CERTS"] = str(tls / AUTHORITY)  # pour context.request
     with sync_playwright() as p:
         browser = p.chromium.launch(env={**os.environ, "HOME": str(folder / "home")})
+        browser.home = str(folder / "home")  # pour en lancer un second, avec d'autres options
         try:
             yield browser, tls
         finally:
@@ -536,6 +538,10 @@ class Instance:
         return self.inside / "acces/tls" / AUTHORITY
 
     def start(self):
+        for port in (self.port, self.http_port):  # sinon le serveur qui l'occupe répondrait à la place du nouveau
+            with socket.socket() as probe:
+                if not probe.connect_ex((HOST, port)):
+                    raise RuntimeError(f"Port {port} déjà pris : un autre serveur d'essai y répond.")
         self.folder.mkdir(parents=True, exist_ok=True)
         with open(self.folder / "calculs.jsonl", "a") as journal:
             journal.write('{"event": "boot"}\n')

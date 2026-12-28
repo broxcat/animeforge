@@ -29,6 +29,7 @@ ANIMEFORGE_E2E_PORT=8746 $T --basetemp=DOSSIER tests/e2e/test_pannes.py  # une p
 .venv/bin/python tests/e2e/captures.py DOSSIER                           # captures à 1440, 1024 et 390 px
 .venv/bin/python tests/e2e/instance.py DOSSIER_JETABLE                   # instance à la main ; essayeur, essai-jetable
 .venv/bin/python tests/e2e/durees.py                                     # durée des connexions refusées ; seul, machine calme
+.venv/bin/python tests/e2e/durees.py 150 --etats                         # inconnu, désactivé, provisoire expiré, supprimé
 .venv/bin/python tests/e2e/durees.py 150 --adresses                      # la même mesure, adresse déjà connue ou neuve
 unshare -rn .venv/bin/python tests/e2e/hors_reseau.py                    # adresses hors du réseau local, dans un réseau privé jetable
 ```
@@ -57,6 +58,8 @@ ls tests/test_*.py | xargs -P 6 -I{} sh -c 'n=$(basename {} .py); nice .venv/bin
 - `DOSSIER_JETABLE/horloge` avance l'heure du serveur, en secondes : durée des sessions et des attentes.
 - `ANIMEFORGE_E2E_RENEW=2` : certificat vérifié toutes les 2 s au lieu de chaque jour.
 - Sans `ANIMEFORGE_E2E`, `.venv/bin/pytest` ignore ces tests.
+- `tests/e2e/comptes.py` : administrateur et utilisateurs d'essai par l'API. Un utilisateur agit depuis une autre adresse (`127.0.0.x`), sinon ses échecs se mêlent à ceux de l'administrateur.
+- Bouton « Précédent » : seul le Chromium complet (`channel="chromium"`) garde les pages quittées en mémoire. La version allégée, celle des autres essais, ne le fait jamais.
 - `DOSSIER_JETABLE/mode` provoque les pannes : `fast`, `slow`, `hold`, `sourd` (comme `hold`, mais l'annulation n'est vue qu'au changement de mode), `comfy`, `vram`, `vram-ours` (place tenue par nos moteurs), `oom` (mémoire épuisée pendant le calcul), `lost`, `error`, `burn` (111 °C à chaque calcul).
 - Un mode peut viser une étape ou un plan : `hold:video`, `error:image:p2`. Ailleurs, le moteur va vite (`flash`).
 - `DOSSIER_JETABLE/calculs.jsonl` : chaque chargement et chaque calcul des moteurs, avec processus, graine, texte et VRAM. `films.faults` y cherche deux modèles ou deux processus à la fois, une VRAM non rendue, un calcul refait ; `test_films_outils.py` prouve qu'il les trouve.
@@ -87,6 +90,9 @@ ls tests/test_*.py | xargs -P 6 -I{} sh -c 'n=$(basename {} .py); nice .venv/bin
 
 - [ ] Se connecter, se déconnecter, se tromper, attendre après trop d'essais, avec et sans « Rester connecté ».
 - [ ] Compte : changer le mot de passe, fermer une session, fermer toutes les autres.
+- [ ] Comptes (`test_comptes_ecran.py`) : créer, copier et donner le provisoire, première connexion, désactiver, réactiver, redonner, supprimer ; liste vide, longue, noms de 32 signes ; chaque refus sous son champ ; tout au clavier.
+- [ ] Utilisateur : chaque adresse mène à sa page Compte, aucune demande hors de ses routes, aucun mot de l'administrateur à l'écran.
+- [ ] Changer de compte dans le même onglet, dans deux onglets et avec « Précédent » : rien de l'autre compte à l'écran ni dans le navigateur.
 - [ ] Session finie pendant qu'on écrit : reconnexion au même endroit, aucun texte perdu, pas de fausse « Connexion perdue ».
 - [ ] Créer depuis l'Accueil et depuis Générer ; recharger la page pendant et après le calcul.
 - [ ] Grille, liste, vue agrandie, favori, téléchargement, variante, même graine.
@@ -111,12 +117,19 @@ ls tests/test_*.py | xargs -P 6 -I{} sh -c 'n=$(basename {} .py); nice .venv/bin
 - [ ] Carte trop chaude, avec de faux capteurs : pause, coupure, trois coupures de suite, annulation et arrêt du service pendant l'attente (`tests/e2e/test_thermique.py`).
 - [ ] Protection thermique : relevé bloqué puis débloqué, capteurs muets, 109 °C atteint avant que le moteur soit lancé, jamais un autre processus tué.
 - [ ] Renouvellement du certificat raté : l'ancien reste servi, alerte dans l'app et dans le journal.
+- [ ] Transformation de la base des comptes (`test_comptes.py`) : base écrite par le vrai ancien code, processus tué à chaque écriture du disque, plusieurs démarrages à la fois, retour arrière de `docs/depannage.md` suivi à la lettre. Une session ouverte avant reste valable.
 - [ ] Fichier importé faux, trop lourd ou trop grand : refus expliqué.
 - [ ] Suppression automatique (`tests/e2e/test_nettoyage.py`) : empreintes d'une arborescence témoin avant et après ; serveur tué à chaque étape, heure avancée et reculée en marche et à l'arrêt, base verrouillée, disque plein, calcul en cours, jeton rejoué, liste changée dans un autre onglet. Au doute, elle garde.
 
 ## 4. Sécurité
 
 - [ ] Chaque route répond 401 sans session. La liste vient de l'application, jamais recopiée.
+- [ ] Rôles (`test_comptes.py`) : chaque route tirée de l'application répond 403 à un utilisateur et à un compte provisoire, sauf la liste de `docs/api.md` ; adresses, méthodes et en-têtes déguisés ; champs `role`, `uid`, `admin`, `disabled` ajoutés partout ; vrais fichiers, vignettes, prises et ZIP de l'administrateur. Bases et fichiers identiques après.
+- [ ] Aucune action ne vise l'administrateur ; un utilisateur ne voit et ne ferme que ses sessions.
+- [ ] Essais contre un compte : pas plus en une heure avec une ruse (connexion à soi, changement de mot de passe, provisoire redonné, noms mêlés) que sans. Relevé : 12 au plus.
+- [ ] Désactiver, supprimer ou redonner pendant une connexion ou un changement de mot de passe, à dix moments : aucune session ne survit.
+- [ ] Provisoire : 7 jours, session ouverte comprise ; absent des bases, des journaux, du stockage et de la mémoire de la page après fermeture (avec un témoin qui le trouve avant).
+- [ ] Inconnu, désactivé, provisoire expiré, supprimé : même réponse et même durée. Limite connue, conséquence des adresses connues par compte, et pas plus loin : après dix échecs venus d'ailleurs, une adresse connue d'un compte utilisable y répond 401, et 429 partout ailleurs (`test_ce_que_dit_une_adresse_connue`).
 - [ ] `Host` et `Origin` étrangers, absents, en HTTP ou avec un autre port refusés. Adresse hors du réseau local refusée.
 - [ ] Mots de passe essayés à la suite : attente croissante par adresse et par compte, 15 min au plus, jamais définitive, gardée au redémarrage.
 - [ ] Identifiant connu, inconnu ou malformé : même code, même corps, mêmes en-têtes, même durée (médianes et dispersion notées).
@@ -140,6 +153,7 @@ ls tests/test_*.py | xargs -P 6 -I{} sh -c 'n=$(basename {} .py); nice .venv/bin
 - [ ] Grille « Rempli » : images en hauteur entières, autres formats recadrés, tuile toujours en 16:9.
 - [ ] Aucune nouvelle valeur de style hors de `variables.css`.
 - [ ] Contraste de 4,5:1 au moins, mesuré.
+- [ ] Boutons rouges des confirmations : toujours rouges et lisibles au survol, dans les comptes, projets, images, personnages, plans et films (`test_boutons_rouges_au_survol`).
 
 ## 6. Clavier et mouvement
 

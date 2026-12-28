@@ -19,7 +19,8 @@ from pathlib import Path
 ROOT = Path(__file__).parents[2]
 CUT = {"test_thermique": 6, "test_securite": 4, "test_connexion": 4, "test_nettoyage": 4, "test_focus": 3, "test_pannes": 3,
        "test_films_coupures": 3, "test_films_pannes": 3, "test_telechargement": 2, "test_visuel": 2, "test_parcours": 2,
-       "test_films_ecran": 2, "test_films_parcours": 2, "test_films_longs": 3, "test_films_lucas": 2, "test_resolutions": 4, "test_annulation": 3}
+       "test_films_ecran": 2, "test_films_parcours": 2, "test_films_longs": 3, "test_films_lucas": 2, "test_resolutions": 4, "test_annulation": 3,
+       "test_comptes": 6, "test_comptes_ecran": 4}
 
 
 def pytest(*args, **env):

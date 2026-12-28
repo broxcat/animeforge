@@ -1,14 +1,13 @@
 """Accès : routes, cookie, sessions, attentes, origine, texte affiché. Requêtes brutes sur le vrai port HTTPS."""
 
 import contextlib
-import hashlib
 import json
 import re
-import sqlite3
 import threading
 import time
 
 import pytest
+from comptes import SECRET, Admin, access
 from instance import COOKIE, HOST, PASSWORD, USER
 
 IDS = {"projects": "toits", "media": "b00000000001", "characters": "a00000000001", "sessions": "inconnue"}
@@ -220,13 +219,15 @@ def test_attente_croissante_conservee_jamais_definitive(alone):
     for _ in range(14):
         shift += waits[-1] + 1
         alone.later(shift)
+        start = time.monotonic()
         code, _, body = alone.session("toujours faux")
         assert code == 401, (code, body, waits)
         code, _, body = alone.session("toujours faux")
-        if code == 429:
-            waits.append(json.loads(body)["retry_after"])
+        if code == 429:  # le temps passé entre les deux demandes est déjà déduit : on le rend, le disque se bloque parfois plusieurs secondes
+            wait, spent = json.loads(body)["retry_after"], time.monotonic() - start
+            waits.append(min(900, wait + int(spent + 1)) if wait < 900 else wait)
     print("attentes :", waits)
-    assert waits == sorted(waits) and waits[-1] > waits[0] and max(waits) <= 900
+    assert all(b >= a for a, b in zip(waits, waits[1:])) and waits[-1] > waits[0] and max(waits) <= 900
     alone.later(shift + waits[-1] + 1)
     assert alone.session()[0] == 200, "jamais définitive"
 
@@ -278,16 +279,33 @@ def test_attaque_sans_fin(alone):
     assert alone.session(source=known)[0] == 200
 
 
-def test_adresse_connue_ne_dit_rien_du_compte(alone):
-    """Depuis une adresse connue, identifiant réel et inventé se comportent pareil, attente comprise."""
-    assert alone.session(source="127.0.0.70")[0] == 200
-    seen = []
-    for name in (USER, "personne"):
-        for i in range(12):
-            alone.session("faux", name, source=f"127.0.{2 if name == USER else 3}.{i + 2}")
-        seen.append([alone.session("faux", name, source="127.0.0.70")[0] for _ in range(7)])
-        alone.later(100_000 * len(seen))
-    assert seen[0] == seen[1] == [401] * 5 + [429] * 2, seen
+def test_ce_que_dit_une_adresse_connue(alone):
+    """Limite connue, conséquence des adresses connues par compte (AF-36) et écrite dans docs/securite.md :
+    après dix échecs venus d'ailleurs, une adresse connue d'un compte utilisable y répond 401 là où un nom inventé
+    répond 429. La fuite s'arrête là : un compte réel jamais connecté d'ici, désactivé, ou au provisoire expiré répond
+    exactement comme un nom inventé, et avant les dix échecs tous sont pareils."""
+    here, admin = "127.0.0.70", Admin(alone)
+    names = {USER: PASSWORD, "ailleurs": SECRET, "desactive": SECRET, "expire": None, "personne": SECRET}
+    assert alone.session(source=here)[0] == 200
+    admin.user("ailleurs", "127.0.0.72")
+    off, _ = admin.user("desactive", here)
+    admin.act("désactiver", off, "desactive")
+    _, temporary = admin.create("expire")
+    alone.token(username="expire", password=temporary, source=here)
+    late = 8 * 86400
+    calm, locked = {}, {}
+    for i, name in enumerate(names):
+        alone.later(late + 200_000 * i)
+        calm[name] = [alone.session("faux", name, source=here)[0::2] for _ in range(7)]
+        alone.later(late + 200_000 * i + 100_000)
+        for j in range(12):
+            alone.session("faux", name, source=f"127.0.{i + 2}.{j + 2}")
+        locked[name] = [alone.session("faux", name, source=here)[0::2] for _ in range(7)]
+    assert [code for code, _ in calm[USER]] == [401] * 5 + [429] * 2
+    assert all(seen == calm[USER] for seen in calm.values()), calm
+    assert [code for code, _ in locked.pop(USER)] == [401] * 5 + [429] * 2
+    waits = {name: [(code, json.loads(body)["retry_after"]) for code, body in seen] for name, seen in locked.items()}
+    assert all(code == 429 and abs(wait - waits["personne"][0][1]) <= 2 for seen in waits.values() for code, wait in seen), waits
 
 
 def test_adresses_connues_oubliees_avec_le_mot_de_passe(alone):
@@ -295,13 +313,13 @@ def test_adresses_connues_oubliees_avec_le_mot_de_passe(alone):
     alone.token(source="127.0.0.80")
     mine = alone.token(source="127.0.0.81")
     assert alone.ask("POST", "/api/account/password", {"current": PASSWORD, "new": "une phrase bien plus longue"}, Cookie=mine, source="127.0.0.81")[0] == 200
-    with contextlib.closing(sqlite3.connect(alone.folder / "acces/access.db")) as db:
-        assert db.execute("SELECT address FROM known").fetchall() == [("127.0.0.81",)]
+    assert known(alone) == ["127.0.0.81"]
 
 
-def known(site):
-    with contextlib.closing(sqlite3.connect(site.folder / "acces/access.db")) as db:
-        return sorted(r[0] for r in db.execute("SELECT address FROM known"))
+def known(site, name=USER):
+    """Adresses connues d'un compte. L'ancienne table `known`, commune à tous, n'est plus lue ni écrite."""
+    assert access(site, "SELECT COUNT(*) FROM known") == [(0,)]
+    return sorted(a for (a,) in access(site, "SELECT address FROM known_accounts k JOIN accounts a ON a.uid = k.uid WHERE a.username = ?", name))
 
 
 def test_adresse_connue_seulement_apres_une_reussite(alone):
@@ -401,23 +419,17 @@ def test_429_identique_connu_ou_non(alone):
 
 
 def test_compte_d_un_autre(alone):
-    """Un deuxième compte, ajouté dans la base d'essai : ses sessions ne se voient pas et ne se ferment pas."""
+    """Un vrai deuxième compte : ses sessions ne se voient pas, ne se ferment pas, et son mot de passe ne bouge pas."""
     mine = alone.token()
-    with contextlib.closing(sqlite3.connect(alone.folder / "acces/access.db")) as db, db:
-        columns = [c[1] for c in db.execute("PRAGMA table_info(accounts)")][1:]
-        db.execute(f"INSERT INTO accounts ({', '.join(columns)}) SELECT {', '.join(columns)} FROM accounts".replace(
-            "SELECT username, fingerprint", "SELECT 'autre', 'autre'"))
-        other = db.execute("SELECT id FROM accounts WHERE username = 'autre'").fetchone()[0]
-        row = list(db.execute("SELECT * FROM sessions").fetchone())
-        row[0], row[1], row[2] = "feedfeedfeedfeed", hashlib.sha256(b"jeton-de-l-autre").hexdigest(), other
-        db.execute(f"INSERT INTO sessions VALUES ({', '.join('?' * len(row))})", row)
-    theirs = f"{COOKIE}=jeton-de-l-autre"
+    _, theirs = Admin(alone, remember=False).user("autre")
+    alone.ask("POST", "/api/account/sessions/close-others", Cookie=mine)
     assert json.loads(alone.ask("GET", "/api/session", Cookie=theirs)[2])["username"] == "autre"
-    assert "feedfeedfeedfeed" not in [s["id"] for s in listed(alone, mine)] and len(listed(alone, theirs)) == 1
-    assert alone.ask("DELETE", "/api/account/sessions/feedfeedfeedfeed", Cookie=mine)[0] == 404
+    [other] = listed(alone, theirs)
+    assert [s["current"] for s in listed(alone, mine)] == [True] and other["id"] not in str(listed(alone, mine))
+    assert alone.ask("DELETE", f"/api/account/sessions/{other['id']}", Cookie=mine)[0] == 404
     assert json.loads(alone.ask("POST", "/api/account/sessions/close-others", Cookie=mine)[2])["closed"] == 0
     assert alone.ask("POST", "/api/account/password", {"current": PASSWORD, "new": "une phrase bien plus longue"}, Cookie=mine)[0] == 200
-    assert alone.ask("GET", "/api/session", Cookie=theirs)[0] == 200
+    assert alone.ask("GET", "/api/session", Cookie=theirs)[0] == 200 and alone.session(SECRET, "autre", source="127.0.0.73")[0] == 200
 
 
 def test_rien_d_ecrit_en_clair(alone):

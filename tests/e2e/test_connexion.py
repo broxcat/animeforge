@@ -116,8 +116,9 @@ def test_trop_d_essais_puis_reactivation(alone, open_page):
 def test_serveur_injoignable(alone, open_page):
     page = open_page(alone, login=False).page
     page.goto(alone.url)
-    alone.stop()
     name, secret = fields(page)
+    expect(name).to_be_visible()  # le serveur doit avoir répondu une fois : le cas inverse est l'essai suivant
+    alone.stop()
     name.fill(USER)
     secret.fill(PASSWORD)
     page.keyboard.press("Enter")
@@ -128,6 +129,17 @@ def test_serveur_injoignable(alone, open_page):
         secret.fill(PASSWORD)
     page.get_by_role("button", name="Se connecter").click()
     expect(page.locator("nav.sidebar")).to_be_visible()
+
+
+def test_serveur_perdu_pendant_l_ouverture(alone, open_page):
+    """Serveur arrêté entre la page et sa première demande : la page le dit, et « Réessayer » suffit ensuite."""
+    page = open_page(alone, login=False).page
+    page.route("**/api/**", lambda r: r.abort())
+    page.goto(alone.url)
+    expect(page.get_by_text(re.compile("injoignable|ne répond pas|Connexion au serveur", re.I)).first).to_be_visible()
+    page.unroute("**/api/**")
+    page.get_by_role("button", name=re.compile("Réessayer")).click()
+    expect(fields(page)[0]).to_be_visible(timeout=30000)
 
 
 def test_compte_mot_de_passe(alone, open_page):

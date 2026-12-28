@@ -15,8 +15,10 @@ MOMENTS = [("load", "storyboard"), ("milieu", "storyboard"), ("apres", "storyboa
 @pytest.mark.parametrize("moment", MOMENTS, ids="-".join)
 def test_serveur_tue(bare, moment):
     bare.die(*moment)
-    ident = Films(bare).make(auto=True)
+    with suppress(ConnectionError):  # il peut mourir avant d'avoir répondu : la demande, elle, est déjà enregistrée
+        Films(bare).make(auto=True)
     bare.process.wait(40)
+    [(ident,)] = bare.rows("SELECT project FROM films")
     assert bare.process.returncode == -9 and not (bare.folder / "tue").exists()
     lines, before = bare.computed(), tree(bare)
     cut = lines[-1] if lines[-1]["event"] == "start" or moment[0] == "apres" else None
