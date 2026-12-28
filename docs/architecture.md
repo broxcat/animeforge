@@ -37,7 +37,7 @@ flowchart TD
     H -->|pause ou coupe| L
     W --> D[(SQLite et fichiers<br/>/srv/projects)]
     C --> D
-    W --> K[(Compte et certificats<br/>~/.config/animeforge)]
+    W --> K[(Comptes et certificats<br/>~/.config/animeforge)]
 ```
 
 ## Machine (vérifiée le 25/12/2026)
@@ -208,7 +208,7 @@ Une ligne de commande et une interface web (AF-27). ComfyUI et llama-server éco
 - **Avancement** : ComfyUI donne les pas de calcul par WebSocket, le serveur les envoie aux pages par SSE.
 - **Fichiers** : tous dans `media/`, nommés par identifiant. Changer de projet ne déplace aucun fichier. Le navigateur n'envoie que des identifiants.
 - **Personnages** : @ insère un identifiant ; le serveur le remplace par la description, mot pour mot. Le texte complet est gardé avec l'image : la refaire ne dépend pas d'une fiche modifiée depuis. AF-15 enrichira ces fiches.
-- **Accès** (`accounts.py`, `auth.py`) : identifiant et mot de passe, haché avec scrypt et un sel unique. Compte, sessions, essais et journal sont dans `~/.config/animeforge/access.db`, à part des projets. Un seul compte, base prête pour plusieurs ; il se crée et se réinitialise dans le terminal. Essais limités par adresse et par compte, avec une attente de 30 s à 15 min ; une adresse déjà connectée avec succès échappe à l'attente du compte, jamais à la sienne. Sessions de 30 jours ou 12 heures, stockées hachées, cookie `__Host-` Secure, HttpOnly et SameSite=Strict. Chaque requête est contrôlée avant toute route : adresse privée, HTTPS, Host, Origin, taille, session. Changer le mot de passe ferme les autres sessions.
+- **Accès** (`accounts.py`, `auth.py`) : identifiant et mot de passe, haché avec scrypt et un sel unique. Comptes, sessions, essais et journaux sont dans `~/.config/animeforge/access.db`, à part des projets. Un seul administrateur, garanti par la base, créé et réinitialisé dans le terminal ; il gère les utilisateurs dans l'app. Le rôle est relu à chaque requête, et une liste fermée dit ce qu'un utilisateur peut appeler (sa session et son compte) : toute autre route, même future, lui est refusée. Chaque compte a un `uid` aléatoire jamais réutilisé, qui servira à relier les créations à leur auteur (AF-37). Essais limités par adresse et par compte, avec une attente de 30 s à 15 min ; une adresse déjà connectée à un compte échappe à l'attente de ce compte, jamais à la sienne ; une réussite n'efface que les échecs faits contre ce compte. Sessions de 30 jours ou 12 heures, stockées hachées, cookie `__Host-` Secure, HttpOnly et SameSite=Strict. Chaque requête est contrôlée avant toute route : adresse privée, HTTPS, Host, Origin, taille, session. Changer le mot de passe ferme les autres sessions.
 - **HTTPS** (`certs.py`, `server.py`) : autorité locale limitée à `192.168.0.128` et `animeforge.local`, certificat de 90 jours refait par le service 30 jours avant la fin, sans redémarrage. Un échec s'affiche dans l'interface. Voir `docs/securite.md`.
 - Limites connues : la clé de l'autorité reste sur le container, car le renouvellement en a besoin ; pendant une attaque continue depuis le réseau local, un nouvel appareil peut attendre tant qu'elle dure ; les sessions ouvertes et les adresses déjà connues ne sont pas touchées.
 - Les imports (PNG, JPEG, WebP, 20 Mo et 50 mégapixels au plus) sont décodés puis réencodés, sans métadonnées.

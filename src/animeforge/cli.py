@@ -62,7 +62,7 @@ def build_parser() -> argparse.ArgumentParser:
     serve.add_argument("--http-port", type=int, default=Settings.http_port, help="ne fait que rediriger vers HTTPS")
     serve.add_argument("--simulate", action="store_true", help="tous les modèles simulés, sans GPU")
     serve.add_argument("--simulate-seconds", type=float, default=2, help="durée de chaque calcul simulé")
-    account = commands.add_parser("account", help="le compte de l'interface web")
+    account = commands.add_parser("account", help="le compte administrateur de l'interface web")
     actions = account.add_subparsers(dest="action", required=True)
     for name, text in (("create", "créer le compte"), ("password", "changer le mot de passe (demande l'ancien)"),
                        ("reset", "nouveau mot de passe sans l'ancien, et fin des attentes"),
@@ -255,12 +255,13 @@ def manage_account(settings: Settings, action: str) -> int:
             if found is None:
                 print(f"Aucun compte. Crée-le : {COMMAND} account create")
                 return 1
-            print(f"Compte « {found['username']} », créé le {day(found['created'])}, "
+            print(f"Compte administrateur « {found['username']} », créé le {day(found['created'])}, "
                   f"mot de passe changé le {day(found['password_changed'])}.")
             return 0
         if action == "create":
             if found is not None:
-                raise AccountError(f"Un compte existe déjà : un seul est permis. Voir {COMMAND} account --help")
+                raise AccountError(f"Un compte administrateur existe déjà : un seul est permis. "
+                                   f"Voir {COMMAND} account --help")
             accounts.create(input("Identifiant : "), new_password())
             print("Compte créé.")
         elif found is None:
@@ -389,7 +390,7 @@ def serve_web(settings: Settings, args) -> int:
     import logging
 
     from animeforge import server
-    from animeforge.accounts import COMMAND, Accounts
+    from animeforge.accounts import COMMAND, Accounts, Unmigratable
     from animeforge.api import create_app
 
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s %(message)s")
@@ -398,6 +399,9 @@ def serve_web(settings: Settings, args) -> int:
         found = accounts.account()
     except (sqlite3.Error, OSError) as error:
         return unreadable(accounts.path, error)
+    except Unmigratable as error:
+        print(error, file=sys.stderr)
+        return NOT_READY
     if found is None:
         print(f"Aucun compte : le service ne démarre pas. Lance d'abord : {COMMAND} account create", file=sys.stderr)
         return NOT_READY

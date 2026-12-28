@@ -23,8 +23,9 @@ from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
 
 from animeforge import catalog, cleanup, filmapi, films, pictures
-from animeforge.accounts import REMEMBER_SECONDS, AccountError, Accounts, TooMany, WrongPassword
-from animeforge.auth import COOKIE, Guard, cookie_token
+from animeforge.accounts import (REMEMBER_SECONDS, AccountError, Accounts, SessionLost, Taken, TooMany,
+                                 UnknownAccount, WrongPassword)
+from animeforge.auth import COOKIE, Guard, cookie_token, full_rights
 from animeforge.certs import Certificates
 from animeforge.config import Settings
 from animeforge.db import Database
@@ -246,6 +247,14 @@ def create_app(settings: Settings | None = None, engine: Engine | Engines | None
         return JSONResponse({"detail": str(error), "retry_after": error.seconds}, 429,
                             {"Retry-After": str(error.seconds)})
 
+    @app.exception_handler(SessionLost)
+    async def session_lost(request, error):
+        return JSONResponse({"detail": "Connexion nécessaire."}, 401)
+
+    @app.exception_handler(UnknownAccount)
+    async def unknown_account(request, error):
+        return JSONResponse({"detail": "Ce compte n'existe plus."}, 404)
+
     @app.exception_handler(Exception)
     async def unexpected(request, error):
         return JSONResponse({"detail": "Erreur du serveur. Réessaie ; si elle revient, lance "
@@ -283,7 +292,8 @@ def create_app(settings: Settings | None = None, engine: Engine | Engines | None
     def session(request: Request):
         current = request.scope["animeforge.session"]
         return {"ok": True, "username": current["username"], "expires": current["expires"],
-                "remember": bool(current["remember"])}
+                "remember": bool(current["remember"]), "admin": current["role"] == "admin",
+                "must_change_password": current["temporary_until"] is not None}
 
     @app.delete("/api/session")
     def logout(request: Request, response: Response):
@@ -324,6 +334,50 @@ def create_app(settings: Settings | None = None, engine: Engine | Engines | None
             clear_cookie(response)
         return {"ok": True}
 
+    # --- comptes des utilisateurs : réservés à l'administrateur par auth.Guard
+
+    async def managed(request: Request, action, *keys):
+        """L'action, avec les seuls champs attendus du corps. L'auteur vient de la session."""
+        body, current = await fields(request), request.scope["animeforge.session"]
+        try:
+            return await run_in_threadpool(action, current, *(text(body, key) for key in keys), request.client.host)
+        except WrongPassword:  # 403, comme pour le changement de mot de passe
+            raise HTTPException(403, "Ton mot de passe est incorrect.") from None
+        except Taken as error:
+            raise HTTPException(409, str(error)) from None
+        except AccountError as error:
+            raise HTTPException(422, str(error)) from None
+
+    @app.get("/api/accounts")
+    def users():
+        return accounts.users()
+
+    @app.post("/api/accounts", status_code=201)
+    async def create_user(request: Request):
+        account, temporary = await managed(request, accounts.create_user, "password", "username")
+        return {"account": account, "temporary_password": temporary}
+
+    @app.post("/api/accounts/{uid}/password")
+    async def renew_user(uid: Ident, request: Request):
+        account, temporary = await managed(
+            request, lambda current, password, address: accounts.renew_user(current, uid, password, address),
+            "password")
+        return {"account": account, "temporary_password": temporary}
+
+    @app.post("/api/accounts/{uid}/disable")
+    def disable_user(uid: Ident, request: Request):
+        return accounts.set_disabled(request.scope["animeforge.session"], uid, True, request.client.host)
+
+    @app.post("/api/accounts/{uid}/enable")
+    def enable_user(uid: Ident, request: Request):
+        return accounts.set_disabled(request.scope["animeforge.session"], uid, False, request.client.host)
+
+    @app.delete("/api/accounts/{uid}")
+    async def delete_user(uid: Ident, request: Request):
+        await managed(request, lambda current, password, confirm, address:
+                      accounts.delete_user(current, uid, password, confirm, address), "password", "confirm")
+        return {"ok": True}
+
     # --- état général
 
     @app.get("/api/studio")
@@ -362,9 +416,9 @@ def create_app(settings: Settings | None = None, engine: Engine | Engines | None
                     except TimeoutError:
                         event = None
                     now = time.monotonic()
-                    if now - checked >= 2:  # session fermée, expirée, ou mot de passe changé
+                    if now - checked >= 2:  # session fermée ou expirée, mot de passe changé, droit perdu
                         checked = now
-                        if not await run_in_threadpool(accounts.session, token, address):
+                        if not full_rights(await run_in_threadpool(accounts.session, token, address)):
                             return
                     if event:
                         spoke = now

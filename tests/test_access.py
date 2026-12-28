@@ -113,7 +113,16 @@ def test_an_address_waits_whatever_the_names(app, clock):
             assert login(other).status_code == 200
         clock.now += 30
         assert login(client).status_code == 200  # jamais définitif
-        for _ in range(4):  # la réussite a remis à zéro
+        # La réussite ne retire que les échecs faits contre ce compte : les cinq autres noms comptent toujours.
+        assert login(client).json()["retry_after"] == 30
+
+
+def test_a_success_clears_the_failures_against_that_account(app):
+    with browser(app) as client:
+        for _ in range(4):
+            assert login(client, password="faux").status_code == 401
+        assert login(client).status_code == 200
+        for _ in range(5):
             assert login(client, password="faux").status_code == 401
 
 
@@ -198,7 +207,7 @@ def test_session_length_and_cookie(app, clock, remember, seconds):
         assert ("max-age=2592000" in flags) is remember
         assert any(flag.startswith("max-age") for flag in flags) is remember
         assert client.get("/api/session").json() == {"ok": True, "username": USER, "expires": clock.now + seconds,
-                                                     "remember": remember}
+                                                     "remember": remember, "admin": True, "must_change_password": False}
         clock.now += seconds - 1
         assert client.get("/api/session").status_code == 200
         clock.now += 1
@@ -277,7 +286,8 @@ def test_a_session_of_another_account_is_unknown(app, store):
     with browser(app) as client:
         login(client)
         with store.database(write=True) as db:
-            db.execute("INSERT INTO accounts VALUES (2, 'b', 'b', x'00', x'00', 2, 8, 1, 0, 0)")
+            db.execute("INSERT INTO accounts (id, username, fingerprint, salt, hash, n, r, p, created, "
+                       "password_changed, uid) VALUES (2, 'b', 'b', x'00', x'00', 2, 8, 1, 0, 0, 'b')")
             db.execute("INSERT INTO sessions VALUES ('abc', 'd', 2, 'x', 'y', 0, 0, 9e12, 0)")
         assert client.delete("/api/account/sessions/abc").status_code == 404
         assert client.post("/api/account/sessions/close-others").json() == {"closed": 0}
@@ -581,7 +591,7 @@ def test_busy_full_or_forbidden_is_not_taken_for_damaged(command, account, monke
 
 def known_addresses(store):
     with store.database() as db:
-        return {r["address"] for r in db.execute("SELECT address FROM known")}
+        return {r["address"] for r in db.execute("SELECT address FROM known_accounts")}
 
 
 def attack(store, clock, username=USER, rounds=3):
@@ -618,21 +628,23 @@ def test_a_known_address_that_is_wrong_waits_as_usual(store, clock):
         store.login(USER, SECRET, False, "192.168.0.2", "")
     assert refused.value.seconds == 30
     with store.database() as db:  # et ses échecs comptent aussi pour le compte
-        assert sorted(r[0] for r in db.execute("SELECT failures FROM attempts")) == [5, 5]
+        assert sorted(r[0] for r in db.execute("SELECT failures FROM attempts")) == [5, 5, 5]
 
 
-@pytest.mark.parametrize("username", [USER, "inconnu", "pas un identifiant !"])
-def test_the_exemption_does_not_tell_whether_the_name_exists(store, clock, username, monkeypatch):
+@pytest.mark.parametrize("username", ["copain", "inconnu", "pas un identifiant !"])
+def test_the_exemption_does_not_tell_whether_another_name_exists(store, clock, username, monkeypatch):
+    """Connue pour mon compte, mon adresse attend comme les autres pour tout autre nom, réel ou non."""
+    second_account(store)
     store.login(USER, SECRET, False, "192.168.0.2", "")
     attack(store, clock, username, rounds=1)
     hashes = []
     real = accounts.scrypt
     monkeypatch.setattr(accounts, "scrypt", lambda *a, **k: hashes.append(1) or real(*a, **k))
-    with pytest.raises(WrongPassword):
-        store.login(username, "faux", False, "192.168.0.2", "")
-    with pytest.raises(TooMany):
-        store.login(username, "faux", False, "192.168.0.3", "")
-    assert len(hashes) == 1
+    for address in ("192.168.0.2", "192.168.0.3"):
+        with pytest.raises(TooMany):
+            store.login(username, "faux", False, address, "")
+    assert hashes == []
+    assert store.login(USER, SECRET, False, "192.168.0.2", "")
 
 
 def test_only_a_successful_login_makes_an_address_known(store, clock):
@@ -666,3 +678,90 @@ def test_changing_or_resetting_the_password_forgets_known_addresses(store, clock
     assert known_addresses(store) == {"192.168.0.3"}
     store.set_password(SECRET)
     assert known_addresses(store) == set()
+
+
+# --- AF-36 : une réussite sur un compte n'efface pas les essais contre un autre
+
+FRIEND, FRIEND_SECRET = "copain", "la phrase secrète du second"
+
+
+def second_account(store):
+    """Inséré directement : « create » ne fait que l'administrateur."""
+    salt = bytes(16)
+    with store.database(write=True) as db:
+        db.execute("INSERT INTO accounts (username, fingerprint, salt, hash, n, r, p, created, password_changed) "
+                   "VALUES (?, ?, ?, ?, ?, 8, 1, 0, 0)",
+                   (FRIEND, store._fingerprint(db, FRIEND), salt,
+                    accounts.scrypt(FRIEND_SECRET, salt, 2**4, 8, 1), 2**4))
+        db.execute("UPDATE accounts SET uid = 'copain' WHERE username = ?", (FRIEND,))
+
+
+def guesses_before_waiting(attempt, login_friend, rounds=6):
+    """Le scénario : quatre essais contre l'administrateur, une connexion à soi, et on recommence."""
+    done = 0
+    for _ in range(rounds):
+        for _ in range(4):
+            if not attempt():
+                return done
+            done += 1
+        if not login_friend():
+            return done
+    return done
+
+
+def test_logging_into_my_account_does_not_reset_guesses_against_another(store):
+    second_account(store)
+    address = "192.168.0.66"
+
+    def guess(username=USER):
+        try:
+            store.login(username, "faux", False, address, "")
+        except TooMany:
+            return False
+        except WrongPassword:
+            return True
+
+    def mine():
+        try:
+            return store.login(FRIEND, FRIEND_SECRET, False, address, "")
+        except TooMany:
+            return None
+
+    assert guesses_before_waiting(guess, mine) == 5
+    # Et l'adresse connue pour MON compte ne dispense pas de l'attente du compte visé.
+    for number in range(10):
+        with pytest.raises((WrongPassword, TooMany)):
+            store.login(USER, "faux", False, f"10.7.0.{number}", "")
+    store.clock.now += 900
+    store.login(FRIEND, FRIEND_SECRET, False, "192.168.0.67", "")
+    with pytest.raises(WrongPassword):  # un essai de plus contre lui : il attend à nouveau
+        store.login(USER, "faux", False, "10.7.1.1", "")
+    with pytest.raises(TooMany):
+        store.login(USER, SECRET, False, "192.168.0.67", "")
+
+
+def test_http_logging_into_my_account_does_not_reset_guesses(app, store):
+    second_account(store)
+    with browser(app) as attacker:
+        done = guesses_before_waiting(
+            lambda: login(attacker, password="faux").status_code == 401,
+            lambda: login(attacker, username=FRIEND, password=FRIEND_SECRET).status_code == 200)
+    assert done == 5
+
+
+def test_http_changing_my_password_does_not_reset_guesses(app, store):
+    second_account(store)
+    with browser(app) as attacker:
+        assert login(attacker, username=FRIEND, password=FRIEND_SECRET).status_code == 200
+        secrets_ = [FRIEND_SECRET, "une autre phrase du second"]
+
+        def mine():
+            reply = change(attacker, current=secrets_[0], new=secrets_[1])
+            secrets_.reverse()
+            return reply.status_code == 200
+
+        def guess():
+            with browser(app) as other:  # même adresse, sans toucher au cookie de l'ami
+                return login(other, password="faux").status_code == 401
+
+        assert guesses_before_waiting(guess, mine) == 5

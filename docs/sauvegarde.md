@@ -7,7 +7,7 @@
 | Quoi | Contenu | Remarque |
 |---|---|---|
 | `/srv/projects` | projets, images, vidéos, base `animeforge.db` | la seule copie de tes créations |
-| `~/.config/animeforge` | compte (`access.db`), autorité et certificat (`tls/`) | **secret** : avec `tls/ca.key`, on peut imiter le site |
+| `~/.config/animeforge` | comptes (`access.db`), autorité et certificat (`tls/`) | **secret** : avec `tls/ca.key`, on peut imiter le site |
 | le code | dépôt privé sur GitHub | ce qui n'est pas commité et envoyé n'y est pas |
 | `/srv/models` | modèles | pas à copier : ils se retéléchargent ([installation](installation.md)) |
 
@@ -118,7 +118,8 @@ Puis connecte-toi et ouvre quelques créations. Sur une machine neuve, c'est `sc
 
 À savoir :
 
-- Le mot de passe est celui du jour de la sauvegarde.
+- Les comptes et les mots de passe sont ceux du jour de la sauvegarde : un compte supprimé ou désactivé depuis revient actif, un compte créé depuis est perdu.
+- Une sauvegarde faite avant les comptes multiples est transformée au démarrage. Pour revenir à l'ancien code, voir [dépannage](depannage.md), « Revenir avant les comptes multiples ».
 - Les sessions de ce jour-là redeviennent valables. En cas de doute, change le mot de passe ([sécurité](securite.md)).
 - L'autorité est restaurée : les appareils n'ont rien à réinstaller. Elle ne vaut que pour `192.168.0.128` et `animeforge.local`. Avec une autre adresse, il faut une nouvelle autorité (non essayé).
 - Une création « en cours » au moment de la copie repasse en attente au démarrage.

@@ -2,6 +2,15 @@
 
 Une entrée par carte Trello, la plus récente en haut. Le détail est dans les commits (`git log --grep AF-09`), les chiffres dans [docs/mesures.md](docs/mesures.md).
 
+## AF-36 · Comptes multiples (28/12/2026)
+
+- Un **administrateur** et des **utilisateurs**. L'administrateur les crée, désactive et supprime depuis la page Compte. Personne ne s'inscrit seul.
+- Mot de passe provisoire tiré par le serveur, montré une fois, valable 7 jours, à changer à la première connexion.
+- Pour l'instant, un utilisateur n'ouvre que sa page Compte : il ne voit aucune création (la suite avec AF-37).
+- L'ancien compte devient l'administrateur, avec son mot de passe et ses sessions.
+- Faille corrigée : se connecter à son propre compte remettait à zéro les essais faits contre un autre.
+- Retour à une version plus ancienne : il faut d'abord remettre l'ancienne base des comptes ([dépannage](docs/depannage.md)).
+
 ## AF-32 · Images en 1080p (28/12/2026)
 
 - Page Image : 480p, 720p (par défaut) ou **1080p**, pour les 8 formats. La vraie taille et le temps estimé sont affichés avant de lancer.

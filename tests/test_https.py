@@ -336,3 +336,20 @@ def test_a_closed_session_cuts_its_event_stream(running, account, certificates, 
             list(lines)  # se termine seulement si le serveur ferme
             assert time.monotonic() - start < 5
         assert client.get("/api/events").status_code == 401
+
+
+@pytest.mark.parametrize("change", ["role = 'user'", "disabled = 1", "temporary_until = 9e12"])
+def test_an_event_stream_is_cut_when_the_admin_right_goes(running, account, certificates, change):
+    https = running[0]
+    trust = ssl.create_default_context(cafile=certificates.ca)
+    base = f"https://{HOST}:{https}"
+    with httpx.Client(base_url=base, verify=trust, headers={"Origin": base}, timeout=15) as client:
+        client.post("/api/session", json={"username": USER, "password": SECRET})
+        with client.stream("GET", "/api/events") as stream:
+            lines = stream.iter_lines()
+            assert read_until(lines, "event: hello")
+            with account.database(write=True) as db:
+                db.execute(f"UPDATE accounts SET {change}")
+            start = time.monotonic()
+            list(lines)
+            assert time.monotonic() - start < 3.5

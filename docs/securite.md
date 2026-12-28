@@ -1,4 +1,4 @@
-# Sécurité : compte, HTTPS, appareils
+# Sécurité : comptes, HTTPS, appareils
 
 L'interface répond sur `https://192.168.0.128:8443`, depuis le réseau local. Le port 8080 ne fait que renvoyer vers elle. Un identifiant et un mot de passe sont demandés.
 
@@ -9,6 +9,7 @@ Voir aussi : [sauvegarde](sauvegarde.md), [dépannage](depannage.md), [API](api.
 Protégé :
 
 - Toute l'API demande une session. Seules les pages vides de l'interface sont servies sans connexion, pour afficher l'écran de connexion.
+- Un compte utilisateur n'a accès qu'à sa session et à son compte : créations, films, file et réglages sont réservés à l'administrateur.
 - Une requête venue d'une adresse hors du réseau local, sans HTTPS, sous un autre nom ou depuis un autre site est refusée.
 - Le mot de passe n'est pas gardé : seule son empreinte scrypt l'est, avec un sel.
 - Les jetons de session sont gardés sous forme d'empreinte.
@@ -21,22 +22,45 @@ Protégé :
 - Les fichiers ne sont **pas chiffrés**. Qui a un accès au container (ou à la machine hôte) lit les images, les projets, la base et les clés.
 - Les commandes `account` et `cert` ne demandent aucun mot de passe (sauf `account password`). Qui a un terminal `forge` peut prendre le compte.
 - ComfyUI ne demande aucune connexion aux programmes du container.
-- Un seul compte, sans second facteur.
+- Pas de second facteur.
+- Les utilisateurs ne sont pas isolés les uns des autres au-delà de leurs sessions : pour l'instant, ils n'ont aucune création à eux.
 - Aucune alerte en cas d'attaque : il faut lire le journal.
 - Aucune sauvegarde automatique.
 - AnimeForge ne règle ni pare-feu, ni SSH, ni mises à jour du système. N'ouvre pas les ports 8443 et 8080 vers Internet.
 
-## Le compte
+## Rôles
+
+| Rôle | Combien | Créé par | Peut |
+|---|---|---|---|
+| administrateur | un seul, garanti par la base | le terminal (`account create`) | tout, dont gérer les utilisateurs |
+| utilisateur | autant qu'on veut | l'administrateur, dans l'interface | ouvrir une session, voir son compte, changer son mot de passe, fermer ses sessions |
+
+- Le droit est relu dans la base à chaque requête. La liste des routes permises à un utilisateur est fermée ([API](api.md), « Rôles ») : une route nouvelle ou oubliée est refusée.
+- Créer un utilisateur ou lui redonner un mot de passe : le serveur tire un **mot de passe provisoire** (20 signes, environ 99 bits), affiché **une seule fois**, valable 7 jours, à changer à la première connexion. Il n'est gardé qu'en empreinte et n'est écrit dans aucun journal. Transmets-le de la main à la main.
+- Créer, redonner et supprimer redemandent le mot de passe de l'administrateur. Désactiver et réactiver ne le redemandent pas.
+- Redonner un mot de passe et désactiver ferment aussitôt les sessions du compte. Désactiver ou supprimer ne touche aucune création.
+- Un compte désactivé, ou au provisoire expiré, reçoit à la connexion la même réponse qu'un identifiant inconnu.
+- Chaque action de l'administrateur est tracée dans `access.db` (table `actions`, 1000 dernières) : date, auteur, action, compte visé, adresse. Aucun écran ne l'affiche :
+
+```
+sqlite3 ~/.config/animeforge/access.db "SELECT datetime(at, 'unixepoch', 'localtime'), action, target_name, address FROM actions ORDER BY id DESC"
+```
+
+(`sqlite3` n'est pas forcément installé ; les actions paraissent aussi dans `journalctl -u animeforge-web`, lignes « compte : … ».)
+
+## Le compte administrateur
+
+Les commandes `account` ne concernent que lui : un utilisateur se gère dans l'interface.
 
 `animeforge` n'est pas dans le PATH du container : il faut le chemin complet. Toutes ces commandes se lancent dans le container, en tant que `forge`.
 
 | Commande | Effet |
 |---|---|
-| `/home/forge/animeforge/.venv/bin/animeforge account create` | crée le compte, un seul |
+| `/home/forge/animeforge/.venv/bin/animeforge account create` | crée l'administrateur, un seul |
 | `/home/forge/animeforge/.venv/bin/animeforge account password` | change le mot de passe, demande l'ancien |
 | `/home/forge/animeforge/.venv/bin/animeforge account reset` | mot de passe oublié ou attente trop longue : nouveau mot de passe |
 | `/home/forge/animeforge/.venv/bin/animeforge account rename` | change l'identifiant |
-| `/home/forge/animeforge/.venv/bin/animeforge account show` | dit si le compte existe |
+| `/home/forge/animeforge/.venv/bin/animeforge account show` | dit si l'administrateur existe |
 
 - Identifiant : 3 à 32 lettres sans accent, chiffres, points, tirets ou soulignés. La casse ne compte pas.
 - Mot de passe : 12 caractères au moins, pas parmi les plus courants, sans l'identifiant.
@@ -51,13 +75,19 @@ Protégé :
 /home/forge/animeforge/.venv/bin/animeforge account reset
 ```
 
-L'ancien n'est pas demandé. Toutes les sessions sont fermées, les attentes et les adresses connues sont effacées. Les projets ne changent pas. Si tu as aussi oublié l'identifiant, `account show` le donne.
+L'ancien n'est pas demandé. Les sessions de l'administrateur sont fermées, les échecs faits contre son compte et ses adresses connues sont effacés. Rien ne change pour les autres comptes. Les projets ne changent pas. Si tu as aussi oublié l'identifiant, `account show` le donne.
+
+Un utilisateur qui a oublié le sien : l'administrateur lui en redonne un dans l'interface.
 
 ## Essais répétés et attaque
 
-Après 5 échecs depuis une adresse, ou 10 pour le compte, il faut attendre 30 s, puis 60, 120, 240, 480 et 900 s au plus. Une réussite remet à zéro, comme 24 heures sans essai. L'attente reste après un redémarrage.
+Après 5 échecs depuis une adresse, ou 10 contre un compte, il faut attendre 30 s, puis 60, 120, 240, 480 et 900 s au plus. L'attente reste après un redémarrage. Retaper son mot de passe (changement, actions de l'administrateur) compte comme une connexion.
 
-Une adresse d'où une connexion a réussi depuis moins de 90 jours n'attend pas pour le compte. Elle reste soumise à sa propre attente. La limite : **pendant une attaque continue, un nouvel appareil (ou un appareil qui a changé d'adresse) peut être retardé tant qu'elle dure.** Les sessions déjà ouvertes ne sont pas touchées.
+Une réussite ne retire que les échecs faits **contre ce compte** : ceux de l'adresse contre d'autres comptes ou d'autres noms restent. Se connecter à son propre compte ne permet donc pas de recommencer à deviner celui d'un autre. Sinon, les compteurs s'oublient après 24 heures sans essai. Conséquence : après plusieurs identifiants mal tapés, une adresse peut encore devoir attendre 30 s ou plus après une connexion réussie.
+
+Une adresse d'où une connexion à un compte a réussi depuis moins de 90 jours n'attend pas pour **ce** compte. Elle reste soumise à sa propre attente. La limite : **pendant une attaque continue, un nouvel appareil (ou un appareil qui a changé d'adresse) peut être retardé tant qu'elle dure.** Les sessions déjà ouvertes ne sont pas touchées.
+
+Une limite : après 10 échecs contre un nom depuis d'autres adresses, et tant que l'attente dure, une adresse connue pour ce compte (connexion réussie depuis moins de 90 jours, compte utilisable) répond 401 à un faux mot de passe, là où un nom inventé répond 429. Qui se sert de cette adresse peut donc apprendre que ce compte s'y est connecté ; pour les noms jamais connectés depuis elle, réels ou inventés, les réponses sont les mêmes.
 
 ### Quelqu'un du réseau enchaîne les faux mots de passe
 
@@ -65,13 +95,13 @@ Une adresse d'où une connexion a réussi depuis moins de 90 jours n'attend pas 
 2. Repère l'adresse de l'intrus : `journalctl -u animeforge-web` (lignes « connexion refusée depuis … »).
 3. Coupe cet appareil du réseau (box ou routeur).
 
-Sans aucun appareil connu : lance `account reset`, puis connecte-toi aussitôt.
+Sans aucun appareil connu (administrateur) : lance `account reset`, puis connecte-toi aussitôt.
 
-L'adresse n'est pas une preuve d'identité. Un appareil qui prend l'adresse d'un appareil connu n'échappe qu'à l'attente du compte, pas à la sienne.
+L'adresse n'est pas une preuve d'identité. Un appareil qui prend l'adresse d'un appareil connu n'échappe qu'à l'attente de ce compte, pas à la sienne.
 
 ### Quelqu'un a peut-être ton mot de passe
 
-1. Lance `account reset` et choisis un mot de passe neuf. Toutes les sessions sont fermées.
+1. Pour l'administrateur : lance `account reset` et choisis un mot de passe neuf. Ses sessions sont fermées. Pour un utilisateur : redonne-lui un mot de passe (ou désactive le compte) dans l'interface.
 2. Regarde les connexions réussies : `journalctl -u animeforge-web | grep "connexion réussie"`.
 3. Si le doute porte sur le container lui-même, coupe-le du réseau, puis change aussi la clé de l'autorité (ci-dessous).
 
@@ -96,7 +126,7 @@ sudo systemctl restart animeforge-web
 - AnimeForge a sa propre autorité de certification, créée sur le container. Ses contraintes de noms ne lui permettent de signer que pour `192.168.0.128` et `animeforge.local` (et les sous-noms de ce dernier).
 - Le certificat du serveur dure 90 jours. Le service le refait seul 30 jours avant la fin, sans redémarrer. En cas d'échec, l'ancien reste servi et une alerte s'affiche dans l'interface.
 - L'autorité dure 10 ans.
-- Tout est dans `~/.config/animeforge/` : `access.db` (compte, sessions, essais, journal) et `tls/` (autorité et certificat). Un fichier `password` peut rester d'une ancienne version : la version actuelle ne le lit pas.
+- Tout est dans `~/.config/animeforge/` : `access.db` (comptes, sessions, essais, journaux) et `tls/` (autorité et certificat). Un fichier `password` peut rester d'une ancienne version : la version actuelle ne le lit pas.
 
 **Seul `animeforge-ca.crt` se copie sur les appareils.** `ca.key` et `server.pem` contiennent des clés privées. La seule autre copie permise est la [sauvegarde](sauvegarde.md), à garder secrète.
 

@@ -7,6 +7,7 @@ Propriétaire : backend. Ce document décrit ce que le code fait (`src/animeforg
 - Tout est sous `/api`, en JSON, sauf les fichiers et `POST /api/imports` (contenu brut du fichier).
 - HTTPS seulement, port 8443. Le port 8080 ne fait que rediriger (308) les GET et HEAD ; aucune route de l'API n'y répond.
 - Session : cookie `__Host-animeforge`, Secure, HttpOnly, SameSite=Strict, Path=/. Toute route la demande, sauf `POST /api/session`. Voir « Connexion et compte ».
+- Deux rôles : un seul **administrateur**, et des **utilisateurs**. Un utilisateur n'a droit qu'à sa session et à son compte : tout le reste lui répond 403. Voir « Rôles ».
 - Une erreur rend `{"detail": "phrase à afficher"}`. Exception : un champ ou un paramètre hors des limites rend 422 avec une liste dans `detail` ; l'interface affiche alors une phrase générale. Sur la connexion et le mot de passe, un corps mal formé est traité comme des champs vides.
 - Le corps JSON s'envoie avec `Content-Type: application/json`.
 - Le navigateur n'envoie que des identifiants (`^[0-9a-z-]{1,40}$`), jamais de chemin.
@@ -22,6 +23,7 @@ Contrôles faits avant toute route :
 | 421 | `Host` autre que `192.168.0.128` ou `animeforge.local` avec le port HTTPS |
 | 411, 413 | hors GET et HEAD : taille inconnue (`Transfer-Encoding`), ou trop grande : 64 Ko, 20 Mo pour un import |
 | 401 | pas de session valable, sur toute adresse sous `/api` sauf `POST /api/session` |
+| 403 | session valable, mais le mot de passe est provisoire, ou le compte n'est pas administrateur (voir « Rôles ») |
 
 Dans cet ordre, les contrôles passent avant le 404 : une adresse inconnue sous `/api` rend 401 sans session. Les réponses de l'API portent `Cache-Control: no-store` (les fichiers : `private, no-cache`), et toutes les réponses une politique de sécurité (`Content-Security-Policy`).
 
@@ -30,21 +32,62 @@ Dans cet ordre, les contrôles passent avant le 404 : une adresse inconnue sous 
 | Méthode et adresse | Demande | Réponse |
 |---|---|---|
 | `POST /api/session` | `username`, `password`, `remember` (booléen) | 200 `{ok, username}` et cookie ; 401 `{detail}` ; 429 `{detail, retry_after}` |
-| `GET /api/session` | | `{ok, username, expires, remember}` ; 401 sinon |
+| `GET /api/session` | | `{ok, username, expires, remember, admin, must_change_password}` ; 401 sinon |
 | `DELETE /api/session` | | `{ok}` ; ferme la session et efface le cookie |
 | `GET /api/account` | | `{username, password_changed, sessions, certificate}` |
 | `POST /api/account/password` | `current`, `new` | 200 `{ok}` et nouveau cookie, toutes les autres sessions fermées ; 403 `{detail}` si l'ancien est faux ; 422 `{detail}` (une phrase) si le nouveau est refusé ; 429 comme la connexion |
 | `DELETE /api/account/sessions/{id}` | | `{ok}` ; 404 si inconnue ou d'un autre compte. Fermer la sienne efface aussi le cookie |
 | `POST /api/account/sessions/close-others` | | `{closed}` (nombre) |
 
-- **401** : « Identifiant ou mot de passe incorrect. » dans tous les cas, y compris un corps mal formé. La saisie n'est jamais renvoyée. Un 401 ailleurs que sur `POST /api/session` veut toujours dire « session perdue » : un mauvais mot de passe actuel rend **403**.
+- **401** : « Identifiant ou mot de passe incorrect. » dans tous les cas : identifiant inconnu, mot de passe faux, compte désactivé, mot de passe provisoire expiré, corps mal formé. La saisie n'est jamais renvoyée. Un 401 ailleurs que sur `POST /api/session` veut toujours dire « session perdue » : un mauvais mot de passe actuel rend **403**.
 - **429** : en-tête `Retry-After` et champ `retry_after`, en secondes. Les seuils sont dans [securite.md](securite.md). Un serveur trop occupé à vérifier des mots de passe répond aussi 429.
+- `admin` et `must_change_password` (booléens) ne parlent que de soi. Ils servent à choisir ce que l'écran montre ; le serveur vérifie les droits lui-même à chaque requête. La réponse de `POST /api/session` ne les donne pas : lire ensuite `GET /api/session`.
 - `remember` vrai : 30 jours, cookie avec `Max-Age`. Sinon 12 h côté serveur et cookie de session (sans `Max-Age`). Seul `true` compte comme vrai.
 - Identifiant : sans tenir compte de la casse ni des espaces autour. Les règles du mot de passe sont dans [securite.md](securite.md).
 - `password_changed`, `expires`, `created`, `last_seen` : secondes Unix.
-- Une session de `sessions` : `{id, device, address, created, last_seen, expires, current}`. `id` est tiré au hasard, ni jeton ni empreinte. `device` est une phrase comme « Chrome sur Windows » ou « Appareil inconnu ». `last_seen` change une fois par minute au plus. La liste est triée : la session courante, puis les plus récentes.
+- Une session de `sessions` : `{id, device, address, created, last_seen, expires, current}`. `id` est tiré au hasard, ni jeton ni empreinte. `device` est une phrase comme « Chrome sur Windows » ou « Appareil inconnu ». `last_seen` change une fois par minute au plus. La liste est triée : la session courante, puis les plus récentes. Elle ne contient que les sessions de son propre compte.
 - `certificate` : `{expires, error}`. `expires` vaut `null` s'il n'y a pas de certificat à lire ; `error` est une phrase à afficher ou `null`.
-- Une session fermée (ou expirée) coupe son flux SSE en 3 s au plus.
+- Une session fermée (ou expirée), un compte désactivé ou supprimé coupent le flux SSE en 3 s au plus.
+
+## Rôles
+
+| Qui | Routes permises sous `/api` |
+|---|---|
+| sans session | `POST /api/session` |
+| mot de passe provisoire | `GET` et `DELETE /api/session`, `POST /api/account/password` |
+| utilisateur | `GET` et `DELETE /api/session`, `GET /api/account`, `POST /api/account/password`, `DELETE /api/account/sessions/{id}`, `POST /api/account/sessions/close-others` |
+| administrateur | toutes |
+
+La liste est fermée : une route absente de ce tableau, même nouvelle ou inconnue, est refusée. Les refus rendent **403** :
+
+- « Choisis d'abord un nouveau mot de passe : celui-ci est provisoire. » ;
+- « Cette page est réservée à l'administrateur. »
+
+Aucune route ne prend le rôle ni le compte de l'appelant dans la demande : ils viennent de la session, relue dans la base à chaque requête. Des champs `role`, `uid`, `admin` ou `disabled` ajoutés à un corps ou à une adresse n'ont aucun effet.
+
+**Mot de passe provisoire.** Après la connexion, `GET /api/session` rend `must_change_password: true` : l'écran ne propose que de changer le mot de passe (`current` = le provisoire) et de se déconnecter. Le nouveau doit différer du provisoire (422 « Choisis un mot de passe différent du provisoire. »). Passé 7 jours, le provisoire ne permet plus de se connecter, et la session ouverte avec rend 401.
+
+## Comptes (administrateur)
+
+Ces routes ne voient que les comptes **utilisateurs**. Le compte administrateur n'est ni listé ni modifiable ici : le viser rend 404, comme un compte inconnu. `{uid}` est l'identifiant technique du compte (32 caractères), jamais réutilisé.
+
+| Méthode et adresse | Demande | Réponse |
+|---|---|---|
+| `GET /api/accounts` | | liste de comptes, par identifiant |
+| `POST /api/accounts` | `username`, `password` (celui de l'administrateur) | 201 `{account, temporary_password}` ; 409 identifiant déjà pris ; 422 identifiant refusé |
+| `POST /api/accounts/{uid}/password` | `password` (administrateur) | 200 `{account, temporary_password}` ; ferme les sessions du compte |
+| `POST /api/accounts/{uid}/disable` | | 200, compte ; ferme ses sessions |
+| `POST /api/accounts/{uid}/enable` | | 200, compte |
+| `DELETE /api/accounts/{uid}` | `password` (administrateur), `confirm` (l'identifiant du compte) | 200 `{ok}` ; 422 si `confirm` ne correspond pas |
+
+**Compte** : `{uid, username, created, disabled, password_changed, must_change_password, password_expires, password_expired}`. `password_expires` vaut `null` si le mot de passe n'est pas provisoire. `password_expired` vrai : le compte ne peut plus se connecter, il faut lui redonner un mot de passe.
+
+- `temporary_password` : tiré par le serveur, de la forme `xxxxx-xxxxx-xxxxx-xxxxx` (les tirets en font partie), valable 7 jours. **Il n'est rendu que dans cette réponse** : l'écran doit l'afficher une fois, avec de quoi le copier. Perdu : en redonner un.
+- Mot de passe administrateur faux : **403** « Ton mot de passe est incorrect. » Ces essais sont limités comme la connexion : **429** `{detail, retry_after}`.
+- 404 « Ce compte n'existe plus. »
+- Désactiver ou supprimer un compte ne touche à aucune création.
+- Corps JSON, y compris pour `DELETE`. Un corps mal formé est traité comme des champs vides.
+- Chaque action est tracée dans la base (date, auteur, action, compte visé, adresse), sans secret. Aucune route ne lit ce journal.
 
 ## Objets
 
@@ -130,6 +173,8 @@ Un élément absent rend 404. Toute autre adresse sous `/api` rend 404 « Adress
 | `projects`, `characters` | `{}` | liste à relire |
 
 Un commentaire part après 10 s de silence. Le flux se ferme en 3 s au plus si la session ne vaut plus rien, ou si la page ne lit plus. Après une reconnexion, la page relit tout : les événements manqués ne sont pas renvoyés.
+
+Le flux est réservé à l'administrateur : il se ferme aussi si le compte n'a plus ce droit.
 
 Pages de l'interface servies sans session (AF-10 ajoute `/films` et `/films/{id}`) : `/`, `/connexion`, `/generer`, `/canvas`, `/ressources`, `/compte`, ainsi que leurs fichiers (scripts, styles, polices). Interface non compilée : 503.
 

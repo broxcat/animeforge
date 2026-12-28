@@ -16,6 +16,14 @@ LOCAL = [ipaddress.ip_network(n) for n in
 SAFE = {"GET", "HEAD"}
 SMALL_BODY = 64 * 1024
 
+# Tout ce qu'un compte sans les droits d'administrateur peut appeler. Liste fermée : une route oubliée ou
+# ajoutée plus tard est refusée.
+USER_ROUTES = (("GET", "/api/session"), ("DELETE", "/api/session"), ("GET", "/api/account"),
+               ("POST", "/api/account/password"), ("DELETE", "/api/account/sessions/[0-9a-z-]+"),
+               ("POST", "/api/account/sessions/close-others"))
+# Avec un mot de passe provisoire : se lire, le changer, partir.
+TEMPORARY_ROUTES = (("GET", "/api/session"), ("DELETE", "/api/session"), ("POST", "/api/account/password"))
+
 HEADERS = [
     (b"content-security-policy", b"default-src 'self'; img-src 'self' blob:; object-src 'none'; base-uri 'none'; "
                                  b"form-action 'self'; frame-ancestors 'none'"),
@@ -47,6 +55,23 @@ def split_host(host: str) -> tuple[str | None, int | None]:
         return parts.hostname, parts.port
     except ValueError:
         return None, None
+
+
+def forbidden(session: dict, method: str, path: str) -> str | None:
+    """Pourquoi ce compte n'a pas droit à cette route, ou None."""
+    def listed(routes):
+        return any(method == verb and re.fullmatch(pattern, path) for verb, pattern in routes)
+
+    if session["temporary_until"] is not None:
+        if not listed(TEMPORARY_ROUTES):
+            return "Choisis d'abord un nouveau mot de passe : celui-ci est provisoire."
+    elif session["role"] != "admin" and not listed(USER_ROUTES):
+        return "Cette page est réservée à l'administrateur."
+    return None
+
+
+def full_rights(session: dict | None) -> bool:
+    return session is not None and session["role"] == "admin" and session["temporary_until"] is None
 
 
 class Guard:
@@ -110,5 +135,8 @@ class Guard:
             session = await run_in_threadpool(self.accounts.session, cookie_token(headers), address)
             if session is None:
                 return 401, "Connexion nécessaire."
+            refused = forbidden(session, method, path)
+            if refused:
+                return 403, refused
             scope["animeforge.session"] = session
         return None

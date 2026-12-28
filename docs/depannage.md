@@ -19,7 +19,14 @@ journalctl -u comfyui -n 50
 |---|---|---|
 | « Le serveur ne répond pas. Vérifie que le container est allumé, puis réessaie. » | container éteint, réseau coupé ou service arrêté | allumer le container, puis `systemctl status animeforge-web` |
 | « Connexion perdue. » | la page ne reçoit plus les nouvelles du serveur | même chose ; sinon recharger la page |
-| « Identifiant ou mot de passe incorrect. » | saisie fausse | réessayer ; oublié : `account reset` ([sécurité](securite.md)) |
+| « Identifiant ou mot de passe incorrect. » | saisie fausse, compte désactivé ou mot de passe provisoire expiré | réessayer ; administrateur : `account reset` ; utilisateur : l'administrateur réactive le compte ou redonne un mot de passe |
+| « Choisis d'abord un nouveau mot de passe : celui-ci est provisoire. » | première connexion, ou mot de passe redonné | le changer dans la page Compte |
+| « Cette page est réservée à l'administrateur. » | compte utilisateur | se connecter avec le compte administrateur |
+| « Choisis un mot de passe différent du provisoire. » | le même a été retapé | en choisir un autre |
+| « Ton mot de passe est incorrect. » | action sur un compte : mot de passe de l'administrateur faux | le retaper |
+| « Cet identifiant est déjà pris. … » | un compte porte ce nom | en choisir un autre |
+| « Pour confirmer, retape l'identifiant du compte à supprimer. » | confirmation différente | retaper l'identifiant exact |
+| « Ce compte n'existe plus. » | supprimé entre-temps | recharger la page |
 | « Trop d'essais. Attends …, puis réessaie. » | essais répétés, les tiens ou ceux d'un autre | attendre ; voir [sécurité](securite.md), « Essais répétés et attaque » |
 | « Le navigateur a refusé le cookie de connexion. Autorise les cookies pour cette adresse. » | cookies bloqués | les autoriser pour cette adresse |
 | « Connexion nécessaire. » | session finie, fermée, ou mot de passe changé | se reconnecter |
@@ -111,8 +118,10 @@ Rien n'est supprimé tant qu'une image attend ou se calcule, que l'interface gar
 
 | Message | Cause | Solution |
 |---|---|---|
-| « Aucun compte. … » ou « Aucun compte : le service ne démarre pas. … » | pas encore de compte | `account create` |
-| « Un compte existe déjà… » | un seul compte permis | `account reset` ou `account rename` |
+| « Aucun compte. … » ou « Aucun compte : le service ne démarre pas. … » | pas encore d'administrateur | `account create` |
+| « Un compte administrateur existe déjà… » | un seul permis | `account reset` ou `account rename` ; les utilisateurs se créent dans l'interface |
+| « La base des comptes (…) contient … comptes … Rien n'est changé… » | ancienne base dans un état imprévu | restaurer une [sauvegarde](sauvegarde.md) |
+| « La base des comptes (…) vient d'une version plus récente… » | ancien code sur une base plus neuve | remettre la version récente, ou voir « Revenir avant les comptes multiples » |
 | « Les deux saisies sont différentes. » | faute de frappe | recommencer |
 | « Mot de passe trop court… », « … trop long… », « … contient ton identifiant… », « … parmi les plus courants… » | mot de passe refusé | en choisir un autre |
 | « Identifiant refusé : … » | caractères non admis | 3 à 32 lettres sans accent, chiffres, `.`, `-`, `_` |
@@ -191,6 +200,45 @@ Limites :
 - Ne reviens pas avant le commit `0901722` : les versions plus anciennes n'ont ni le compte ni le HTTPS actuels.
 
 Essayé le 26/12/2026 sans toucher au service : le commit `458b1a9`, copié dans un dossier temporaire, a passé `install-web.sh --verifier` avec un compte et des certificats jetables. **Non essayé** : `git switch`, la compilation et le redémarrage du service sur un ancien commit.
+
+### Revenir avant les comptes multiples (AF-36)
+
+Au premier démarrage (ou à la première commande `account`), la nouvelle version transforme `access.db`. **Avant de l'installer**, gardes-en une copie :
+
+```
+umask 077
+python3 - ~/.config/animeforge/access.db ~/access-avant-comptes.db <<'PY'
+import sqlite3, sys
+a, b = sqlite3.connect(f"file:{sys.argv[1]}?mode=ro", uri=True), sqlite3.connect(sys.argv[2])
+a.backup(b)
+print(b.execute("PRAGMA integrity_check").fetchone()[0])
+PY
+```
+
+**Ne lance jamais l'ancien code sur la base transformée.** Il ne connaît ni les rôles ni la désactivation : tout compte qui s'y connecte, utilisateur ou désactivé compris, a **tous les droits**.
+
+Pour revenir, dans cet ordre :
+
+```
+sudo systemctl stop animeforge-web
+cd ~/.config/animeforge
+mv access.db access.db.comptes-multiples
+[ ! -e access.db-journal ] || mv access.db-journal access.db.comptes-multiples-journal
+cp ~/access-avant-comptes.db access.db
+chmod 600 access.db
+cd /home/forge/animeforge
+git log --oneline -15            # choisis le dernier commit avant AF-36
+git switch --detach COMMIT
+scripts/install-web.sh           # redémarre le service
+```
+
+Ce que tu perds ou retrouves :
+
+- les comptes créés depuis la copie sont **perdus** ;
+- le mot de passe de l'administrateur redevient celui du jour de la copie ;
+- les sessions ouvertes ce jour-là et pas encore expirées **redeviennent valables**, même fermées depuis. En cas de doute, lance `account reset` juste après.
+
+Essayé le 28/12/2026 sur une base jetable : créée par l'ancien code, transformée par un service simulé, puis la copie restaurée et relue par l'ancien code. **Non essayé** : sur la vraie base, avec le vrai service.
 
 ## Carte graphique, ComfyUI, llama.cpp et chaleur
 

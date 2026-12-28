@@ -83,7 +83,7 @@ python3 -m venv .venv && .venv/bin/pip install -e '.[dev]'   # installer
 .venv/bin/animeforge resume PROJET                           # reprendre un rendu coupé
 .venv/bin/animeforge redo PROJET PLAN --from image           # refaire un plan (voice, image, video)
 .venv/bin/animeforge status [PROJET]                         # projets, ou prises d'un projet
-.venv/bin/animeforge account create                          # compte de l'interface (password, reset, rename, show)
+.venv/bin/animeforge account create                          # compte administrateur ; les autres se créent dans l'app (password, reset, rename, show)
 .venv/bin/animeforge cert create                             # autorité et certificat HTTPS (show, renew)
 .venv/bin/animeforge serve                                   # interface web, HTTPS 8443, 8080 redirige (--simulate : sans GPU)
 .venv/bin/animeforge cleanup preview                         # ce que la suppression automatique enlèverait, sans rien changer
