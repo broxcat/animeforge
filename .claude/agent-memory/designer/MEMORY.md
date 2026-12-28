@@ -1,3 +1,4 @@
 - [Images en hauteur, « Rempli »](project_images-hauteur-rempli.md) — décidé par Lucas : toujours entières en grille
 - [Essais du designer](feedback_essais-designer.md) — sous-dossier temporaire à soi, static servi en direct, pas de focus par setTimeout
 - [Téléchargement sans signal](reference_telechargement-sans-signal.md) — iframe muette, le serveur prépare d'abord
+- [Secret hors de la mémoire](reference_secret-hors-memoire.md) — React garde une copie ; instantané mémoire pour le prouver

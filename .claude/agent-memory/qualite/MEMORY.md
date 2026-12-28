@@ -12,3 +12,4 @@
 - [Images et lot d'AF-15](controle-images-af15.md) — images refusées, lot accepté au 2e contrôle ; faux échec « temps [] » de ffprobe par tuyau
 - [Contrôle 1080p, AF-32](controle-1080p-af32.md) — refus puis accord ; tuile fantôme après annulation, piège du cache de ComfyUI
 - [Étape 2 d'AF-15](controle-etape2-af15.md) — ajout de personnages refusé à l'aveugle ; quoi agrandir d'abord, garde-fous à éprouver
+- [Contrôle des comptes, AF-36](controle-comptes-af36.md) — témoin pour « Précédent », horloge figée, disque bloqué, page de film figée

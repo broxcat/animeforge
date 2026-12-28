@@ -1,1 +1,2 @@
 - [Points mineurs d'AF-10](af10-points-mineurs.md) — à reprendre quand on retouche la file ou les films
+- [Essais hors des vraies données](essais-hors-vraies-donnees.md) — le service tourne depuis le dépôt : dossiers jetables à chaque commande
