@@ -36,6 +36,7 @@ Conditions communes, sauf mention contraire : RX 7900 XTX, ComfyUI v0.50.0, PyTo
 - [Durée d'un plan : 2, 4 et 5 s (AF-10, 26/12/2026)](#durée-dun-plan--2-4-et-5-s-af-10-26122026)
 - [Reprise d'un vrai rendu coupé (AF-10, 26/12/2026)](#reprise-dun-vrai-rendu-coupé-af-10-26122026)
 - [Mouvement, teint et découpes automatiques (AF-15 étape 1, 27/12/2026)](#mouvement-teint-et-découpes-automatiques-af-15-étape-1-27122026)
+- [Pièce, personnages ajoutés et début figé (AF-15 étape 2, 28/12/2026)](#pièce-personnages-ajoutés-et-début-figé-af-15-étape-2-28122026)
 - [Images en 1080p (AF-32, 27 et 28/12/2026)](#images-en-1080p-af-32-27-et-28122026)
 
 ## llama-server avec Vulkan (AF-04, 25/12/2026)
@@ -611,6 +612,172 @@ Causes et limites :
 ### Panne de ComfyUI
 
 Première erreur à 17:28:45.704 UTC le 27/12, pendant la mise au point : « illegal memory access » (`hipErrorIllegalAddress`), pendant l'encodage de nos images de référence, au chargement du VAE sur la carte. Aucun manque de mémoire vive. Les avertissements « allocation failed with OOM » sont habituels (186 depuis le 20 décembre) et n'arrêtent pas les calculs. **Cause : inconnue.** Le processus restait en vie, mais `system_stats` répondait 500. Service redémarré à 18:41 UTC avec l'accord de Lucas ; le calcul de contrôle qui a suivi a réussi (une image, 81 s, 93 °C, 25,2 Go).
+
+## Pièce, personnages ajoutés et début figé (AF-15 étape 2, 28/12/2026)
+
+**Les personnages ajoutés dans la pièce ne passent pas le contrôle** : aucune image choisie par le code n'est acceptée, ni en automatique, ni avec un rectangle tracé à la main. Le second angle de la pièce est bon : 4 sur 5.
+
+Scripts seulement, aucun développement dans l'application. Limite de 272 W relue avant chaque calcul. Le temps de carte est compté dans `/srv/projects/af15-etape2/temps-carte.json` : 4 330 s au total, sur 7 200 s accordées. Les autres chemins de cette section partent de `/srv/projects/af15-etape2`. Rien de débordé, 25,4 Go et 102 °C au plus.
+
+### La même pièce sous deux angles
+
+La planche large est une perspective à un point de fuite : la place du bureau, des murs et de la lampe s'y mesure. `scripts/piece.py` en tire une maquette vue d'une autre caméra, et Qwen-Image-Edit la redessine proprement, avec la planche large en référence.
+
+| Demande | Résultat |
+|---|---|
+| **Maquette calculée, puis redessinée**, 2 graines | meubles à leur place sur les deux ; la seconde est retenue, `piece/piece-porte-2.png` |
+| Texte seul (« la caméra tourne de 45 degrés ») | une étagère de trop près de la cheminée, bureau de forme impossible |
+| Ancien angle, avec l'ordre de déplacer le bureau | bureau juste, mais la porte reste entre la bibliothèque et la cheminée, ce que la planche large contredit |
+
+- Fenêtres, cheminée, bibliothèque, bureau et lampe gardent leur ordre et leur orientation. Écart avec la maquette : jusqu'à 70 pixels environ sur 1 248, lu à l'œil. Le bord droit du bureau sort du cadre.
+- **Note de qualite : 4 sur 5**, tous les meubles à leur place. Petits écarts : bibliothèque plus étroite, lampe qui garde la même orientation. La place de la porte est compatible, pas confirmée.
+- La porte est placée sur une partie du mur que la planche large ne montre pas.
+- Comparaison : `piece/cote-a-cote.png`. Une seule pièce essayée. La maquette demande de relever à la main les mesures de la planche.
+
+### Trois façons de poser un personnage
+
+Même premier ajout et même graine pour les trois, cinq images de mise au point (`mise-au-point/comparaison-abc.png`). b et c partagent la même image redessinée.
+
+| | a : ajout gardé, son cadre posé à bords fondus | b : redessiné, puis silhouette | c : redessiné, puis cadre fondu |
+|---|---|---|---|
+| Tenue et objets | gardés | manches absentes sur 2 images, tasse disparue | comme b |
+| Place et taille | gardées | personnage grossi sur 3 images, passé devant le bureau sur une | comme b |
+| Contour | pas de bord visible | cheveux rognés | bon, mais fenêtres floues autour |
+| Teint, limite 9 | 5,2 à 7,6 ; une image à 15,6 | 1,6 à 11,0 | 1,6 à 11,0 |
+| Temps par ajout, modèle chargé | 22 s | environ 45 s | environ 45 s |
+
+**a est retenue pour le test.** Trois demandes de redessin ont été essayées ; les deux premières rendaient presque toujours un fond gris à la place de la pièce.
+
+- **Couleurs** : le modèle assombrit la pièce. Le décor est ramené à la planche couleur par couleur. Le personnage ne reçoit qu'une correction de clarté, puis un gain vers sa planche : une courbe par couleur rosissait la peau.
+- **Repère peint** : un mannequin gris, à la taille donnée par la perspective, fixe la place et l'échelle d'une personne debout. Suivi sur 3 scènes, un essai chacune. Écrit seulement, « de la tête aux pieds » n'est pas suivi. Personne assise : sans mannequin ; essayée pendant le test, plus bas.
+- **Deux références au lieu de trois** : 5,2 s par étape au lieu de 7,9. Avec un gros plan du visage en troisième référence, une seconde tête est apparue une fois.
+- **Retouches par le code** : yeux bleuis, bande sombre au bord de l'image, points pâles sur la joue.
+- **Non vu par le code** : objet posé au mauvais endroit, coiffure ou accessoire changé, grain de beauté absent ou déplacé.
+
+Commande : `.venv/bin/python scripts/essai-abc.py SCÈNES.json --out DOSSIER --methodes a`.
+
+### Test à l'aveugle de la méthode a
+
+Cinq scènes nouvelles écrites par qualite, trois essais chacune, code et planches figés avant de les lire (`test/empreintes-code.txt`). Seuil : 4 images acceptées sur 5.
+
+**Résultat : 0 image acceptée sur 15.** Ni les 5 choisies par le code, ni les 10 autres. **Le mode automatique échoue.**
+
+| Scène | Image choisie par le code | Cause du refus | Les deux autres essais |
+|---|---|---|---|
+| t1, Delphine assise sur le bureau | essai 2 | jambes nues, bottes absentes, encolure ouverte | teint 10,1 ; queue de cheval au lieu du chignon |
+| t2, Yoran à la cheminée | essai 3 | grain de beauté devenu un petit trait | teint 10,9 ; teint 9,5 |
+| t3, Yoran à la porte, Delphine au bureau | essai 3 | Delphine tournée à l'opposé de Yoran ; Yoran trop grand d'un tiers environ | Yoran trop grand ; dos tournés et grain de beauté absent |
+| t4, Yoran tient la tasse | essai 1 | aucun défaut bloquant, mais plus de deux mineurs : regard vers nous, cheveux coupés, debout à côté du bureau | teint 11,2 et tasse qui flotte ; grain de beauté absent |
+| t5, tous les deux devant la pluie | essai 2, déjà refusé par le code | décor taché, pièce redessinée | teint 37,3 et taches noires ; teint 13,0 et taches |
+
+- Le point « pas l'air collé », ajouté à cette étape, n'a jamais été la seule cause d'un refus dans cette série. Le contact est bon dans 13 images sur 15.
+- **Personne assise** (t1) : la pose est crédible sur les trois essais, main posée et tissu plié sur le bord. Les refus viennent de la tenue, de la coiffure et du teint.
+- Calcul : 824 s de carte, 25,2 Go, 97 °C au plus, rien de débordé, aucune panne.
+- Images : `test/planche-5-choisies.png` et `test/planche-15-essais.png`. Notes : `qualite/notes-images.md`.
+
+### Mode semi-automatique : un rectangle par personnage
+
+Un rectangle est tracé pour chaque personnage ; il est ajouté dans la seule découpe autour, agrandie. Mêmes scènes, mêmes graines, même méthode a, même règle de choix, trois essais. **Les rectangles ont été placés par le chef d'équipe, pas par Lucas** (`semi/rectangles.json`).
+
+**Résultat : 1 image acceptée sur 15, et aucune des 5 choisies par le code. Le mode semi-automatique échoue aussi.**
+
+| | Images choisies acceptées | Essais acceptés | Scènes avec au moins un bon essai |
+|---|---|---|---|
+| Automatique | 0 sur 5 | 0 sur 15 | 0 sur 5 |
+| Semi-automatique | 0 sur 5 | 1 sur 15 | 1 sur 5 |
+
+| Scène | Image choisie par le code | Cause du refus | Les deux autres essais |
+|---|---|---|---|
+| t1 | essai 1 | longs cheveux dans le dos, pas de chignon | **essai 3 accepté** ; essai 2 : teint 14,2, queue de cheval, pieds nus |
+| t2 | essai 2 | ombre en forme de deuxième personne, coupée net | teint 23,2 et deux grains de beauté ; teint 10,5 |
+| t3 | essai 3 | haut des cheveux de Delphine transparent, chignon absent | même transparence sur les deux, et Yoran tourné à l'opposé sur l'un |
+| t4 | essai 3 | tasse et soucoupe en l'air | teint 11,0 et cheveux délavés ; teint 10,7 |
+| t5 | essai 3 | deux grains de beauté côte à côte | teint 14,2 ; teint 12,3 |
+
+Faits :
+
+- L'image acceptée (t1, essai 3) l'est de justesse selon qualite. Le code avait donné le même total aux essais 1 et 3, et pris le premier : il ne voit pas la coiffure.
+- Quatre essais n'ont que le teint comme défaut bloquant : t2 essai 3, t4 essai 2, t5 essais 1 et 2. La limite reste à 9 et ces images restent refusées.
+- La place, l'échelle et la pièce sont mieux tenues : aucune échelle fausse sur 15, aucune pièce redessinée. Sur t3, le bureau est tout de même prolongé sous la main de Delphine.
+- Le raccord a causé des défauts. Sur t3, la tête de Delphine monte dans la bande fondue du haut de la découpe, d'où la transparence. Sur t2, l'ombre s'arrête au bord droit de la découpe.
+- Personne assise : pose bonne sur les trois essais, une image acceptée.
+- Calcul : 734 s de carte, 25,3 Go, 100 °C au plus, rien de débordé, aucune panne.
+- Images : `semi/planche-5-choisies.png` et `semi/planche-15-essais.png`. Notes : `qualite/notes-images-2.md`.
+
+Ce que la comparaison ne dit pas :
+
+- **Elle ne mesure pas le rectangle seul.** Le code a aussi été adapté : texte sans la place dans l'image ni la personne ou les meubles hors de la découpe, mannequin à la taille du rectangle, découpe plus large, bords fondus.
+- Les scènes n'étaient plus nouvelles : moteurs avait vu les images de la première série. Les règles ajoutées sont générales, et réglées sur les scènes de mise au point.
+- Défaut connu avant la série, non corrigé : sur une scène de mise au point, le modèle a dessiné un second bureau, aux deux tours.
+
+Hypothèses, non vérifiées :
+
+- Un choix fait à l'œil parmi les trois essais aurait retenu l'image acceptée de t1. Cela ne donnerait qu'une scène sur 5.
+- Fondre plus loin de la tête et de l'ombre éviterait les deux défauts de raccord ; les autres causes de refus resteraient.
+
+### Temps de carte et tests
+
+| Série | Temps de carte |
+|---|---|
+| Pièce sous deux angles | 144 s |
+| Mise au point du mode automatique | 2 163 s |
+| Test du mode automatique | 824 s |
+| Mise au point du mode semi-automatique | 465 s |
+| Test du mode semi-automatique | 734 s |
+| **Total** | **4 330 s sur 7 200** |
+
+Deux limites de `scripts/etape2.py`, à corriger avant toute nouvelle série : le compte de temps est lu avant l'attente du verrou, donc deux séries qui se croisent en perdent une partie ; la limite de 2 h n'est vérifiée qu'au départ d'une série. Les 4 330 s restent justes : les séries se sont suivies.
+
+Après les calculs, un nettoyage de `raccord.py` et de `essai-abc.py` a été vérifié sans carte : six images déjà calculées, trois de chaque mode, ressortent identiques à l'octet. Suite de tests, hors parcours du navigateur : 905 réussis.
+
+Commande du mode semi-automatique : `.venv/bin/python scripts/essai-abc.py SCÈNES.json --cadres RECTANGLES.json --out DOSSIER --methodes a`.
+
+### Début figé : couper avant le geste (AF-15 étape 2, 28/12/2026)
+
+Processeur seul, sur une copie des plans du film v2. Preuves : `/srv/projects/af15-etape2/debut-fige` (`film-coupe.mp4`, `avant-apres.mp4`, `coupes.json`).
+
+Commande : `/home/forge/ComfyUI/venv/bin/python scripts/coupe-debut.py PLANS.json DOSSIER`.
+
+Début du geste : première image où un dixième du corps, ou trois dixièmes du visage, se déplace d'au moins 2 pixels en 4 images, caméra retirée. Le corps entier compte, pas seulement le visage. Seuils réglés sur ces cinq plans et non éprouvés sur d'autres. Le début est aussi relevé à l'œil, image par image ; le plus tôt des deux est retenu. On garde 6 images avant (0,38 s) et au moins 29 images par plan (1,81 s).
+
+| Plan | Durée avant | Début mesuré (image) | Début à l'œil (image) | Début retenu | Coupe | Durée après | Temps avant le geste |
+|---|---|---|---|---|---|---|---|
+| p1 | 4,06 s | 13 | 11, la main de Delphine | 0,69 s | 5 images, 0,31 s | 3,75 s | 0,38 s |
+| p2 | 4,06 s | 26 | 25, ses yeux | 1,56 s | 19 images, 1,19 s | 2,88 s | 0,38 s |
+| p3 | 4,06 s | aucun personnage | 0, la vapeur | 0 s | aucune | 4,06 s | 0 s |
+| p4 | 4,06 s | 35 | 36, ses paupières | 2,19 s | 29 images, 1,81 s | 2,25 s | 0,38 s |
+| p5 | 4,06 s | 39 | 39, ses paupières | 2,44 s | 33 images, 2,06 s | 2,00 s | 0,38 s pour Delphine, 1,13 s pour Yoran |
+| Film | 20,31 s | | | | 86 images, 5,38 s | 14,94 s | |
+
+- La mesure et l'œil s'accordent à une image près sur p2, p4 et p5. Sur p1, la mesure voit la main 2 à 3 images trop tard : elle est petite dans la silhouette. L'œil l'emporte.
+- **p5 : le geste retenu est celui de Delphine, pas celui que demande le storyboard.** Yoran détourne la tête à l'image 51, à la mesure comme à l'œil, soit 1,13 s après la coupe. Garder 0,38 s avant son geste ne laisserait que 20 images (1,25 s), sous le minimum de 1,8 s. Ce minimum ne permettrait que 3 images de coupe en plus.
+- p3 n'a pas de début figé : la vapeur bouge dès la première image, et la caméra n'avance qu'à la fin. Il n'est pas coupé. Il devient le plan le plus long du film, et sa vapeur a presque disparu pendant la dernière seconde.
+- Le minimum de 1,8 s n'a bloqué aucune des coupes calculées sur le premier geste ; il empêche de couper jusqu'à celui de Yoran sur p5.
+- Gagné : l'attente avant le geste passe de 0,7 à 2,4 s selon le plan à 0,38 s sur les quatre plans coupés, pour le premier geste vu. Sur p5, le geste demandé, celui de Yoran, arrive après 1,13 s au lieu de 3,19 s.
+- **Perdu : la place des répliques de p4 et de p5.** Aucune voix n'existe encore. D'après l'estimation du code (`speech_seconds`, plus 0,3 s de marge), p4 demande 3,56 s et p5 3,41 s ; il leur reste 2,25 et 2,00 s. Sans voix qui déborde sur le plan voisin, on ne pourrait couper que 8 images sur p4 et 10 sur p5. p1 et p2 gardent assez de place.
+- Perdu aussi : de petits mouvements de lèvres avant le geste, sur p4 et p5. p5 commence maintenant sur la bouche entrouverte de Yoran.
+- Rythme, sur images extraites seulement : p4 et p5 deviennent courts. Sur p4, le geste arrive presque aussitôt ; sur p5, Delphine bouge d'abord, Yoran seulement dans la seconde moitié du plan. À juger en lecture par Lucas.
+- Une seule compression depuis les plans d'origine (x264, CRF 12). Ressemblance avec les sources : SSIM 0,997.
+
+### Correction du teint quand la caméra bouge (AF-15 étape 2, 28/12/2026)
+
+Vidéo déjà calculée : `p4-1`, première prise du plan 4, écartée du film v2 parce que la caméra recule (l'image finit à environ 0,70 fois sa taille). Image clé : `cadrages/p4-c-1-fin.png`. `scripts/couleurs.py` sans aucun changement. Preuves : `/srv/projects/af15-etape2/teint-camera` (`avant-apres.mp4`, `visages.png`, `mesures-decor.json`).
+
+| Mesure | Avant | Après |
+|---|---|---|
+| Teint de Delphine, première image | 8,5 | 7,3 |
+| Teint de Delphine, dernière image | 9,4 | 7,9 |
+| Teint de Delphine, pire image | 9,9 | 8,3 |
+| Images au-dessus de 9 | 26 sur 65 | 0 |
+| Manteau, écart à l'image clé, première puis dernière image | 2,6 puis 1,2 | 0,7 puis 1,3 |
+| Boiserie, écart à l'image clé, première puis dernière image | 0,7 puis 3,1 | 0,0 puis 4,2 |
+| Scintillement de la peau | 0,161 | 0,192 |
+
+- **La correction tient sur ce plan** : toutes les images passent sous 9, au-delà de l'incertitude de 0,3. Aucune variante n'a été nécessaire.
+- L'essentiel vient de la première image, calée sur l'image clé. Le suivi de la dérive s'arrête de lui-même : les points restés en place passent sous 10 % du cadre à l'image 35, et le dernier réglage est gardé. La dérive d'après n'est donc pas corrigée : le teint remonte de 7,3 à 7,9.
+- Limite : une dérive plus forte pendant un mouvement de caméra ne serait pas rattrapée. Un seul plan essayé, un recul ; ni panoramique, ni caméra qui bouge dès la première image.
+- Décor : la boiserie finit un peu moins juste (3,1 puis 4,2). La lampe et le mur éclairé ne sont pas jugés en fin de plan : la caméra recule, la zone ne montre plus la même lumière.
+- Le scintillement est calculé ici par une formule écrite pour cet essai (`mesurer.py`), pas comparable aux chiffres de l'étape 1. Avec elle, p4-2, caméra fixe, passe de 0,122 à 0,181 : même légère hausse. Aucun défaut ajouté visible sur les images extraites.
 
 ## Images en 1080p (AF-32, 27 et 28/12/2026)
 

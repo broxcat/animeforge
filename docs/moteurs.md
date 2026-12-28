@@ -15,7 +15,7 @@ Ce qui calcule dans AnimeForge, avec quelle version, quels réglages et quelle l
 | Agrandissement | SeedVR2 3B | téléchargé, essayé par un script **sur des images seulement**, non retenu pour elles (AF-32) ; vidéo jamais essayée (AF-13) |
 | Images intermédiaires | RIFE v4.26 | téléchargé, **jamais exécuté** (AF-13) |
 | Bruitages | MMAudio | **pas téléchargé** (AF-19) |
-| Retouche d'image | Qwen-Image-Edit-2511 | téléchargé, **essayé par des scripts seulement** (AF-15) ; aucun moteur dans l'application |
+| Retouche d'image | Qwen-Image-Edit-2511 | téléchargé, **essayé par des scripts seulement** (AF-15), **non retenu** pour ajouter les personnages ; aucun moteur dans l'application |
 
 `engines/real.py` réunit Qwen4, Anima et AniSora pour un film muet : ni voix, ni agrandissement, ni musique. Leur enchaînement est [mesuré](mesures.md#enchaînement-des-vrais-moteurs-af-10-26122026) sur un plan.
 
@@ -115,7 +115,7 @@ Pour ces modèles, aucun réglage n'est retenu. Vitesse, VRAM et qualité sont i
 
 ### Téléchargé, essayé par des scripts (AF-15)
 
-Qwen-Image-Edit-2511, 30,8 Go en trois fichiers. Mesures et limites : [AF-15, étape 1](mesures.md#mouvement-teint-et-découpes-automatiques-af-15-étape-1-27122026).
+Qwen-Image-Edit-2511, 30,8 Go en trois fichiers. Mesures et limites : [AF-15, étape 1](mesures.md#mouvement-teint-et-découpes-automatiques-af-15-étape-1-27122026) et [étape 2](mesures.md#pièce-personnages-ajoutés-et-début-figé-af-15-étape-2-28122026). Il redessine bien la pièce sous un second angle. Ajouter les personnages dans la pièce échoue au contrôle à l'aveugle : aucune image choisie par le code acceptée sur 5, en automatique comme avec un rectangle tracé à la main.
 
 | Fichier | Source | Révision | Taille |
 |---|---|---|---|

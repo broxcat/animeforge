@@ -150,6 +150,8 @@ ls tests/test_*.py | xargs -P 6 -I{} sh -c 'n=$(basename {} .py); nice .venv/bin
 
 ## 7. Moteurs, si le lot les touche
 
+- [ ] Scripts qui prennent la carte : chaque point d'entrée lancé avec un faux capteur (303 W, illisible, absent, 272 W, puis limite changée en cours) et un verrou témoin ; VRAM prise ; temps de carte compté même en échec, et avec deux séries à la fois.
+- [ ] Images notées à l'aveugle : grille figée avant la première image, tous les essais remis sous un nom tiré au hasard, notes et empreinte données avant la correspondance. Compter à part les images choisies par le code, les essais acceptés et ses erreurs de choix.
 - [ ] Temps, pic de VRAM et mémoire débordée mesurés et notés dans `docs/mesures.md`.
 - [ ] Même graine, même fichier. Calculer une autre image entre les deux : sinon ComfyUI rend son résultat gardé, en moins d'une seconde, et rien n'est prouvé.
 - [ ] Résultats regardés : visage, mains, couleurs, scintillement, son.
