@@ -6,3 +6,4 @@
 - [Leçons d'AF-15](af15-references-lecons.md) — découpes automatiques refusées 0/5 ; peindre le repère plutôt que l'écrire ; méthode C dégrade
 - [Images 1080p, AF-32](af32-images-1080p.md) — Anima direct retenu ; essayer sur la carte petite puis grande image ; SeedVR2 efface les détails
 - [AF-15 étape 2, méthode a](af15-etape2-methode-a.md) — ajout de personnages refusé (0/15, puis 1/15 avec rectangle) ; second angle de pièce bon ; bord fondu piégeux
+- [Page Voix, AF-28](af28-page-voix.md) — composants prouvés le 29/12 ; ECAPA sur processeur ; pic de VRAM bref ; reprise d'Applio à vérifier

@@ -15,3 +15,4 @@
 - [Contrôle des comptes, AF-36](controle-comptes-af36.md) — témoin pour « Précédent », horloge figée, disque bloqué, page de film figée
 - [Isolement par compte, AF-37](preparation-isolement-af37.md) — essais prêts, pas de verdict ; défauts volontaires, cache du navigateur, piège de strace
 - [Contrôle final, AF-37](controle-isolement-af37.md) — refus (site figé par des imports simultanés) puis accord ; rejouer un retour arrière avec les vrais chemins
+- [Mesures de voix, AF-28](controle-voix-af28.md) — refus puis accord : gardien aveugle pendant les sauvegardes ; ablation de voix sur processeur
