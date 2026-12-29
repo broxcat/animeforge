@@ -5,6 +5,7 @@ Après un arrêt, ce qui était `running` repasse en attente ; sa graine est dé
 Un seul processus calcule : celui qui tient `file.lock`, le service, ou le terminal quand le service est arrêté.
 """
 
+import asyncio
 import errno
 import fcntl
 import logging
@@ -13,9 +14,11 @@ import secrets
 import sqlite3
 import threading
 import time
-from contextlib import closing
+from contextlib import closing, contextmanager
 
-from animeforge import catalog, filmqueue, films, pictures, thermal
+from starlette.concurrency import run_in_threadpool
+
+from animeforge import catalog, filmqueue, films, owned, pictures, thermal
 from animeforge.comfy import ComfyDown
 from animeforge.config import Settings
 from animeforge.db import Database
@@ -25,12 +28,15 @@ from animeforge.filmrun import LoadFailed, Runner, TaskFailed
 from animeforge.films import Refused, new_id
 from animeforge.gpu import GpuArbiter, GpuBusy
 from animeforge.llama import LlamaDown
+from animeforge.owned import ADMIN, DEFAULT_PROJECT, Space
 from animeforge.pipeline import is_general
 from animeforge.storyboard import DraftError
 from animeforge.vram import VramShortage, gb, read_vram
 
 log = logging.getLogger("animeforge")
-DEFAULT_PROJECT = "defaut"
+DECODES = 2  # images décodées à la fois : une de 50 mégapixels prend des centaines de Mo
+IMPORTS_PER_ACCOUNT = 4  # imports d'un compte reçus ou en attente ; l'interface les envoie un par un
+TOO_MANY_IMAGES = "Trop d'images à la fois. Réessaie dans un instant."
 RECLAIM_TRIES = 5  # au démarrage, puis la file avance : chaque chargement de modèle reprend aussi la carte
 DISK_FULL = "Le disque des projets est plein. Supprime des créations, puis réessaie."
 MENTION = re.compile(r"@\[([^\]\n]*)\]\(perso:([0-9a-f]{12})\)")
@@ -49,6 +55,55 @@ WAITING_RENDER = "Un autre rendu AnimeForge utilise la carte graphique. La file 
 FAILED = {"image": "L'image n'a pas pu être créée", "video": "La vidéo n'a pas pu être créée",
           "storyboard": "Qwen4 n'a pas écrit un storyboard valable", "shot": "Qwen4 n'a pas réécrit ce plan",
           "film": "Le film n'a pas pu être monté"}
+
+
+class ImportGate:
+    """Qui peut importer, et quand. L'attente n'occupe aucun fil du serveur : le contrôle des sessions en a besoin.
+
+    À n'utiliser que depuis la boucle du serveur. Un compte n'a qu'un décodage à la fois : il reste une place aux autres.
+    """
+
+    def __init__(self):
+        self.decodes = asyncio.Semaphore(DECODES)  # servie dans l'ordre d'arrivée
+        self.held: dict[str, int] = {}
+        self.turns: dict[str, asyncio.Lock] = {}
+
+    @contextmanager
+    def admit(self, uid: str):
+        """Compte la demande tant qu'elle dure ; au-delà de la limite, refus avant d'avoir lu le fichier."""
+        if self.held.get(uid, 0) >= IMPORTS_PER_ACCOUNT:
+            raise Refused(TOO_MANY_IMAGES, 429)
+        self.held[uid] = self.held.get(uid, 0) + 1
+        try:
+            yield
+        finally:
+            self.held[uid] -= 1
+            if not self.held[uid]:
+                del self.held[uid]
+
+    async def decode(self, uid: str, wait: float, work, *args):
+        """Exécute `work` dans un fil, à son tour. La place n'est rendue qu'à la fin réelle du fil."""
+        turn = self.turns.setdefault(uid, asyncio.Lock())
+        try:
+            async with asyncio.timeout(wait):
+                await turn.acquire()
+                try:
+                    await self.decodes.acquire()
+                except BaseException:
+                    turn.release()
+                    raise
+        except TimeoutError:
+            raise Refused(TOO_MANY_IMAGES, 429) from None
+
+        def done(job):
+            self.decodes.release()
+            turn.release()
+            if not job.cancelled():
+                job.exception()  # lue même si plus personne n'attend la réponse
+
+        job = asyncio.ensure_future(run_in_threadpool(work, *args))
+        job.add_done_callback(done)
+        return await asyncio.shield(job)  # annuler la demande n'arrête pas le fil
 
 
 def waiting_large(width: int, height: int) -> str:
@@ -124,7 +179,8 @@ def explain(error: Exception, kind: str = "image", resolution: str = "") -> tupl
 
 
 class Studio:
-    def __init__(self, settings: Settings, engines: Engine | Engines, publish=lambda kind, data: None):
+    def __init__(self, settings: Settings, engines: Engine | Engines, publish=lambda kind, data, to: None,
+                 admin=lambda: None):
         if isinstance(engines, Engine):  # la seule page Générer
             engines = Engines(llm=None, voice=None, image=engines, video=None, upscale=None, music=None)
         self.settings, self.engines, self.engine, self.publish = settings, engines, engines.image, publish
@@ -140,6 +196,7 @@ class Studio:
         self.retry_at = 0.0  # carte prise : pas avant
         self.blocked: str | None = None  # image ou film qui attend la carte
         self.fault: str | None = None  # file arrêtée, quand la base n'a pas pu l'écrire (disque plein)
+        self.admin = admin  # uid de l'administrateur, à qui est le projet par défaut et qui voit la file
         self.cleaner = None  # suppression automatique, qui ajoute `keep` et `delete_at` à chaque média
         self.thread: threading.Thread | None = None
         self.reclaim_left = RECLAIM_TRIES  # zéro : le calcul d'un AnimeForge tué net est repris, ou abandonné
@@ -151,8 +208,11 @@ class Studio:
     def prepare(self):
         self.settings.media_dir.mkdir(parents=True, exist_ok=True)
         with self.db() as db:
-            db.conn.execute("INSERT OR IGNORE INTO projects (id, idea, name) VALUES (?, '', ?)",
-                            (DEFAULT_PROJECT, "Mes créations"))
+            if uid := self.admin():
+                Space(uid, admin=True).ensure_default(db)
+            else:
+                db.conn.execute("INSERT OR IGNORE INTO projects (id, idea, name) VALUES (?, '', ?)",
+                                (DEFAULT_PROJECT, owned.DEFAULT_NAME))
 
     def own_queue(self) -> bool:
         """Prend la file si aucun autre processus ne la calcule, et reprend ce qu'un arrêt avait coupé."""
@@ -225,8 +285,11 @@ class Studio:
         extras = self.cleaner.fields(found) if self.cleaner else [None] * len(found)
         return [self.public(row, extra) for row, extra in zip(found, extras)]
 
-    def get(self, ident: str):
+    def get(self, ident: str, space: Space | None = None):
+        """Sans `space` : le fil de calcul, qui voit tout. Une route donne toujours le sien."""
         with self.db() as db:
+            if space:
+                return space.media(db, ident)
             row = db.conn.execute("SELECT * FROM media WHERE id = ?", (ident,)).fetchone()
         if row is None:
             raise Refused("Cette création n'existe plus.", 404)
@@ -238,10 +301,10 @@ class Studio:
 
     # --- demandes
 
-    def expand(self, prompt: str) -> str:
+    def expand(self, space: Space, prompt: str) -> str:
         """Remplace chaque personnage cité par sa description, mot pour mot."""
         with self.db() as db:
-            known = {r["id"]: r["description"] for r in db.conn.execute("SELECT id, description FROM characters")}
+            known = space.descriptions(db)
 
         def describe(match):
             if match[2] not in known:
@@ -249,54 +312,69 @@ class Studio:
             return known[match[2]]
         return MENTION.sub(describe, prompt).strip()
 
-    def request(self, *, project: str, prompt: str, model: str, resolution: str, ratio: str, count: int,
-                seed: int | None) -> list[dict]:
+    def request(self, space: Space, *, project: str | None = None, prompt: str, model: str, resolution: str, ratio: str,
+                count: int, seed: int | None) -> list[dict]:
+        space.require_render()
+        if project is None:
+            with self.db() as db:
+                project = space.ensure_default(db)
         found = catalog.model(model)
         size = catalog.SIZES.get(resolution, {}).get(ratio)
         if found is None or size is None:
             raise Refused("Ce modèle ou ce format n'est pas disponible.")
-        full = self.expand(prompt)
+        full = self.expand(space, prompt)
         if not full:
             raise Refused("Décris l'image avant de lancer la création.")
         first = secrets.randbelow(2**32) if seed is None else seed
         base = {"project": project, "kind": found["kind"], "prompt": prompt.strip(), "full_prompt": full,
                 "model": model, "ratio": ratio, "resolution": resolution, "width": size[0], "height": size[1]}
-        return self._enqueue([{**base, "seed": (first + i) % 2**32} for i in range(count)])
+        return self._enqueue(space, [{**base, "seed": (first + i) % 2**32} for i in range(count)])
 
-    def redo(self, ident: str, same_seed: bool) -> list[dict]:
-        row = self.get(ident)
+    def redo(self, space: Space, ident: str, same_seed: bool) -> list[dict]:
+        space.require_render()
+        row = self.get(ident, space)
         if row["origin"] != "creation":
             raise Refused("Une image importée ne peut pas être refaite.")
         keep = ("project", "kind", "prompt", "full_prompt", "model", "ratio", "resolution", "width", "height")
         seed = row["seed"] if same_seed else secrets.randbelow(2**32)
-        return self._enqueue([{**{key: row[key] for key in keep}, "seed": seed}])
+        return self._enqueue(space, [{**{key: row[key] for key in keep}, "seed": seed}])
 
     def _sync_queue(self):
         with self.db() as db, db.transaction():
             filmqueue.sync(db)
 
-    def _enqueue(self, wanted: list[dict]) -> list[dict]:
+    def _enqueue(self, space: Space, wanted: list[dict]) -> list[dict]:
         batch, now = new_id(), time.time()
         rows = [{**values, "id": new_id(), "origin": "creation", "status": "queued", "batch": batch, "created": now}
                 for values in wanted]
-        self._insert(rows[::-1])  # la première demandée sera aussi la première affichée
+        self._insert(space, rows[::-1])  # la première demandée sera aussi la première affichée
         self._sync_queue()
         items = self.public_all([self.get(row["id"]) for row in rows])
-        self.publish("media", {"items": items})
+        self.publish("media", {"items": items}, space.uid)
         self.wake.set()
         return items
 
-    def _insert(self, rows: list[dict]):
+    def _insert(self, space: Space, rows: list[dict], check=lambda db: None):
         with self.db() as db:
             db.conn.execute("BEGIN IMMEDIATE")
             with db.conn:
-                if db.project(rows[0]["project"]) is None:
-                    raise Refused("Ce projet n'existe plus.", 404)
+                space.project(db, rows[0]["project"])
+                check(db)
                 for row in rows:
                     db.conn.execute(f"INSERT INTO media ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})",
                                     [*row.values()])
 
-    def add_import(self, project: str, name: str, data: bytes) -> dict:
+    def add_import(self, space: Space, project: str | None, name: str, data: bytes) -> dict:
+        quota = None if space.admin else self.settings.quota_bytes
+        full = Refused("Ton espace est plein (1 Go au plus). Supprime des images, puis réessaie.", 413, quota=True)
+        with self.db() as db:
+            project = project or space.ensure_default(db)
+            space.project(db, project)
+            if quota is not None and space.used_bytes(db, self.settings.media_dir) >= quota:
+                raise full  # avant de décoder
+        return self._store_import(space, project, name, data, quota, full)
+
+    def _store_import(self, space, project, name, data, quota, full) -> dict:
         content, ext, (width, height) = pictures.clean(data, self.settings.import_pixels)
         ident = new_id()
         row = {"id": ident, "project": project, "origin": "import", "kind": "image", "status": "done",
@@ -306,19 +384,26 @@ class Studio:
         try:
             part.write_bytes(content)
             pictures.write_thumb(part, self.path(row, thumb=True))
-            part.replace(self.path(row))
-            self._insert([row])
+
+            def place(db):
+                """Dans la transaction qui écrit la ligne : des imports simultanés ne dépassent pas ensemble."""
+                size = part.stat().st_size + self.path(row, thumb=True).stat().st_size
+                if quota is not None and space.used_bytes(db, self.settings.media_dir) + size > quota:
+                    raise full
+                part.replace(self.path(row))
+            self._insert(space, [row], place)
         except BaseException:
             for path in (part, self.path(row), self.path(row, thumb=True)):
                 path.unlink(missing_ok=True)
             raise
         item = self.public(self.get(ident))
-        self.publish("media", {"items": [item]})
+        self.publish("media", {"items": [item]}, space.uid)
         return item
 
-    def retry(self, ident: str) -> dict:
+    def retry(self, space: Space, ident: str) -> dict:
+        space.require_render()
         with self.lock, self.db() as db:
-            if self.get(ident)["status"] != "failed":
+            if self.get(ident, space)["status"] != "failed":
                 raise Refused("Cette création n'est pas en échec.", 409)
             db.conn.execute("UPDATE media SET status = 'queued', error = NULL WHERE id = ?", (ident,))
         self._sync_queue()
@@ -326,9 +411,9 @@ class Studio:
         self.wake.set()
         return self.public(self.get(ident))
 
-    def cancel_one(self, ident: str):
+    def cancel_one(self, space: Space, ident: str):
         with self.lock:
-            row = self.get(ident)
+            row = self.get(ident, space)
             if row["status"] == "running" and ident == self.current:
                 self.cancel.set()  # la file retire la ligne quand le moteur s'est vraiment arrêté
                 self.live["step"] = "Annulation"
@@ -341,20 +426,26 @@ class Studio:
                 raise Refused("Cette création est déjà terminée.", 409)
         self._changed(ident)
 
-    def delete(self, idents: list[str]):
+    def delete(self, space: Space, idents: list[str]):
         with self.lock:
-            rows = self._rows(idents)
+            rows = self._rows(idents, space)
             if any(row["status"] == "running" for row in rows):
                 raise Refused("Une création est en cours. Annule-la avant de la supprimer.", 409)
             self._forget(rows)
 
-    def _rows(self, idents: list[str]):
+    def _rows(self, idents: list[str], space: Space | None = None):
         with self.db() as db:
+            if space:
+                return space.media_many(db, idents)
             return db.conn.execute(f"SELECT * FROM media WHERE id IN ({', '.join('?' * len(idents))}) ORDER BY seq",
                                    idents).fetchall()
 
     def _forget(self, rows):
         idents = [row["id"] for row in rows]
+        if not idents:
+            return
+        with self.db() as db:  # à qui le dire : lu avant l'effacement
+            owners = owned.media_owners(db, idents)
         try:
             self._erase(idents)
         except sqlite3.Error as error:
@@ -367,7 +458,8 @@ class Studio:
         if self.blocked in idents:
             self._unblock()
         self._sync_queue()
-        self.publish("removed", {"ids": idents})
+        for owner in set(owners.values()):
+            self.publish("removed", {"ids": [i for i in idents if owners.get(i) == owner]}, owner)
 
     def _erase(self, idents: list[str]):
         with self.db() as db:
@@ -382,20 +474,31 @@ class Studio:
             for path in (self.path(row), self.path(row, thumb=True)):
                 path.unlink(missing_ok=True)
 
-    def update(self, idents: list[str], **values) -> list[dict]:
-        with self.lock, self.db() as db:
-            if "project" in values and db.project(values["project"]) is None:
-                raise Refused("Ce projet n'existe plus.", 404)
+    def update(self, idents: list[str], space: Space | None = None, **values) -> list[dict]:
+        with self.lock, self.db() as db, db.transaction():
+            where, args = f"id IN ({', '.join('?' * len(idents))})", list(idents)
+            if space:
+                if "project" in values:
+                    space.project(db, values["project"])
+                where, args = f"{where} AND {owned.MINE}", [*args, space.uid]
             columns = ", ".join(f"{key} = ?" for key in values)
-            db.conn.execute(f"UPDATE media SET {columns} WHERE id IN ({', '.join('?' * len(idents))})",
-                            [*values.values(), *idents])
-        items = self.public_all(self._rows(idents))
-        self.publish("media", {"items": items})
+            db.conn.execute(f"UPDATE media SET {columns} WHERE {where}", [*values.values(), *args])
+        items = self.public_all(self._rows(idents, space))
+        self._tell_media(items)
         return items
+
+    def _tell_media(self, items: list[dict]):
+        """Chacun ne reçoit que les siennes."""
+        if not items:
+            return
+        with self.db() as db:
+            owners = owned.media_owners(db, [item["id"] for item in items])
+        for owner in set(owners.values()):
+            self.publish("media", {"items": [i for i in items if owners.get(i["id"]) == owner]}, owner)
 
     def _changed(self, ident: str):
         try:
-            self.publish("media", {"items": [self.public(self.get(ident))]})
+            self._tell_media([self.public(self.get(ident))])
         except Refused:  # supprimée entre-temps
             pass
 
@@ -610,7 +713,7 @@ class Studio:
             finally:  # l'arrêt ne s'annonce qu'une fois le calcul remis en attente
                 if stop:
                     self._set_queue(error=stop)
-            self.publish("film_live", {"id": task["project"], "live": None})
+            self._publish_film_live(task["project"], None)
 
     def _film_cancelled(self, task):
         """Annulé par une page, ou par la base si c'est le terminal qui calcule."""
@@ -654,12 +757,12 @@ class Studio:
         self.fault = phrase
         try:
             with self.db() as db:
-                self.publish("queue", self.queue_view(db))
+                self.publish("queue", self.queue_view(db), ADMIN)
         except (OSError, sqlite3.Error):
             log.exception("file illisible")
 
     def queue_view(self, db: Database) -> dict:
-        found = filmqueue.public(db)
+        found = filmqueue.public(db, viewer=self.admin())
         return {**found, "error": found["error"] or self.fault}
 
     def _unblock(self):
@@ -699,7 +802,12 @@ class Studio:
         with self.lock:
             ident = self.task and self.task["project"]
         if ident:
-            self.publish("film_live", {"id": ident, "live": self.film_live(ident)})
+            self._publish_film_live(ident, self.film_live(ident))
+
+    def _publish_film_live(self, ident: str, live: dict | None):
+        with self.db() as db:
+            owner = owned.project_owner(db, ident)
+        self.publish("film_live", {"id": ident, "live": live}, owner)
 
     def _begin(self, number: int):
         with self.lock:

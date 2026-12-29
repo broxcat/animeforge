@@ -518,7 +518,7 @@ def test_words_that_do_not_show_the_object(ident, text):
     parse_draft(json.dumps(data))
 
 
-def test_unused_object_is_shown_not_refused(settings, monkeypatch, capsys):
+def test_unused_object_is_shown_not_refused(settings, account, monkeypatch, capsys):
     monkeypatch.setenv("ANIMEFORGE_PROJECTS", str(settings.projects_dir))
     monkeypatch.setenv("ANIMEFORGE_GPU_LOCK", str(settings.gpu_lock))
     board = parse_draft(json.dumps(with_lantern(cited=())))

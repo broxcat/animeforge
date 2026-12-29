@@ -2,6 +2,16 @@
 
 Une entrée par carte Trello, la plus récente en haut. Le détail est dans les commits (`git log --grep AF-09`), les chiffres dans [docs/mesures.md](docs/mesures.md).
 
+## AF-37 · Chaque utilisateur ne voit que ses créations (29/12/2026)
+
+- Chaque projet et chaque personnage appartient à un compte ; images, films et prises suivent leur projet. La création d'un autre répond comme si elle n'existait pas.
+- Un utilisateur ouvre maintenant **Ressources** : ses projets, ses images importées (1 Go au plus), ses personnages. Générer et Films sont annoncés « Bientôt » : aucun calcul avant les crédits (AF-38).
+- L'administrateur ne voit que les siennes. Pour regarder l'espace d'un autre : son mot de passe, 15 minutes, lecture seule, et une trace.
+- Événements en direct, file, ZIP et suppression automatique séparés par compte. Les images privées ne restent plus dans le cache du navigateur.
+- Tout ce qui existait revient à l'administrateur. Les deux bases sont copiées avant la migration.
+- Supprimer un compte garde ses créations. `animeforge account adopt` rattache à l'administrateur celles d'un compte disparu.
+- Retour à une version plus ancienne : l'administrateur y voit les créations de tous ([dépannage](docs/depannage.md)).
+
 ## AF-36 · Comptes multiples (28/12/2026)
 
 - Un **administrateur** et des **utilisateurs**. L'administrateur les crée, désactive et supprime depuis la page Compte. Personne ne s'inscrit seul.

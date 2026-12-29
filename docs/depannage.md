@@ -22,6 +22,11 @@ journalctl -u comfyui -n 50
 | « Identifiant ou mot de passe incorrect. » | saisie fausse, compte désactivé ou mot de passe provisoire expiré | réessayer ; administrateur : `account reset` ; utilisateur : l'administrateur réactive le compte ou redonne un mot de passe |
 | « Choisis d'abord un nouveau mot de passe : celui-ci est provisoire. » | première connexion, ou mot de passe redonné | le changer dans la page Compte |
 | « Cette page est réservée à l'administrateur. » | compte utilisateur | se connecter avec le compte administrateur |
+| « La création arrive bientôt pour ton compte. » | un utilisateur demande un calcul | rien à faire : pas encore ouvert aux utilisateurs |
+| « Ton compte n'est pas reconnu. Déconnecte-toi puis reconnecte-toi… » | la session n'a pas d'identifiant de compte (base des comptes abîmée) | se reconnecter ; si cela recommence, l'administrateur vérifie le compte |
+| « Ton espace est plein (1 Go au plus). Supprime des images, puis réessaie. » | quota d'un utilisateur atteint | supprimer des images |
+| « Trop d'images à la fois. Réessaie dans un instant. » | plusieurs imports lourds en même temps | réessayer |
+| « Ouvre d'abord cet espace. » | ouverture finie (15 min), ou service redémarré | rouvrir depuis la page Compte |
 | « Choisis un mot de passe différent du provisoire. » | le même a été retapé | en choisir un autre |
 | « Ton mot de passe est incorrect. » | action sur un compte : mot de passe de l'administrateur faux | le retaper |
 | « Cet identifiant est déjà pris. … » | un compte porte ce nom | en choisir un autre |
@@ -121,6 +126,9 @@ Rien n'est supprimé tant qu'une image attend ou se calcule, que l'interface gar
 | « Aucun compte. … » ou « Aucun compte : le service ne démarre pas. … » | pas encore d'administrateur | `account create` |
 | « Un compte administrateur existe déjà… » | un seul permis | `account reset` ou `account rename` ; les utilisateurs se créent dans l'interface |
 | « La base des comptes (…) contient … comptes … Rien n'est changé… » | ancienne base dans un état imprévu | restaurer une [sauvegarde](sauvegarde.md) |
+| « La base contient des créations, mais il n'y a aucun compte administrateur à qui les donner. Rien n'est changé. … » | base d'avant AF-37 sans `access.db` (ou mauvais `ANIMEFORGE_CONFIG_DIR`) | restaurer `access.db`, ou `account create`, puis recommencer |
+| « La base n'a pas pu être préparée pour séparer les créations par compte (…). Rien n'est changé. … » (le service ne démarre pas, code 78) | disque plein, droits, base occupée ou abîmée, copie impossible dans `~/sauvegardes` | corriger ce que dit la parenthèse, puis `sudo systemctl restart animeforge-web` |
+| « Ce compte existe encore : ses créations restent à lui. » ou « Aucune création n'est à ce compte. » | `account adopt` avec un mauvais `UID` | `account adopt` sans `UID` donne la liste |
 | « La base des comptes (…) vient d'une version plus récente… » | ancien code sur une base plus neuve | remettre la version récente, ou voir « Revenir avant les comptes multiples » |
 | « Les deux saisies sont différentes. » | faute de frappe | recommencer |
 | « Mot de passe trop court… », « … trop long… », « … contient ton identifiant… », « … parmi les plus courants… » | mot de passe refusé | en choisir un autre |
@@ -239,6 +247,51 @@ Ce que tu perds ou retrouves :
 - les sessions ouvertes ce jour-là et pas encore expirées **redeviennent valables**, même fermées depuis. En cas de doute, lance `account reset` juste après.
 
 Essayé le 28/12/2026 sur une base jetable : créée par l'ancien code, transformée par un service simulé, puis la copie restaurée et relue par l'ancien code. **Non essayé** : sur la vraie base, avec le vrai service.
+
+### Revenir avant l'isolement des créations (AF-37)
+
+**Aucune base à restaurer** : l'ancienne version (commit `ba3f4f8`) marche sur la base migrée, elle ignore la colonne `owner`.
+
+Ce que l'administrateur voit alors : **tout**, sans retaper de mot de passe et sans aucune trace dans le journal des actions : les projets, images et personnages de tous les comptes mélangés aux siens (les projets par défaut des autres s'appellent aussi « Mes créations »). Les utilisateurs ne voient plus rien à eux : tout leur est refusé. Plus de quota. Et **la suppression automatique, si elle est active, s'applique alors aussi à leurs créations**.
+
+1. Si un utilisateur a des créations : **avant de revenir**, mets la suppression automatique sur « jamais » dans le site.
+2. Attends qu'aucune création ne soit en cours. Fais une [sauvegarde](sauvegarde.md).
+3. Reviens, dans cet ordre :
+
+```
+sudo systemctl stop animeforge-web
+cd /home/forge/animeforge
+git status --short          # s'il affiche des fichiers, arrête-toi : ne les perds pas
+git switch --detach ba3f4f8
+scripts/install-web.sh      # compile l'ancienne interface et redémarre
+```
+
+Pendant ce temps, ne déplace pas l'image d'un autre dans un de tes projets (elle deviendrait tienne au retour), et ne supprime pas ce qui n'est pas à toi.
+
+Revenir à AF-37 ensuite :
+
+```
+cd /home/forge/animeforge
+git switch main
+scripts/install-web.sh
+```
+
+Chacun retrouve ses créations. Ce que l'ancienne version a créé n'a pas de propriétaire : c'est attribué à l'administrateur au démarrage, avec une ligne au journal (« … sans propriétaire attribués à l'administrateur »). La copie des bases n'est pas refaite. Remets alors la suppression automatique comme tu la veux.
+
+**Essayé** le 29/12/2026, moteurs simulés, sur une copie jetable des vraies bases et des fichiers qu'elles désignent : migration ; puis le code `ba3f4f8` (extrait dans un dossier temporaire) a tout listé et lu, créé un projet, importé, créé une image, ajouté un personnage et un film, supprimé une image et un projet ; puis le code AF-37 a tout retrouvé et attribué les nouvelles lignes. La procédure entière a aussi été suivie, sur un clone du dépôt et une copie des bases et des fichiers : `git switch`, la compilation par `install-web.sh` et l'ancienne interface dans un navigateur ont réussi, comme le retour à AF-37. **Non essayé** : le vrai systemd et le vrai service (`sudo` et `systemctl` étaient simulés), la vraie carte graphique, `pip` et `npm` en ligne, et la suppression automatique active pendant le retour (elle était sur « jamais »).
+
+### Des créations ont disparu après une restauration (nouvel `uid`)
+
+Au démarrage, le journal le signale : « des créations appartiennent à un compte qui n'existe plus, et l'administrateur n'en a aucune… account adopt ». Sous l'ancien code (ci-dessus), un `access.db` restauré ne cache rien : tout reste visible de l'administrateur ; `adopt` se fait après le retour à AF-37.
+
+Restaurer un `access.db` d'avant les comptes multiples (AF-36), ou recréer le compte, donne à l'administrateur un **nouvel** identifiant interne. Ses créations sont toujours là, mais à l'ancien. Rien n'est perdu :
+
+```
+/home/forge/animeforge/.venv/bin/animeforge account adopt          # liste les propriétaires sans compte
+/home/forge/animeforge/.venv/bin/animeforge account adopt UID      # les rend à l'administrateur
+```
+
+La première commande donne, pour chaque propriétaire sans compte, son `uid`, son nom s'il est connu, et ses nombres de projets, d'images et de personnages. Choisis bien : un compte utilisateur supprimé y figure aussi. Le service peut rester en marche ; recharge la page ensuite. Essayé sur des bases jetables (tests), pas sur les vraies.
 
 ## Carte graphique, ComfyUI, llama.cpp et chaleur
 

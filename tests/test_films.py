@@ -611,7 +611,7 @@ def test_the_automatic_cleanup_keeps_every_film(client, settings):
 
 def test_events_tell_what_changed_without_reading_everything_again(client, app):
     seen = []
-    app.state.announcer.publish = lambda kind, data: seen.append((kind, data))
+    app.state.announcer.publish = lambda kind, data, to: seen.append((kind, data))
     ident = new(client)
     settled(client, ident)
     until(lambda: any(k == "storyboard" for k, _ in seen))

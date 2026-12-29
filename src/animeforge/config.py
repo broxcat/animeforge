@@ -17,6 +17,8 @@ class Settings:
     llama_server: Path = _env_path("ANIMEFORGE_LLAMA_SERVER", "/home/forge/llama.cpp/build/bin/llama-server")
     # Compte, sessions et certificats.
     config_dir: Path = _env_path("ANIMEFORGE_CONFIG_DIR", "~/.config/animeforge")
+    # Copie des deux bases avant une migration (owned.py).
+    backup_dir: Path = _env_path("ANIMEFORGE_BACKUPS", "~/sauvegardes")
     # Les deux seuls noms sous lesquels l'interface répond, et pour lesquels l'autorité peut signer.
     address: str = field(default_factory=lambda: os.environ.get("ANIMEFORGE_ADDRESS", "192.168.0.128"))
     name: str = "animeforge.local"
@@ -29,6 +31,8 @@ class Settings:
     busy_retry: float = 30  # carte prise par un autre programme : délai avant de réessayer
     import_bytes: int = 20_000_000
     import_pixels: int = 50_000_000
+    quota_bytes: int = 1_000_000_000  # par utilisateur ; l'administrateur n'en a pas
+    decode_wait: float = 30  # deux décodages d'image à la fois, un par compte : attente au plus
     width: int = 832
     height: int = 480
     # Images clés plus fines que la vidéo, même format : Anima est à l'aise vers un mégapixel.

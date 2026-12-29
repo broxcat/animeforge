@@ -29,7 +29,15 @@ EXTRAS = {"role": "admin", "admin": True, "disabled": False}
 # Ce que peut appeler, sans être administrateur, un utilisateur puis un mot de passe provisoire.
 FOR_USERS = {("GET", "/api/session"), ("DELETE", "/api/session"), ("GET", "/api/account"),
              ("POST", "/api/account/password"), ("DELETE", "/api/account/sessions/{ident}"),
-             ("POST", "/api/account/sessions/close-others")}
+             ("POST", "/api/account/sessions/close-others"),
+             # ses créations, sans calcul (AF-37) ; l'isolement de chacune est dans test_owned.py
+             ("GET", "/api/studio"), ("GET", "/api/events"), ("GET", "/api/projects"), ("POST", "/api/projects"),
+             ("GET", "/api/projects/{ident}"), ("PATCH", "/api/projects/{ident}"),
+             ("DELETE", "/api/projects/{ident}"), ("GET", "/api/media"), ("POST", "/api/imports"),
+             ("POST", "/api/media/move"), ("POST", "/api/media/delete"), ("POST", "/api/media/downloads"),
+             ("GET", "/api/media/archive/{token}"), ("GET", "/api/media/{ident}"), ("PATCH", "/api/media/{ident}"),
+             ("GET", "/api/media/{ident}/file"), ("GET", "/api/media/{ident}/thumb"), ("GET", "/api/characters"),
+             ("POST", "/api/characters"), ("PUT", "/api/characters/{ident}"), ("DELETE", "/api/characters/{ident}")}
 FOR_TEMPORARY = {("GET", "/api/session"), ("DELETE", "/api/session"), ("POST", "/api/account/password")}
 
 
@@ -88,6 +96,8 @@ def test_every_route_is_refused_unless_listed(app, store, temporary):
     for method, path in routes:
         if (method, path) == ("POST", "/api/session"):
             continue  # la connexion, ouverte à tous
+        if (method, path) == ("GET", "/api/events") and (method, path) in allowed:
+            continue  # flux sans fin : ce qu'un utilisateur y reçoit est essayé dans test_owned.py
         with browser(app) as client:
             assert login(client, username=FRIEND, password=secret).status_code == 200
             query = "?" + "&".join(f"{key}={value}" for key, value in extras.items())
@@ -96,7 +106,9 @@ def test_every_route_is_refused_unless_listed(app, store, temporary):
                 assert reply.status_code not in (401, 403) or "actuel incorrect" in reply.text, (method, path, reply.text)
             else:
                 assert reply.status_code == 403, (method, path, reply.status_code)
-                wanted = "provisoire" if temporary else "administrateur"
+                computing = (path.startswith(("/api/films", "/api/takes", "/api/creations")) and path != "/api/{path:path}"
+                             or path.endswith(("/redo", "/retry", "/cancel")))
+                wanted = "provisoire" if temporary else "bientôt" if computing else "administrateur"
                 assert wanted in reply.json()["detail"], (method, path)
     with browser(app) as admin:
         assert login(admin).status_code == 200

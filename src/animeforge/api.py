@@ -15,14 +15,14 @@ from contextlib import asynccontextmanager, closing
 from pathlib import Path
 from typing import Annotated, Literal
 
-from fastapi import FastAPI, HTTPException, Query, Request, Response
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, StringConstraints
 from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
 
-from animeforge import catalog, cleanup, filmapi, films, pictures
+from animeforge import catalog, cleanup, filmapi, films, owned, pictures
 from animeforge.accounts import (REMEMBER_SECONDS, AccountError, Accounts, SessionLost, Taken, TooMany,
                                  UnknownAccount, WrongPassword)
 from animeforge.auth import COOKIE, Guard, cookie_token, full_rights
@@ -31,15 +31,19 @@ from animeforge.config import Settings
 from animeforge.db import Database
 from animeforge.engines.base import Engine, Engines, GpuLost
 from animeforge.gpu import lock_taken
-from animeforge.studio import DEFAULT_PROJECT, DISK_FULL, Refused, Studio, disk_full, new_id
+from animeforge.owned import ADMIN, Space
+from animeforge.studio import DISK_FULL, ImportGate, Refused, Studio, disk_full, new_id
 from animeforge.vram import DEVICE, read_vram
 
 STATIC = Path(__file__).parent / "static"
-PAGES = ("/", "/connexion", "/generer", "/canvas", "/ressources", "/compte", "/films", "/films/{ident}")
+PAGES = ("/", "/connexion", "/generer", "/canvas", "/ressources", "/compte", "/films", "/films/{ident}",
+         "/espace/{ident}")
 PAGE_SIZE = 60
 CLEANUP_EVERY = 60
 ANNOUNCE_EVERY = 0.3
 ZIP_KEPT_SECONDS = 600  # un ZIP préparé et jamais demandé
+GRANT_SECONDS = 15 * 60  # regarder l'espace d'un autre compte
+USER_EVENTS = {"hello", "media", "removed", "projects", "characters"}
 # Les seuls fichiers que le ménage efface : le ZIP prêt, et celui que mkstemp est en train d'écrire.
 ARCHIVE_NAME = re.compile(r"zip-[0-9a-f]{32}\.zip|zip-[a-z0-9_]{8}\.zip\.part")
 
@@ -53,7 +57,7 @@ class ProjectName(BaseModel):
 
 
 class Creation(BaseModel):
-    project: Ident = DEFAULT_PROJECT
+    project: Ident | None = None  # le projet par défaut du compte
     prompt: str = Field(max_length=4000)
     model: str = catalog.MODELS[0]["id"]
     resolution: str = "720p"
@@ -100,20 +104,23 @@ class Character(BaseModel):
 
 
 class Hub:
-    """Envoie chaque changement à toutes les pages ouvertes."""
+    """Envoie chaque changement aux pages ouvertes de son destinataire : un uid, ou ADMIN."""
 
     def __init__(self):
         self.loop: asyncio.AbstractEventLoop | None = None
-        self.listeners: set[asyncio.Queue] = set()
+        self.listeners: dict[asyncio.Queue, tuple[str, bool]] = {}  # file d'envoi -> (uid, administrateur)
 
-    def publish(self, kind: str, data: dict):
-        if self.loop and not self.loop.is_closed():
-            self.loop.call_soon_threadsafe(self._send, kind, data)
+    def publish(self, kind: str, data: dict, to: str | None):
+        """`to` est obligatoire. None : la ligne n'a pas de propriétaire, personne ne reçoit rien."""
+        if to is not None and self.loop and not self.loop.is_closed():
+            self.loop.call_soon_threadsafe(self._send, kind, data, to)
 
-    def _send(self, kind: str, data: dict):
-        for queue in list(self.listeners):
+    def _send(self, kind: str, data: dict, to: str):
+        for queue, (uid, admin) in list(self.listeners.items()):
+            if not (admin if to == ADMIN else to == uid) or not (admin or kind in USER_EVENTS):
+                continue
             if queue.full():  # page qui ne lit plus : elle se reconnectera et relira tout
-                self.listeners.discard(queue)
+                self.listeners.pop(queue, None)
                 while not queue.empty():
                     queue.get_nowait()
                 queue.put_nowait(None)
@@ -148,10 +155,20 @@ def create_app(settings: Settings | None = None, engine: Engine | Engines | None
         engine = real_engines(settings)
     accounts, hub = accounts or Accounts(settings.config_dir), Hub()
     certificates = certificates or Certificates(settings.tls_dir, settings.address, settings.name)
-    studio = Studio(settings, engine, hub.publish)
+    owned.migrate(settings, accounts)  # avant tout : sans la colonne `owner`, aucune route ne doit répondre
+    owned.warn_lost(settings, accounts)
+
+    def admin() -> str | None:
+        return owned.admin_of(accounts)
+
+    studio = Studio(settings, engine, hub.publish, admin)
     engine = studio.engine  # celui de la page Générer
-    announcer = filmapi.Announcer(settings, hub.publish)
-    cleaner = studio.cleaner = cleanup.Cleaner(settings, studio, hub.publish, clock)
+    announcer = filmapi.Announcer(settings, hub.publish, admin)
+    cleaner = studio.cleaner = cleanup.Cleaner(settings, studio, hub.publish, clock, admin)
+    # (session, uid regardé) -> (fin à l'horloge monotone, fin affichée) ; un redémarrage ferme tout.
+    grants: dict[tuple[str, str], tuple[float, float]] = {}
+    archives: dict[str, str] = {}  # jeton de ZIP -> uid de celui qui l'a préparé
+    zipping: dict[str, asyncio.Lock] = {}  # uid -> une seule fabrication de ZIP à la fois
 
     def gpu_state() -> dict:
         working = studio.current is not None or studio.task is not None
@@ -170,10 +187,10 @@ def create_app(settings: Settings | None = None, engine: Engine | Engines | None
     async def watch_gpu():
         last = None
         while True:
-            if hub.listeners:
+            if any(admin for _, admin in list(hub.listeners.values())):
                 state = await run_in_threadpool(gpu_state)
                 if state != last:
-                    hub.publish("gpu", state)
+                    hub.publish("gpu", state, ADMIN)
                     last = state
             await asyncio.sleep(1.5)
 
@@ -291,7 +308,7 @@ def create_app(settings: Settings | None = None, engine: Engine | Engines | None
     @app.get("/api/session")
     def session(request: Request):
         current = request.scope["animeforge.session"]
-        return {"ok": True, "username": current["username"], "expires": current["expires"],
+        return {"ok": True, "uid": current["uid"], "username": current["username"], "expires": current["expires"],
                 "remember": bool(current["remember"]), "admin": current["role"] == "admin",
                 "must_change_password": current["temporary_until"] is not None}
 
@@ -380,9 +397,20 @@ def create_app(settings: Settings | None = None, engine: Engine | Engines | None
 
     # --- état général
 
+    def space_of(request: Request) -> Space:
+        return Space.of(request.scope["animeforge.session"])
+
     @app.get("/api/studio")
-    def studio_state():
-        return {**catalog.public(), "gpu": gpu_state(), "import_bytes": settings.import_bytes, "film": films.options()}
+    def studio_state(request: Request):
+        space = space_of(request)
+        with database() as db:
+            used = space.used_bytes(db, settings.media_dir)
+        found = {**catalog.public(), "import_bytes": settings.import_bytes, "film": films.options(),
+                 "can_render": space.renders,
+                 "space": {"used_bytes": used, "quota_bytes": None if space.admin else settings.quota_bytes}}
+        if space.admin:  # la carte dit ce que font les autres
+            found["gpu"] = gpu_state()
+        return found
 
     def queue_state():
         with database() as db:
@@ -390,23 +418,28 @@ def create_app(settings: Settings | None = None, engine: Engine | Engines | None
 
     @app.get("/api/events")
     async def events(request: Request):
-        token, address = token_of(request), request.client.host
+        token, address, space = token_of(request), request.client.host, space_of(request)
+
+        def same_rights(found: dict | None) -> bool:
+            return (found is not None and found["temporary_until"] is None and found["uid"] == space.uid
+                    and full_rights(found) == space.admin)
 
         async def stream():
             queue = asyncio.Queue(maxsize=500)
-            hub.listeners.add(queue)
+            hub.listeners[queue] = space.uid, space.admin
             try:
                 yield sse("hello", {})
-                yield sse("certificate", await run_in_threadpool(certificates.state))
-                yield sse("gpu", await run_in_threadpool(gpu_state))
-                try:
-                    yield sse("queue", await run_in_threadpool(queue_state))
-                except (OSError, sqlite3.Error):
-                    logging.getLogger("animeforge").exception("file illisible")
-                try:
-                    yield sse("cleanup", await run_in_threadpool(cleaner.state))
-                except (OSError, sqlite3.Error):  # le reste du flux marche sans cet état
-                    logging.getLogger("animeforge").exception("état de la suppression automatique illisible")
+                if space.admin:
+                    yield sse("certificate", await run_in_threadpool(certificates.state))
+                    yield sse("gpu", await run_in_threadpool(gpu_state))
+                    try:
+                        yield sse("queue", await run_in_threadpool(queue_state))
+                    except (OSError, sqlite3.Error):
+                        logging.getLogger("animeforge").exception("file illisible")
+                    try:
+                        yield sse("cleanup", await run_in_threadpool(cleaner.state))
+                    except (OSError, sqlite3.Error):  # le reste du flux marche sans cet état
+                        logging.getLogger("animeforge").exception("état de la suppression automatique illisible")
                 checked = spoke = time.monotonic()
                 while True:
                     try:
@@ -416,9 +449,9 @@ def create_app(settings: Settings | None = None, engine: Engine | Engines | None
                     except TimeoutError:
                         event = None
                     now = time.monotonic()
-                    if now - checked >= 2:  # session fermée ou expirée, mot de passe changé, droit perdu
+                    if now - checked >= 2:  # session fermée ou expirée, mot de passe changé, droit changé
                         checked = now
-                        if not full_rights(await run_in_threadpool(accounts.session, token, address)):
+                        if not same_rights(await run_in_threadpool(accounts.session, token, address)):
                             return
                     if event:
                         spoke = now
@@ -427,164 +460,122 @@ def create_app(settings: Settings | None = None, engine: Engine | Engines | None
                         spoke = now
                         yield ": actif\n\n"
             finally:
-                hub.listeners.discard(queue)
+                hub.listeners.pop(queue, None)
 
         return StreamingResponse(stream(), media_type="text/event-stream", headers={"X-Accel-Buffering": "no"})
 
     # --- projets
 
-    PROJECTS = """
-        SELECT p.id, p.keep, EXISTS (SELECT 1 FROM films f WHERE f.project = p.id) AS film, COALESCE(NULLIF(p.name, ''), p.idea) AS name, p.storyboard, p.id = :default AS is_default,
-               (SELECT COUNT(*) FROM media m WHERE m.project = p.id) AS count,
-               (SELECT m.id FROM media m WHERE m.project = p.id AND m.status = 'done'
-                ORDER BY m.seq DESC LIMIT 1) AS cover,
-               COALESCE((SELECT MAX(m.created) FROM media m WHERE m.project = p.id),
-                        CAST(strftime('%s', p.created) AS REAL)) AS updated
-        FROM projects p"""
-
-    def show_project(row) -> dict:
-        shots = 0
-        if row["storyboard"]:
-            try:
-                shots = len(json.loads(row["storyboard"])["shots"])
-            except (ValueError, KeyError, TypeError):
-                pass
-        return {"id": row["id"], "name": row["name"], "default": bool(row["is_default"]), "count": row["count"],
-                "cover": row["cover"], "updated": row["updated"], "shots": shots, "keep": bool(row["keep"]),
-                "film": bool(row["film"])}
-
-    def one_project(ident: str) -> dict:
-        with database() as db:
-            row = db.conn.execute(PROJECTS + " WHERE p.id = :id", {"default": DEFAULT_PROJECT, "id": ident}).fetchone()
-        if row is None:
-            raise Refused("Ce projet n'existe plus.", 404)
-        return show_project(row)
-
     @app.get("/api/projects")
-    def projects():
+    def projects(request: Request):
+        space = space_of(request)
         with database() as db:
-            rows = db.conn.execute(PROJECTS + " ORDER BY is_default DESC, updated DESC, p.id",
-                                   {"default": DEFAULT_PROJECT}).fetchall()
-        return [show_project(row) for row in rows]
+            space.ensure_default(db)
+            return space.projects(db)
 
     @app.post("/api/projects", status_code=201)
-    def create_project(body: ProjectName):
-        ident = f"{time.strftime('%Y%m%d-%H%M%S')}-{new_id()[:4]}"
+    def create_project(body: ProjectName, request: Request):
+        space, ident = space_of(request), f"{time.strftime('%Y%m%d-%H%M%S')}-{new_id()[:4]}"
         with database() as db:
-            db.conn.execute("INSERT INTO projects (id, idea, name) VALUES (?, '', ?)", (ident, body.name))
-        hub.publish("projects", {})
-        return one_project(ident)
+            space.add_project(db, ident, body.name)
+            shown = space.shown(db, ident)
+        hub.publish("projects", {}, space.uid)
+        return shown
 
     @app.get("/api/projects/{ident}")
-    def project(ident: Ident):
-        shown = one_project(ident)
+    def project(ident: Ident, request: Request):
+        space = space_of(request)
         with database() as db:
-            return {**shown, "failures": [dict(f) for f in db.failures(ident)],
-                    "takes": [dict(t) for t in db.takes(ident, active_only=False)]}
+            return {**space.shown(db, ident), **space.history(db, ident)}
 
     @app.patch("/api/projects/{ident}")
-    def rename_project(ident: Ident, body: ProjectName):
-        one_project(ident)
+    def rename_project(ident: Ident, body: ProjectName, request: Request):
+        space = space_of(request)
         with database() as db:
-            db.conn.execute("UPDATE projects SET name = ? WHERE id = ?", (body.name, ident))
-        hub.publish("projects", {})
-        return one_project(ident)
+            space.rename_project(db, ident, body.name)
+            shown = space.shown(db, ident)
+        hub.publish("projects", {}, space.uid)
+        return shown
 
     @app.delete("/api/projects/{ident}")
-    def delete_project(ident: Ident):
-        if ident == DEFAULT_PROJECT:
-            raise Refused("Le projet par défaut ne peut pas être supprimé.", 409)
-        one_project(ident)
+    def delete_project(ident: Ident, request: Request):
+        space = space_of(request)
         with database() as db:
-            media = [r["id"] for r in db.conn.execute("SELECT id FROM media WHERE project = ?", (ident,))]
-            rendered = bool(db.takes(ident, active_only=False))
+            # D'abord à qui il est : sinon la réponse dirait qu'un projet par défaut existe.
+            space.project(db, ident)
+            if ident == space.default_id(db):
+                raise Refused("Le projet par défaut ne peut pas être supprimé.", 409)
+            media = space.project_media(db, ident)
             # Un rendu lancé dans le terminal peut écrire dans ce projet.
-            if rendered and studio.arbiter is None and lock_taken(settings.gpu_lock):
+            if space.has_takes(db, ident) and studio.arbiter is None and lock_taken(settings.gpu_lock):
                 raise Refused("Un rendu est en cours dans le terminal. Attends sa fin, puis réessaie.", 409)
             busy = "Un calcul de ce film est en cours. Annule le film, puis réessaie."
             if any(t["status"] == "running" for t in films.tasks_of(db, ident)):
                 raise Refused(busy, 409)
             if media:
-                studio.delete(media)
-            db.conn.execute("BEGIN IMMEDIATE")
-            with db.conn:
-                if any(t["status"] == "running" for t in films.tasks_of(db, ident)):
-                    raise Refused(busy, 409)
-                films.forget(db, ident)
-                if db.conn.execute("SELECT 1 FROM media WHERE project = ?", (ident,)).fetchone():
-                    raise Refused("Une création vient d'être ajoutée à ce projet. Réessaie.", 409)
-                db.conn.execute("UPDATE takes SET source = NULL WHERE project = ?", (ident,))
-                for table in ("takes", "failures"):
-                    db.conn.execute(f"DELETE FROM {table} WHERE project = ?", (ident,))
-                db.conn.execute("DELETE FROM projects WHERE id = ?", (ident,))
+                studio.delete(space, media)
+            space.remove_project(db, ident, busy)
         folder = settings.projects_dir / ident
         if folder != settings.media_dir and folder.parent == settings.projects_dir and not folder.is_symlink():
             shutil.rmtree(folder, ignore_errors=True)
-        hub.publish("projects", {})
+        hub.publish("projects", {}, space.uid)
         return {"ok": True}
 
     # --- créations et imports
 
-    @app.get("/api/media")
-    def media(project: Ident | None = None, origin: Literal["creation", "import"] | None = None,
-              favorite: bool = False, status: Literal["active", "done", "failed"] | None = None,
-              ratio: str | None = Query(None, max_length=8), q: str = Query("", max_length=200),
-              sort: Literal["new", "old"] = "new", after: Ident | None = None,
-              limit: int = Query(PAGE_SIZE, ge=1, le=200)):
-        where, args = ["1"], []
-        for clause, value in (("project = ?", project), ("origin = ?", origin), ("ratio = ?", ratio)):
-            if value is not None:
-                where.append(clause)
-                args.append(value)
-        if favorite:
-            where.append("favorite = 1")
-        if status:
-            where.append({"active": "status IN ('queued', 'running')", "done": "status = 'done'",
-                          "failed": "status = 'failed'"}[status])
-        for word in q.split():
-            escaped = word.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-            where.append("(prompt || ' ' || title) LIKE ? ESCAPE '\\'")
-            args.append(f"%{escaped}%")
-        if after:
-            where.append(f"seq {'<' if sort == 'new' else '>'} (SELECT seq FROM media WHERE id = ?)")
-            args.append(after)
+    def media_filters(project: Ident | None = None, origin: Literal["creation", "import"] | None = None,
+                      favorite: bool = False, status: Literal["active", "done", "failed"] | None = None,
+                      ratio: str | None = Query(None, max_length=8), q: str = Query("", max_length=200),
+                      sort: Literal["new", "old"] = "new", after: Ident | None = None,
+                      limit: int = Query(PAGE_SIZE, ge=1, le=200)) -> dict:
+        return {"project": project, "origin": origin, "favorite": favorite, "status": status, "ratio": ratio, "q": q,
+                "sort": sort, "after": after, "limit": limit}
+
+    def media_page(space: Space, filters: dict) -> dict:
         with database() as db:
-            rows = db.conn.execute(f"SELECT * FROM media WHERE {' AND '.join(where)} "
-                                   f"ORDER BY seq {'DESC' if sort == 'new' else 'ASC'} LIMIT ?",
-                                   [*args, limit + 1]).fetchall()
-        items = studio.public_all(rows[:limit])
-        return {"items": items, "next": items[-1]["id"] if len(rows) > limit else None}
+            rows, more = space.media_page(db, **filters)
+        items = studio.public_all(rows)
+        return {"items": items, "next": items[-1]["id"] if more else None}
+
+    @app.get("/api/media")
+    def media(request: Request, filters: dict = Depends(media_filters)):
+        return media_page(space_of(request), filters)
 
     @app.post("/api/creations", status_code=201)
-    def create(body: Creation):
-        return {"items": studio.request(**body.model_dump())}
+    def create(body: Creation, request: Request):
+        return {"items": studio.request(space_of(request), **body.model_dump())}
+
+    imports = ImportGate()
 
     @app.post("/api/imports", status_code=201)
-    async def import_image(request: Request, project: Ident = DEFAULT_PROJECT, name: str = Query("", max_length=300)):
-        data = bytearray()
-        async for chunk in request.stream():
-            data += chunk
-            if len(data) > settings.import_bytes:
-                raise HTTPException(413, "Fichier trop lourd.")
-        title = "".join(c for c in name if c.isprintable()).strip()[:120] or "Image importée"
-        return await run_in_threadpool(studio.add_import, project, title, bytes(data))
+    async def import_image(request: Request, project: Ident | None = None, name: str = Query("", max_length=300)):
+        space = space_of(request)
+        with imports.admit(space.uid):  # avant de lire le fichier : les refusés ne remplissent pas la mémoire
+            data = bytearray()
+            async for chunk in request.stream():
+                data += chunk
+                if len(data) > settings.import_bytes:
+                    raise HTTPException(413, "Fichier trop lourd.")
+            title = "".join(c for c in name if c.isprintable()).strip()[:120] or "Image importée"
+            return await imports.decode(space.uid, settings.decode_wait, studio.add_import, space, project, title,
+                                        bytes(data))
 
     @app.post("/api/media/move")
-    def move(body: Move):
-        items = studio.update(body.ids, project=body.project)
-        hub.publish("projects", {})
+    def move(body: Move, request: Request):
+        space = space_of(request)
+        items = studio.update(body.ids, space, project=body.project)
+        hub.publish("projects", {}, space.uid)
         return {"items": items}
 
     @app.post("/api/media/delete")
-    def delete(body: Selection):
-        studio.delete(body.ids)
+    def delete(body: Selection, request: Request):
+        studio.delete(space_of(request), body.ids)
         return {"ok": True}
 
-    def ready(ids: list[str]) -> list:
+    def ready(space: Space, ids: list[str]) -> list:
         """Les médias terminés parmi ceux demandés."""
         with database() as db:
-            rows = db.conn.execute(f"SELECT * FROM media WHERE status = 'done' AND id IN "
-                                   f"({', '.join('?' * len(ids))}) ORDER BY seq", ids).fetchall()
+            rows = [row for row in space.media_many(db, ids) if row["status"] == "done"]
         if not rows:
             raise Refused("Aucune image à télécharger.", 404)
         return rows
@@ -602,8 +593,13 @@ def create_app(settings: Settings | None = None, engine: Engine | Engines | None
             except FileNotFoundError:  # envoyé et effacé entre-temps
                 pass
 
-    def make_archive(rows: list) -> str:
+    def make_archive(space: Space, rows: list) -> str:
         """Rend le jeton du ZIP. Il n'a son nom définitif qu'une fois complet."""
+        if not space.admin:  # un seul prêt par utilisateur : des ZIP répétés rempliraient le disque
+            for token, owner in list(archives.items()):
+                if owner == space.uid:
+                    archives.pop(token, None)
+                    archive_path(token).unlink(missing_ok=True)
         handle, name = tempfile.mkstemp(dir=settings.media_dir, prefix="zip-", suffix=".zip.part")
         os.close(handle)
         part, token = Path(name), secrets.token_hex(16)
@@ -615,111 +611,178 @@ def create_app(settings: Settings | None = None, engine: Engine | Engines | None
         except BaseException:
             part.unlink(missing_ok=True)
             raise
+        archives[token] = space.uid
         return token
 
-    def send_archive(token: str) -> FileResponse:
+    def send_archive(space: Space, token: str) -> FileResponse:
         path = archive_path(token)
-        if not path.is_file():
+        if archives.get(token) != space.uid or not path.is_file():
             raise Refused("Ce téléchargement n'est plus disponible. Relance-le.", 404)
+
+        def done():
+            archives.pop(token, None)
+            path.unlink(missing_ok=True)
         return FileResponse(path, media_type="application/zip", filename="animeforge.zip",
-                            background=BackgroundTask(path.unlink, missing_ok=True))
+                            headers={"Cache-Control": "no-store"}, background=BackgroundTask(done))
 
     @app.post("/api/media/downloads", status_code=201)
-    def prepare_download(body: Selection):
+    async def prepare_download(body: Selection, request: Request):
+        space = space_of(request)
+        # Une à la fois par compte : des demandes simultanées laisseraient chacune son ZIP. L'attente se fait ici,
+        # sans occuper de fil d'exécution.
+        async with zipping.setdefault(space.uid, asyncio.Lock()):
+            return await run_in_threadpool(prepare, space, body.ids)
+
+    def prepare(space: Space, ids: list) -> dict:
         forget_archives(ZIP_KEPT_SECONDS)
-        rows = ready(body.ids)
+        rows = ready(space, ids)
         if len(rows) == 1:
             if not studio.path(rows[0]).is_file():
                 raise Refused("Cette image n'est pas disponible.", 404)
             return {"url": f"/api/media/{rows[0]['id']}/file?download=1"}
-        return {"url": f"/api/media/archive/{make_archive(rows)}"}
+        return {"url": f"/api/media/archive/{make_archive(space, rows)}"}
 
     @app.get("/api/media/archive/{token}")
-    def prepared_archive(token: Ident):
-        return send_archive(token)
+    def prepared_archive(token: Ident, request: Request):
+        return send_archive(space_of(request), token)
 
     def download_name(row) -> str:
         return f"animeforge-{row['id']}.{row['ext']}"
 
     @app.get("/api/media/{ident}")
-    def one_media(ident: Ident):
-        row = studio.get(ident)
+    def one_media(ident: Ident, request: Request):
+        row = studio.get(ident, space_of(request))
         return {**studio.public(row), "full_prompt": row["full_prompt"]}
 
     @app.patch("/api/media/{ident}")
-    def change_media(ident: Ident, body: MediaChange):
+    def change_media(ident: Ident, body: MediaChange, request: Request):
+        space = space_of(request)
         with studio.lock:  # pas de suppression automatique entre la lecture et l'écriture
-            studio.get(ident)
-            return studio.update([ident], favorite=int(body.favorite))[0]
+            studio.get(ident, space)
+            return studio.update([ident], space, favorite=int(body.favorite))[0]
 
     @app.post("/api/media/{ident}/redo", status_code=201)
-    def redo(ident: Ident, body: Redo):
-        return {"items": studio.redo(ident, body.same_seed)}
+    def redo(ident: Ident, body: Redo, request: Request):
+        return {"items": studio.redo(space_of(request), ident, body.same_seed)}
 
     @app.post("/api/media/{ident}/retry")
-    def retry(ident: Ident):
-        return studio.retry(ident)
+    def retry(ident: Ident, request: Request):
+        return studio.retry(space_of(request), ident)
 
     @app.post("/api/media/{ident}/cancel")
-    def cancel(ident: Ident):
-        studio.cancel_one(ident)
+    def cancel(ident: Ident, request: Request):
+        studio.cancel_one(space_of(request), ident)
         return {"ok": True}
 
-    def send_file(ident: str, thumb: bool, download: bool = False):
-        row = studio.get(ident)
+    def send_file(space: Space, ident: str, thumb: bool, download: bool = False):
+        row = studio.get(ident, space)
         path = studio.path(row, thumb)
         if row["status"] != "done" or not path.is_file():
             raise Refused("Cette image n'est pas disponible.", 404)
         return FileResponse(path, media_type="image/webp" if thumb else pictures.TYPES[row["ext"]],
-                            filename=download_name(row) if download else None,
-                            headers={"Cache-Control": "private, no-cache"})
+                            filename=download_name(row) if download else None, headers={"Cache-Control": "no-store"})
 
     @app.get("/api/media/{ident}/file")
-    def file(ident: Ident, download: bool = False):
-        return send_file(ident, False, download)
+    def file(ident: Ident, request: Request, download: bool = False):
+        return send_file(space_of(request), ident, False, download)
 
     @app.get("/api/media/{ident}/thumb")
-    def thumb(ident: Ident):
-        return send_file(ident, True)
+    def thumb(ident: Ident, request: Request):
+        return send_file(space_of(request), ident, True)
 
     # --- personnages
 
-    def check_portrait(ident: str | None):
-        if ident is not None:
-            studio.get(ident)
-
     @app.get("/api/characters")
-    def characters():
+    def characters(request: Request):
         with database() as db:
-            return [dict(r) for r in db.conn.execute("SELECT * FROM characters ORDER BY name COLLATE NOCASE, id")]
+            return space_of(request).characters(db)
 
     @app.post("/api/characters", status_code=201)
-    def add_character(body: Character):
-        row = {"id": new_id(), **body.model_dump(), "created": time.time()}
+    def add_character(body: Character, request: Request):
+        space, row = space_of(request), {"id": new_id(), **body.model_dump(), "created": time.time()}
         with studio.lock, database() as db:
-            check_portrait(body.portrait)
-            db.conn.execute("INSERT INTO characters (id, name, description, portrait, created) VALUES (?, ?, ?, ?, ?)",
-                            [*row.values()])
-        hub.publish("characters", {})
+            space.add_character(db, row)
+        hub.publish("characters", {}, space.uid)
         return row
 
     @app.put("/api/characters/{ident}")
-    def change_character(ident: Ident, body: Character):
+    def change_character(ident: Ident, body: Character, request: Request):
+        space = space_of(request)
         with studio.lock, database() as db:
-            check_portrait(body.portrait)
-            changed = db.conn.execute("UPDATE characters SET name = ?, description = ?, portrait = ? WHERE id = ?",
-                                      (body.name, body.description, body.portrait, ident)).rowcount
-        if not changed:
-            raise Refused("Ce personnage n'existe plus.", 404)
-        hub.publish("characters", {})
+            space.change_character(db, ident, body.name, body.description, body.portrait)
+        hub.publish("characters", {}, space.uid)
         return {"id": ident, **body.model_dump()}
 
     @app.delete("/api/characters/{ident}")
-    def delete_character(ident: Ident):
+    def delete_character(ident: Ident, request: Request):
+        space = space_of(request)
         with database() as db:
-            db.conn.execute("DELETE FROM characters WHERE id = ?", (ident,))
-        hub.publish("characters", {})
+            space.delete_character(db, ident)
+        hub.publish("characters", {}, space.uid)
         return {"ok": True}
+
+    # --- espace d'un autre compte : l'administrateur seul (auth.Guard), en lecture seule
+
+    def creations_of(uid: str) -> dict | None:
+        """Ce que garde ce propriétaire, qu'il ait encore un compte ou non."""
+        with database() as db:
+            return owned.ownerless(db.conn, set()).get(uid)
+
+    @app.post("/api/accounts/{uid}/space")
+    async def open_space(uid: Ident, request: Request):
+        session = request.scope["animeforge.session"]
+        kept = await run_in_threadpool(creations_of, uid)
+        username = await managed(
+            request, lambda current, password, address:
+            accounts.open_space(current, uid, password, kept is not None, address), "password")
+        now = cleaner.clock.monotonic()  # changer l'heure du système n'allonge pas l'ouverture
+        for key in [key for key, (end, _) in grants.items() if end <= now]:
+            grants.pop(key, None)
+        expires = accounts.clock() + GRANT_SECONDS
+        grants[session["id"], uid] = now + GRANT_SECONDS, expires
+        return {"uid": uid, "username": username, "expires": expires, "left": GRANT_SECONDS}
+
+    @app.delete("/api/accounts/{uid}/space")
+    def close_space(uid: Ident, request: Request):
+        grants.pop((request.scope["animeforge.session"]["id"], uid), None)
+        return {"ok": True}
+
+    @app.get("/api/accounts/deleted")
+    def deleted_accounts():
+        with database() as db:
+            found = owned.ownerless(db.conn, accounts.uids())
+        names = accounts.former_names(found.keys())
+        return sorted(({"uid": uid, "username": names.get(uid, "compte supprimé"), "count": sum(kept.values())}
+                       for uid, kept in found.items()), key=lambda d: (d["username"].casefold(), d["uid"]))
+
+    def watched(request: Request, uid: str) -> tuple[Space, float, float]:
+        """L'espace regardé, seulement avec une ouverture valable de cette session. Il ne peut rien calculer."""
+        end, expires = grants.get((request.scope["animeforge.session"]["id"], uid), (0, 0))
+        left = end - cleaner.clock.monotonic()
+        if left <= 0:
+            raise Refused("Ouvre d'abord cet espace.", 403)
+        return Space.web(uid), expires, left
+
+    @app.get("/api/spaces/{uid}")
+    def one_space(uid: Ident, request: Request):
+        space, expires, left = watched(request, uid)
+        names = {a["uid"]: a["username"] for a in accounts.users()}
+        with database() as db:
+            return {"uid": uid, "username": names.get(uid) or accounts.former_names({uid}).get(uid, "compte supprimé"),
+                    "expires": expires, "left": round(left), "projects": space.projects(db), "characters": space.characters(db),
+                    "used_bytes": space.used_bytes(db, settings.media_dir)}
+
+    @app.get("/api/spaces/{uid}/media")
+    def space_media(uid: Ident, request: Request, filters: dict = Depends(media_filters)):
+        return media_page(watched(request, uid)[0], filters)
+
+    @app.get("/api/spaces/{uid}/media/{ident}/file")
+    def space_file(uid: Ident, ident: Ident, request: Request, download: bool = False):
+        return send_file(watched(request, uid)[0], ident, False, download)
+
+    @app.get("/api/spaces/{uid}/media/{ident}/thumb")
+    def space_thumb(uid: Ident, ident: Ident, request: Request):
+        return send_file(watched(request, uid)[0], ident, True)
 
     # --- suppression automatique
 
@@ -740,19 +803,17 @@ def create_app(settings: Settings | None = None, engine: Engine | Engines | None
         return cleaner.confirm(body.days, body.token)
 
     @app.post("/api/cleanup/keep")
-    def cleanup_keep(body: Keep):
+    def cleanup_keep(body: Keep, request: Request):
+        space = space_of(request)
         cleaner.keep(body.ids, body.projects, body.keep)
         with database() as db:
-            found = db.conn.execute(f"SELECT * FROM media WHERE id IN ({', '.join('?' * len(body.ids))}) "
-                                    "ORDER BY seq", body.ids).fetchall()
-            projects = db.conn.execute(PROJECTS + f" WHERE p.id IN ({', '.join(f':p{i}' for i in range(len(body.projects)))})",
-                                       {"default": DEFAULT_PROJECT,
-                                        **{f"p{i}": ident for i, ident in enumerate(body.projects)}}).fetchall()
+            found = space.media_many(db, body.ids)
+            kept = space.projects(db, body.projects)
         items = studio.public_all(found)
-        hub.publish("media", {"items": items})
-        hub.publish("projects", {})
-        hub.publish("cleanup", cleaner.state())
-        return {"items": items, "projects": [show_project(row) for row in projects]}
+        hub.publish("media", {"items": items}, space.uid)
+        hub.publish("projects", {}, space.uid)
+        hub.publish("cleanup", cleaner.state(), ADMIN)
+        return {"items": items, "projects": kept}
 
     @app.get("/api/cleanup/log")
     def cleanup_log(limit: int = Query(PAGE_SIZE, ge=1, le=200), after: int | None = Query(None, ge=0, lt=2**62)):

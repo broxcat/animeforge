@@ -20,7 +20,18 @@ SMALL_BODY = 64 * 1024
 # ajoutée plus tard est refusée.
 USER_ROUTES = (("GET", "/api/session"), ("DELETE", "/api/session"), ("GET", "/api/account"),
                ("POST", "/api/account/password"), ("DELETE", "/api/account/sessions/[0-9a-z-]+"),
-               ("POST", "/api/account/sessions/close-others"))
+               ("POST", "/api/account/sessions/close-others"),
+               # Ses créations, sans rien calculer (AF-37) ; chaque route ne voit que les siennes (owned.py).
+               ("GET", "/api/studio"), ("GET", "/api/events"),
+               ("GET", "/api/projects"), ("POST", "/api/projects"),
+               ("(GET|PATCH|DELETE)", "/api/projects/[0-9a-z-]+"),
+               ("GET", "/api/media"), ("POST", "/api/imports"), ("POST", "/api/media/(move|delete|downloads)"),
+               ("GET", "/api/media/archive/[0-9a-z-]+"), ("(GET|PATCH)", "/api/media/[0-9a-z-]+"),
+               ("GET", "/api/media/[0-9a-z-]+/(file|thumb)"),
+               ("(GET|POST)", "/api/characters"), ("(PUT|DELETE)", "/api/characters/[0-9a-z-]+"))
+# Ce qui calcule : refusé à un utilisateur avec une phrase qui l'annonce.
+COMPUTING = (("POST", "/api/creations"), ("POST", "/api/media/[0-9a-z-]+/(redo|retry|cancel)"),
+             ("[A-Z]+", "/api/(films|takes)(/.*)?"))
 # Avec un mot de passe provisoire : se lire, le changer, partir.
 TEMPORARY_ROUTES = (("GET", "/api/session"), ("DELETE", "/api/session"), ("POST", "/api/account/password"))
 
@@ -60,12 +71,14 @@ def split_host(host: str) -> tuple[str | None, int | None]:
 def forbidden(session: dict, method: str, path: str) -> str | None:
     """Pourquoi ce compte n'a pas droit à cette route, ou None."""
     def listed(routes):
-        return any(method == verb and re.fullmatch(pattern, path) for verb, pattern in routes)
+        return any(re.fullmatch(verb, method) and re.fullmatch(pattern, path) for verb, pattern in routes)
 
     if session["temporary_until"] is not None:
         if not listed(TEMPORARY_ROUTES):
             return "Choisis d'abord un nouveau mot de passe : celui-ci est provisoire."
     elif session["role"] != "admin" and not listed(USER_ROUTES):
+        if listed(COMPUTING):
+            return "La création arrive bientôt pour ton compte."
         return "Cette page est réservée à l'administrateur."
     return None
 

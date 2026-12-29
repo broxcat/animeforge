@@ -151,13 +151,13 @@ def test_killed_render_resumes_without_redoing_finished_work(child, settings, lo
     db.close()
 
 
-def test_second_render_is_refused_cleanly(child, settings):
+def test_second_render_is_refused_cleanly(child, settings, account):
     first = child("-c", CHILD.replace("BODY", "print('prêt', flush=True); sys.stdin.readline()"))
     assert first.stdout.readline().strip() == "prêt"
     second = child("-c", "import sys; from animeforge.cli import main; sys.exit(main(['demo']))")
     out, err = second.communicate(timeout=60)
     assert (second.returncode, out) == (2, "")
-    assert err.strip() == "Un rendu est déjà en cours sur cette machine."
+    assert err.strip().endswith("Un rendu est déjà en cours sur cette machine.")  # après les lignes de la migration
     db = Database(settings.db_path)
     assert len(db.projects()) == 1  # le refus n'a rien créé
     db.close()

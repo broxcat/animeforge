@@ -42,13 +42,16 @@ class Clock:
 class World:
     def __init__(self, settings):
         self.settings, self.clock, self.events = settings, Clock(), []
-        self.studio = Studio(settings, FakeImage([]), lambda *event: self.events.append(event))
+        self.studio = Studio(settings, FakeImage([]), self.hear)
         self.studio.prepare()
         self.cleaner = self.studio.cleaner = self.new_cleaner()
 
+    def hear(self, kind, data, to=None):
+        self.events.append((kind, data))
+
     def new_cleaner(self):
         """Comme au démarrage du service."""
-        return cleanup.Cleaner(self.settings, self.studio, lambda *event: self.events.append(event), self.clock)
+        return cleanup.Cleaner(self.settings, self.studio, self.hear, self.clock)
 
     def sql(self, query, *args):
         with closing(Database(self.settings.db_path)) as db:
@@ -586,8 +589,8 @@ def test_a_favorite_asked_during_a_deletion_waits_for_it(world, monkeypatch):
     world.activate(7)
     real, results = cleanup.plan, []
 
-    def slow(db, settings, now, only=None):
-        found = real(db, settings, now, only)
+    def slow(db, settings, now, only=None, owner=cleanup.ALL):
+        found = real(db, settings, now, only, owner)
         if only:
             def favorite():
                 with world.studio.lock:

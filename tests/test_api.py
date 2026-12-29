@@ -17,6 +17,7 @@ from fastapi.testclient import TestClient
 from PIL import Image
 
 from animeforge import catalog, thermal
+from animeforge import owned
 from animeforge.api import create_app
 from animeforge.certs import Certificates
 from animeforge.comfy import ComfyDown
@@ -713,8 +714,9 @@ def test_pages_follow_each_other(client):
     assert {i["id"] for i in first["items"] + second["items"]} == set(idents)
 
 
-def test_terminal_projects_stay_readable_and_deletable(app, make, settings):
+def test_terminal_projects_stay_readable_and_deletable(app, make, settings, account):
     ident, _ = make().render("idée")
+    owned.migrate(settings, account)  # ce que fait le démarrage suivant d'un projet sans propriétaire
     with browser(app) as client:
         client.post("/api/session", json=LOGIN)
         found = client.get(f"/api/projects/{ident}").json()

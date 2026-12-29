@@ -11,7 +11,13 @@
 | le code | dépôt privé sur GitHub | ce qui n'est pas commité et envoyé n'y est pas |
 | `/srv/models` | modèles | pas à copier : ils se retéléchargent ([installation](installation.md)) |
 
-La sauvegarde n'est pas chiffrée. Garde-la dans un endroit que toi seul peux lire, ou chiffre-la.
+La sauvegarde n'est pas chiffrée. Garde-la dans un endroit que toi seul peux lire, ou chiffre-la. Elle contient les créations de **tous** les comptes.
+
+**Les deux bases vont ensemble.** `animeforge.db` dit à quel compte (`uid`) est chaque projet et chaque personnage ; les comptes sont dans `access.db`. Sauvegarde-les et restaure-les toujours en même temps. Si les deux ne correspondent pas, des créations n'apparaissent plus à personne : `animeforge account adopt` ([dépannage](depannage.md)).
+
+### La copie faite par AnimeForge (une seule fois)
+
+Juste avant de séparer les créations par compte (AF-37), AnimeForge copie lui-même les deux bases dans `~/sauvegardes/af37-<date>-…/` (dossier 0700, fichiers 0600, contrôle `integrity_check`). Si la copie échoue, rien n'est changé. Elle ne contient **que les bases**, pas les images : ce n'est pas une sauvegarde complète. `ANIMEFORGE_BACKUPS` change le dossier pour une commande du terminal.
 
 ## Pourquoi ne pas copier la base avec `cp`
 
@@ -119,6 +125,8 @@ Puis connecte-toi et ouvre quelques créations. Sur une machine neuve, c'est `sc
 À savoir :
 
 - Les comptes et les mots de passe sont ceux du jour de la sauvegarde : un compte supprimé ou désactivé depuis revient actif, un compte créé depuis est perdu.
+- Une sauvegarde faite avant l'isolement des créations est migrée au démarrage suivant, et tout est attribué à l'administrateur.
+- Un `access.db` d'avant les comptes multiples, restauré seul, donne un nouvel `uid` à l'administrateur : ses créations semblent avoir disparu. Lance `account adopt` ([dépannage](depannage.md)).
 - Une sauvegarde faite avant les comptes multiples est transformée au démarrage. Pour revenir à l'ancien code, voir [dépannage](depannage.md), « Revenir avant les comptes multiples ».
 - Les sessions de ce jour-là redeviennent valables. En cas de doute, change le mot de passe ([sécurité](securite.md)).
 - L'autorité est restaurée : les appareils n'ont rien à réinstaller. Elle ne vaut que pour `192.168.0.128` et `animeforge.local`. Avec une autre adresse, il faut une nouvelle autorité (non essayé).

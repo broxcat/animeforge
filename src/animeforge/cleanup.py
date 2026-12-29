@@ -26,6 +26,7 @@ from pathlib import Path
 from animeforge.config import Settings
 from animeforge.db import Database
 from animeforge.gpu import GpuArbiter, GpuBusy
+from animeforge.owned import ADMIN
 from animeforge.pictures import TYPES
 
 DAY = 86400
@@ -211,6 +212,19 @@ def has_film(root: Path, project: str) -> bool:
         return True  # illisible : au doute, on garde
 
 
+ALL = object()  # sans compte à distinguer : essais, et base d'avant l'isolement des créations
+
+
+def owned_projects(db: sqlite3.Connection, owner) -> set | None:
+    """Les projets que la suppression automatique peut toucher : ceux de l'administrateur. None : tous.
+
+    Un projet sans propriétaire, ou une base sans la colonne, ne donne rien : au doute, on garde.
+    """
+    if owner is ALL:
+        return None
+    return {r["id"] for r in rows(db, "projects") if owner is not None and r.get("owner") == owner}
+
+
 def protections(db: sqlite3.Connection, settings: Settings) -> dict:
     mounted = {r["project"] for r in rows(db, "takes", "step = 'film'")}
     mounted |= {r["id"] for r in rows(db, "projects") if has_film(settings.projects_dir, r["id"])}
@@ -286,14 +300,17 @@ def takes_item(settings: Settings, project: dict, takes: list[dict], kept: dict,
     return item
 
 
-def plan(db: sqlite3.Connection, settings: Settings, now: float, only: tuple[str, str] | None = None) -> list[Item]:
+def plan(db: sqlite3.Connection, settings: Settings, now: float, only: tuple[str, str] | None = None,
+         owner=ALL) -> list[Item]:
     """Tout ce que la suppression automatique pourrait concerner. Ne change rien."""
     kept, items = protections(db, settings), []
+    mine = owned_projects(db, owner)
     where, args = "origin = 'creation' AND status IN ('done', 'failed')", []
     if only:
         where, args = where + " AND id = ?", [only[1]]
     if not only or only[0] == "media":
-        found = sorted(rows(db, "media", where, args), key=lambda r: r["seq"])
+        found = sorted((r for r in rows(db, "media", where, args) if mine is None or r["project"] in mine),
+                       key=lambda r: r["seq"])
         items += [media_item(settings, row, kept, now) for row in found]
     if not only or only[0] == "takes":
         takes: dict = {}
@@ -301,7 +318,8 @@ def plan(db: sqlite3.Connection, settings: Settings, now: float, only: tuple[str
         for take in sorted(found, key=lambda t: t["id"]):  # même ordre ici et à la relecture : la signature en dépend
             takes.setdefault(take["project"], []).append(take)
         items += [takes_item(settings, project, takes[project["id"]], kept, now)
-                  for project in sorted(rows(db, "projects"), key=lambda p: str(p["id"])) if project["id"] in takes]
+                  for project in sorted(rows(db, "projects"), key=lambda p: str(p["id"]))
+                  if project["id"] in takes and (mine is None or project["id"] in mine)]
     return items
 
 
@@ -312,10 +330,13 @@ def due(items: list[Item], days: int | None, now: float) -> list[Item]:
     return [i for i in items if i.reason is None and i.created + days * DAY <= now + WARNING]
 
 
-def used_bytes(db: sqlite3.Connection, settings: Settings, items: list[Item]) -> int:
+def used_bytes(db: sqlite3.Connection, settings: Settings, items: list[Item], owner=ALL) -> int:
     total = sum(i.size for i in items)
     seen = {i.id for i in items if i.kind == "media"}
+    mine = owned_projects(db, owner)
     for row in rows(db, "media"):
+        if mine is not None and row["project"] not in mine:
+            continue
         if row["id"] not in seen and MEDIA_ID.fullmatch(str(row["id"])) and row["ext"] in TYPES:
             for name in (f"{row['id']}.{row['ext']}", f"{row['id']}.thumb.webp"):
                 try:
@@ -331,9 +352,9 @@ def shown(item: Item, delete_at: float | None = None) -> dict:
             "reason": None if delete_at else item.reason}
 
 
-def preview(db: sqlite3.Connection, settings: Settings, days: int, now: float) -> dict:
+def preview(db: sqlite3.Connection, settings: Settings, days: int, now: float, owner=ALL) -> dict:
     """La liste exacte d'une durée, et le jeton qui lie la confirmation à cette liste."""
-    items, state = plan(db, settings, now), read_state(db)
+    items, state = plan(db, settings, now, owner=owner), read_state(db)
     leaving = due(items, days, now)
     # Même durée et suppression en marche : les annonces faites restent, leurs dates aussi.
     notes = announced(db) if state["active"] and not state["suspended"] and days == state["days"] else {}
@@ -344,7 +365,7 @@ def preview(db: sqlite3.Connection, settings: Settings, days: int, now: float) -
             "delete": [shown(i, date_of_deletion(i, days, state, notes, now)) for i in leaving],
             "kept": [shown(i) for i in items if i.reason is not None],
             "later": {"count": len(later), "bytes": sum(i.size for i in later)},
-            "used_bytes": used_bytes(db, settings, items), "freed_bytes": sum(i.size for i in leaving)}
+            "used_bytes": used_bytes(db, settings, items, owner), "freed_bytes": sum(i.size for i in leaving)}
 
 
 def announced(db: sqlite3.Connection) -> dict:
@@ -360,9 +381,11 @@ def date_of_deletion(item: Item, days: int, state: dict, notes: dict, now: float
 class Cleaner:
     """La partie qui écrit. Une instance par service ; `tick` est appelée environ une fois par minute."""
 
-    def __init__(self, settings: Settings, studio, publish=lambda kind, data: None, clock: Clock | None = None):
+    def __init__(self, settings: Settings, studio, publish=lambda kind, data, to=None: None,
+                 clock: Clock | None = None, owner=None):
         self.settings, self.studio, self.publish = settings, studio, publish
         self.clock = clock or Clock()
+        self._owner = owner  # rend l'uid de l'administrateur ; None : aucun compte à distinguer
         self.anchor: tuple[float, float] | None = None  # (heure, monotone) au dernier départ
         self.last = 0.0                                 # monotone au dernier relevé
         self.error: str | None = None
@@ -376,6 +399,14 @@ class Cleaner:
                 return
             with database.transaction():
                 yield database.conn
+
+    def owner(self):
+        return ALL if self._owner is None else self._owner()
+
+    def _publish(self, kind: str, data: dict):
+        """Au réglage et à l'état : l'administrateur. À ce qu'on efface : lui aussi, seul propriétaire concerné."""
+        to = ADMIN if kind == "cleanup" or self._owner is None else self._owner()
+        self.publish(kind, data, to)
 
     # --- horloge
 
@@ -415,7 +446,7 @@ class Cleaner:
     def state(self) -> dict:
         with self.database(write=False) as db:
             state, now = read_state(db), self.clock.wall()
-            items = plan(db, self.settings, now)
+            items = plan(db, self.settings, now, owner=self.owner())
             leaving = due(items, state["days"], now)
             next_at = None
             if state["active"] and not state["suspended"] and leaving:
@@ -423,18 +454,18 @@ class Cleaner:
                 next_at = min(date_of_deletion(i, state["days"], state, notes, now) for i in leaving)
             return {"days": state["days"], "active": state["active"], "suspended": state["suspended"],
                     "warning_days": WARNING // DAY, "choices": list(CHOICES),
-                    "used_bytes": used_bytes(db, self.settings, items),
+                    "used_bytes": used_bytes(db, self.settings, items, self.owner()),
                     "freed_bytes": sum(i.size for i in leaving), "next_at": next_at, "error": self.error}
 
     def preview(self, days: int) -> dict:
         with self.database(write=False) as db:
-            return preview(db, self.settings, days, self.clock.wall())
+            return preview(db, self.settings, days, self.clock.wall(), self.owner())
 
     def confirm(self, days: int, token: str) -> dict:
         with self.studio.lock, self.database() as db:
             state = self._time(db)  # un saut d'horloge constaté ici reste enregistré, même si on refuse
             now = self.clock.wall()
-            current = preview(db, self.settings, days, now)
+            current = preview(db, self.settings, days, now, self.owner())
             accepted = token == current["token"]
             if accepted:
                 if not state["active"] or state["suspended"] or days != state["days"]:
@@ -442,7 +473,7 @@ class Cleaner:
                 self._store(db, days=days, active=1, suspended=None, last_wall=now)
                 anchor = (now, self.clock.monotonic())
                 notes = announced(db)
-                for item in due(plan(db, self.settings, now), days, now):
+                for item in due(plan(db, self.settings, now, owner=self.owner()), days, now):
                     if item.key not in notes or notes[item.key]["signature"] != item.signature:
                         self._announce(db, item, state["counter"])
         if not accepted:
@@ -467,6 +498,10 @@ class Cleaner:
 
     def keep(self, ids: list[str], projects: list[str], keep: bool):
         with self.studio.lock, self.database() as db:
+            mine = owned_projects(db, self.owner())
+            if mine is not None:  # ce qui n'est pas à l'administrateur est ignoré, comme un inconnu
+                theirs = {r["id"] for r in rows(db, "media") if r["project"] in mine}
+                ids, projects = [i for i in ids if i in theirs], [p for p in projects if p in mine]
             for table, idents in (("media", ids), ("projects", projects)):
                 for ident in idents:
                     db.execute(f"UPDATE {table} SET keep = ? WHERE id = ?", (int(keep), ident))
@@ -485,10 +520,12 @@ class Cleaner:
             planned = state["active"] and not state["suspended"]
             kept = protections(db, self.settings) if planned else None
             notes = announced(db) if planned else {}
+            mine = owned_projects(db, self.owner()) if planned else None
             result = []
             for row in found:
                 row, delete_at = dict(row), None
-                if planned and row["origin"] == "creation" and row["status"] in ("done", "failed"):
+                if planned and (mine is None or row["project"] in mine) and row["origin"] == "creation" \
+                        and row["status"] in ("done", "failed"):
                     item = media_item(self.settings, row, kept, now)  # fichiers compris, comme l'aperçu
                     if item.reason is None:
                         delete_at = date_of_deletion(item, state["days"], state, notes, now)
@@ -532,7 +569,7 @@ class Cleaner:
                 state = read_state(db)
             summary = (state["days"], state["active"], state["suspended"], self.error)
             if force or (self.told is not None and summary != self.told):
-                self.publish("cleanup", self.state())
+                self._publish("cleanup", self.state())
             self.told = summary
         except Exception:
             log.exception("état de la suppression automatique non envoyé")
@@ -546,7 +583,7 @@ class Cleaner:
             if db.execute("PRAGMA quick_check").fetchone()[0] != "ok":
                 raise sqlite3.DatabaseError("la base des projets est abîmée")
             state, now = read_state(db), self.clock.wall()
-            items = plan(db, self.settings, now)
+            items = plan(db, self.settings, now, owner=self.owner())
             leaving = {i.key: i for i in due(items, state["days"], now)}
             notes = announced(db)
             for key, note in notes.items():
@@ -608,7 +645,7 @@ class Cleaner:
                 if not state["active"] or state["suspended"] or self._computing(db):
                     return None
                 now = self.clock.wall()
-                found = plan(db, self.settings, now, only=(kind, ident))
+                found = plan(db, self.settings, now, only=(kind, ident), owner=self.owner())
                 note = announced(db).get((kind, ident))
                 if (not found or found[0].reason is not None or note is None
                         or note["signature"] != found[0].signature
@@ -625,8 +662,8 @@ class Cleaner:
                 db.execute("DELETE FROM announcements WHERE kind = ? AND item = ?", (kind, ident))
             self._erase(entry)
         if kind == "media":
-            self.publish("removed", {"ids": [ident]})
-        self.publish("projects", {})
+            self._publish("removed", {"ids": [ident]})
+        self._publish("projects", {})
         return True
 
     def _erase(self, entry: int):

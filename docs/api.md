@@ -7,7 +7,7 @@ Propriétaire : backend. Ce document décrit ce que le code fait (`src/animeforg
 - Tout est sous `/api`, en JSON, sauf les fichiers et `POST /api/imports` (contenu brut du fichier).
 - HTTPS seulement, port 8443. Le port 8080 ne fait que rediriger (308) les GET et HEAD ; aucune route de l'API n'y répond.
 - Session : cookie `__Host-animeforge`, Secure, HttpOnly, SameSite=Strict, Path=/. Toute route la demande, sauf `POST /api/session`. Voir « Connexion et compte ».
-- Deux rôles : un seul **administrateur**, et des **utilisateurs**. Un utilisateur n'a droit qu'à sa session et à son compte : tout le reste lui répond 403. Voir « Rôles ».
+- Deux rôles : un seul **administrateur**, et des **utilisateurs**. Un utilisateur a sa session, son compte et ses créations (projets, images, personnages), sans calcul : tout le reste lui répond 403. Voir « Rôles » et « À qui sont les créations ».
 - Une erreur rend `{"detail": "phrase à afficher"}`. Exception : un champ ou un paramètre hors des limites rend 422 avec une liste dans `detail` ; l'interface affiche alors une phrase générale. Sur la connexion et le mot de passe, un corps mal formé est traité comme des champs vides.
 - Le corps JSON s'envoie avec `Content-Type: application/json`.
 - Le navigateur n'envoie que des identifiants (`^[0-9a-z-]{1,40}$`), jamais de chemin.
@@ -25,14 +25,14 @@ Contrôles faits avant toute route :
 | 401 | pas de session valable, sur toute adresse sous `/api` sauf `POST /api/session` |
 | 403 | session valable, mais le mot de passe est provisoire, ou le compte n'est pas administrateur (voir « Rôles ») |
 
-Dans cet ordre, les contrôles passent avant le 404 : une adresse inconnue sous `/api` rend 401 sans session. Les réponses de l'API portent `Cache-Control: no-store` (les fichiers : `private, no-cache`), et toutes les réponses une politique de sécurité (`Content-Security-Policy`).
+Dans cet ordre, les contrôles passent avant le 404 : une adresse inconnue sous `/api` rend 401 sans session. Les réponses de l'API portent `Cache-Control: no-store` (fichiers compris : images, vignettes, prises et ZIP portent `no-store`, rien ne reste dans le cache pour le compte suivant), et toutes les réponses une politique de sécurité (`Content-Security-Policy`).
 
 ## Connexion et compte
 
 | Méthode et adresse | Demande | Réponse |
 |---|---|---|
 | `POST /api/session` | `username`, `password`, `remember` (booléen) | 200 `{ok, username}` et cookie ; 401 `{detail}` ; 429 `{detail, retry_after}` |
-| `GET /api/session` | | `{ok, username, expires, remember, admin, must_change_password}` ; 401 sinon |
+| `GET /api/session` | | `{ok, uid, username, expires, remember, admin, must_change_password}` ; `uid` est celui du compte connecté ; 401 sinon |
 | `DELETE /api/session` | | `{ok}` ; ferme la session et efface le cookie |
 | `GET /api/account` | | `{username, password_changed, sessions, certificate}` |
 | `POST /api/account/password` | `current`, `new` | 200 `{ok}` et nouveau cookie, toutes les autres sessions fermées ; 403 `{detail}` si l'ancien est faux ; 422 `{detail}` (une phrase) si le nouveau est refusé ; 429 comme la connexion |
@@ -55,13 +55,14 @@ Dans cet ordre, les contrôles passent avant le 404 : une adresse inconnue sous 
 |---|---|
 | sans session | `POST /api/session` |
 | mot de passe provisoire | `GET` et `DELETE /api/session`, `POST /api/account/password` |
-| utilisateur | `GET` et `DELETE /api/session`, `GET /api/account`, `POST /api/account/password`, `DELETE /api/account/sessions/{id}`, `POST /api/account/sessions/close-others` |
+| utilisateur | session et compte : `GET` et `DELETE /api/session`, `GET /api/account`, `POST /api/account/password`, `DELETE /api/account/sessions/{id}`, `POST /api/account/sessions/close-others` ; `GET /api/studio`, `GET /api/events` ; les cinq routes `/api/projects` ; `GET /api/media`, `POST /api/imports`, `POST /api/media/move`, `/delete`, `/downloads`, `GET /api/media/archive/{jeton}`, `GET` et `PATCH /api/media/{id}`, `GET .../file` et `.../thumb` ; les quatre routes `/api/characters` |
 | administrateur | toutes |
 
 La liste est fermée : une route absente de ce tableau, même nouvelle ou inconnue, est refusée. Les refus rendent **403** :
 
 - « Choisis d'abord un nouveau mot de passe : celui-ci est provisoire. » ;
-- « Cette page est réservée à l'administrateur. »
+- « La création arrive bientôt pour ton compte. » (tout ce qui calcule : `POST /api/creations`, `redo`, `retry`, `cancel`, `/api/films…`, `/api/takes…`) ;
+- « Cette page est réservée à l'administrateur. » (le reste : file, suppression automatique, comptes, espaces).
 
 Aucune route ne prend le rôle ni le compte de l'appelant dans la demande : ils viennent de la session, relue dans la base à chaque requête. Des champs `role`, `uid`, `admin` ou `disabled` ajoutés à un corps ou à une adresse n'ont aucun effet.
 
@@ -85,9 +86,54 @@ Ces routes ne voient que les comptes **utilisateurs**. Le compte administrateur 
 - `temporary_password` : tiré par le serveur, de la forme `xxxxx-xxxxx-xxxxx-xxxxx` (les tirets en font partie), valable 7 jours. **Il n'est rendu que dans cette réponse** : l'écran doit l'afficher une fois, avec de quoi le copier. Perdu : en redonner un.
 - Mot de passe administrateur faux : **403** « Ton mot de passe est incorrect. » Ces essais sont limités comme la connexion : **429** `{detail, retry_after}`.
 - 404 « Ce compte n'existe plus. »
-- Désactiver ou supprimer un compte ne touche à aucune création.
+- Désactiver ou supprimer un compte ne touche à aucune création : elles sont gardées (voir « Espace d'un autre compte »).
 - Corps JSON, y compris pour `DELETE`. Un corps mal formé est traité comme des champs vides.
 - Chaque action est tracée dans la base (date, auteur, action, compte visé, adresse), sans secret. Aucune route ne lit ce journal.
+
+## À qui sont les créations (AF-37)
+
+Chaque projet et chaque personnage appartient à un compte. Images, films et prises sont à celui de leur projet. **Sur les routes ordinaires, chacun, administrateur compris, ne voit, ne change et ne supprime que les siens.**
+
+- L'identité vient de la session, jamais de la demande.
+- L'objet d'un autre compte répond **exactement** comme un objet inexistant : même code, même corps. Dans une liste d'`ids`, un identifiant d'un autre est ignoré comme un inconnu. Il en va de même du projet de destination (`move`, import), du curseur `after`, d'un portrait, d'un personnage cité dans un texte, et d'un jeton de ZIP.
+- Une session sans identifiant de compte (`uid` vide) est refusée en 403 : « Ton compte n'est pas reconnu… ». Elle ne voit jamais les lignes sans propriétaire.
+- **Projet par défaut** : `defaut` pour l'administrateur, `defaut-<uid>` pour un autre compte, créé à sa première visite (`GET /api/projects` ou import sans `project`), et protégé de la suppression. L'interface se fie au champ `default`, pas à l'identifiant. `project` omis (import, création) : le projet par défaut du compte.
+- **Calculs** : réservés à l'administrateur, et contrôlés une seconde fois au moment de mettre en file.
+- **Quota** d'un utilisateur : 1 000 000 000 octets (images et vignettes), vérifié à chaque import. Dépassement : **413** `{detail: « Ton espace est plein (1 Go au plus). Supprime des images, puis réessaie. », quota: true}`. Un fichier trop lourd rend aussi 413, sans `quota`. L'administrateur n'a pas de quota.
+- **Import** : deux décodages d'image à la fois au plus, un seul par compte. Un compte a au plus 4 imports reçus ou en attente (administrateur compris) : au-delà, **429** « Trop d'images à la fois. Réessaie dans un instant. » aussitôt, sans que le fichier soit lu. La même réponse vient après 30 s d'attente d'une place. L'interface envoie les images une par une.
+- **ZIP** : lié au compte qui l'a préparé, sinon 404 comme un jeton inconnu. Un utilisateur n'en a qu'un prêt à la fois : en préparer un autre efface le précédent. Les préparations d'un même compte passent une à une, même demandées ensemble : il n'en reste qu'un.
+
+`GET /api/studio` ajoute :
+
+- `can_render` (booléen) : faux, l'interface ne propose aucun calcul (« Bientôt ») ;
+- `space` : `{used_bytes, quota_bytes}` ; `quota_bytes` vaut `null` pour l'administrateur.
+
+Pour un utilisateur, la réponse **n'a pas de champ `gpu`**.
+
+### Espace d'un autre compte (administrateur, lecture seule)
+
+| Méthode et adresse | Demande | Réponse |
+|---|---|---|
+| `POST /api/accounts/{uid}/space` | `password` (administrateur) | 200 `{uid, username, expires, left}` ; 403 « Ton mot de passe est incorrect. » ; 429 comme la connexion ; 404 « Ce compte n'existe plus. » |
+| `DELETE /api/accounts/{uid}/space` | | `{ok}` ; ferme, même s'il n'était pas ouvert |
+| `GET /api/spaces/{uid}` | | `{uid, username, expires, left, projects, characters, used_bytes}` ; `projects` et `characters` comme leurs listes |
+| `GET /api/spaces/{uid}/media` | les paramètres de `GET /api/media` | `{items, next}` |
+| `GET /api/spaces/{uid}/media/{id}/file` | `download=1` | image |
+| `GET /api/spaces/{uid}/media/{id}/thumb` | | vignette |
+| `GET /api/accounts/deleted` | | `[{uid, username, count}]` : comptes supprimés qui ont encore des créations |
+
+- L'ouverture vaut **15 minutes**, comptées à l'horloge monotone : `left` (secondes restantes) fait foi, `expires` (secondes Unix) n'est qu'indicatif. Pour cette session seulement, et s'oublie au redémarrage du service. Elle est écrite dans le journal des actions avant de valoir : pas de trace, pas d'accès.
+- Sans ouverture valable, `GET /api/spaces/…` rend **403** « Ouvre d'abord cet espace. »
+- Rien ne s'y modifie.
+- `count` : images, personnages et projets (projet par défaut non compté). `username` d'un compte supprimé : celui noté au journal, sinon « compte supprimé ».
+- Le compte de l'administrateur n'a pas d'espace à ouvrir : 404.
+
+### Base, ancienne version et terminal
+
+- Colonne `owner` (uid du compte) sur `projects` et `characters`. Elle est ajoutée, et tout l'existant attribué à l'administrateur, au démarrage du service avant qu'il écoute, ou par la première commande du terminal ; les deux bases sont d'abord copiées (voir [sauvegarde](sauvegarde.md)). En cas d'échec, rien n'est changé et le service refuse de démarrer.
+- Une ligne sans propriétaire (ancienne version, `scripts/make-keyframes.py`) est invisible par le web, puis attribuée à l'administrateur au démarrage suivant.
+- Le terminal crée pour l'administrateur et ne lit que ses projets.
+- `animeforge account adopt` liste les propriétaires qui n'ont plus de compte ; `account adopt UID` rattache leurs créations à l'administrateur ([dépannage](depannage.md)).
 
 ## Objets
 
@@ -174,9 +220,9 @@ Un élément absent rend 404. Toute autre adresse sous `/api` rend 404 « Adress
 
 Un commentaire part après 10 s de silence. Le flux se ferme en 3 s au plus si la session ne vaut plus rien, ou si la page ne lit plus. Après une reconnexion, la page relit tout : les événements manqués ne sont pas renvoyés.
 
-Le flux est réservé à l'administrateur : il se ferme aussi si le compte n'a plus ce droit.
+Chaque événement ne part qu'à son destinataire : le propriétaire pour `media`, `removed`, `projects`, `characters` (et les films) ; l'administrateur pour `gpu`, `certificate`, `queue`, `cleanup`. Un utilisateur ne reçoit que `hello`, `media`, `removed`, `projects`, `characters`. Le flux se ferme aussi si le droit du compte change.
 
-Pages de l'interface servies sans session (AF-10 ajoute `/films` et `/films/{id}`) : `/`, `/connexion`, `/generer`, `/canvas`, `/ressources`, `/compte`, ainsi que leurs fichiers (scripts, styles, polices). Interface non compilée : 503.
+Pages de l'interface servies sans session (AF-10 ajoute `/films` et `/films/{id}`) : `/`, `/connexion`, `/generer`, `/canvas`, `/ressources`, `/compte`, `/espace/{uid}` (AF-37), ainsi que leurs fichiers (scripts, styles, polices). Interface non compilée : 503.
 
 ## Films (AF-10)
 
@@ -262,7 +308,7 @@ Une seule file pour les films et les images de la page Générer, pour le site e
 | `PATCH /api/queue` | `paused` | file. `false` relance aussi après une panne générale |
 | `PUT /api/queue/order` | `ids` : toutes les entrées, dans le nouvel ordre | file ; 409 si la file a changé entre-temps |
 
-- Une entrée : `{id, kind, film, batch, name, running, paused, estimate, starts_in}`, dans l'ordre. `id` : chaîne de chiffres. `kind` vaut `film` (`film` = identifiant) ou `images` (`batch`). `estimate` : toujours un nombre, les secondes de calcul jusqu'à sa sortie de la file (prochain arrêt ou fin) ; `starts_in` : celles des demandes placées avant. Un film qui attend ton accord sort de la file ; approuvé, il revient à la fin.
+- Une entrée : `{id, kind, film, batch, name, running, paused, estimate, starts_in, mine}`, dans l'ordre. `mine` faux : la demande d'un autre compte ; `film` et `batch` valent alors `null` et `name` est vide. `id` : chaîne de chiffres. `kind` vaut `film` (`film` = identifiant) ou `images` (`batch`). `estimate` : toujours un nombre, les secondes de calcul jusqu'à sa sortie de la file (prochain arrêt ou fin) ; `starts_in` : celles des demandes placées avant. Un film qui attend ton accord sort de la file ; approuvé, il revient à la fin.
 - Annuler une entrée `images` : `cancel` sur chaque média du lot (`GET /api/media?status=active`, champ `batch`) ; pas de route par lot.
 - `holding` : `null`, ou `{id, stage, left, seconds}` : la demande dont l'étape est commencée (`stage` : `storyboard`, `shot`, `image`, `video`, `film`, `images`), le nombre de calculs qui lui restent dans cette étape et leur durée estimée. **Une entrée placée avant elle ne commencera qu'à la fin de cette étape** : à dire à l'écran (mettre ce film en pause passe tout de suite à la suivante, après le calcul en cours).
 - **Un calcul à la fois**, une prise par calcul. La demande commencée finit son étape avant qu'une autre prenne son tour (tous les plans d'une étape avant de changer de modèle) : un changement d'ordre vaut à la fin de l'étape en cours.
@@ -305,6 +351,7 @@ Une seule file pour les films et les images de la page Générer, pour le site e
 
 ### Règles
 
+- **Seules les créations de l'administrateur** sont concernées : celles des autres comptes ne sont ni listées, ni comptées, ni supprimées.
 - **Concernés** : les créations du site terminées (`done`) ou en échec (`failed`), avec leur vignette, et les prises des projets du terminal. L'âge se compte depuis `created`. Les imports ne sont jamais supprimés.
 - **Gardés** : favoris, « À garder », portraits de personnages, tout un projet monté en film (dès qu'un fichier de film existe), date absente, illisible ou future, fichier refusé. Ce qu'utiliseront les voix s'ajoutera dans `references()` de `cleanup.py`.
 - **Prises d'un projet** : elles partent ensemble, quand toutes ont l'âge. Le projet et son storyboard restent.

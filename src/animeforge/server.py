@@ -8,6 +8,7 @@ import uvicorn
 
 from animeforge.auth import is_local, split_host
 from animeforge.certs import Certificates
+from animeforge.owned import ADMIN
 
 DAY, HOUR = 86400, 3600
 HEAD_BYTES = 8192
@@ -108,7 +109,10 @@ async def run(app, certificates: Certificates, host: str, https_port: int, http_
     server = uvicorn.Server(config)
     redirect = Redirect(names, https_port)
     await redirect.start(host, http_port)
-    watcher = asyncio.create_task(watch_certificate(certificates, context, app.state.hub.publish, interval))
+    def publish(kind, data):  # le certificat ne regarde que l'administrateur
+        app.state.hub.publish(kind, data, ADMIN)
+
+    watcher = asyncio.create_task(watch_certificate(certificates, context, publish, interval))
     if started:
         started(server, redirect)
     try:

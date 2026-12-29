@@ -5,7 +5,7 @@ commencée finit son étape (`holder`, `stage`) avant qu'une autre prenne son to
 transaction.
 """
 
-from animeforge import catalog, films
+from animeforge import catalog, films, owned
 from animeforge.db import Database
 
 
@@ -90,12 +90,13 @@ def reorder(db: Database, idents: list[str]):
         db.conn.execute("UPDATE queue SET position = ? WHERE id = ?", (position, int(ident)))
 
 
-def public(db: Database, summary=None) -> dict:
+def public(db: Database, summary=None, viewer: str | None = None) -> dict:
+    """Avec `viewer`, les demandes des autres comptes n'ont ni nom, ni texte, ni identifiant de film."""
     with db.reading():
-        return _public(db, summary)
+        return _public(db, summary, viewer)
 
 
-def _public(db: Database, summary) -> dict:
+def _public(db: Database, summary, viewer: str | None) -> dict:
     """Sans écrire : une entrée pas encore placée apparaît au prochain calcul ou à la prochaine demande."""
     now, found, before, holding = state(db), [], 0, None
     for entry in entries(db):
@@ -116,6 +117,10 @@ def _public(db: Database, summary) -> dict:
             shown = {"film": None, "batch": entry["ref"], "name": rows[0]["prompt"][:80], "paused": False,
                      "running": any(r["status"] == "running" for r in rows)}
         shown = {"id": str(entry["id"]), "kind": entry["kind"], **shown, "estimate": seconds, "starts_in": before}
+        project = entry["ref"] if entry["kind"] == "film" else rows[0]["project"]
+        shown["mine"] = viewer is None or owned.project_owner(db, project) == viewer
+        if not shown["mine"]:
+            shown.update(film=None, batch=None, name="")
         if not (shown["paused"] or now["paused"]):
             before += seconds
         found.append(shown)

@@ -8,7 +8,7 @@ import time
 import warnings
 from contextlib import closing
 
-from animeforge import films, terminal
+from animeforge import films, owned, terminal
 from animeforge.config import Settings
 from animeforge.db import Database
 from animeforge.engines.fake import Scenario, fake_engines
@@ -68,6 +68,8 @@ def build_parser() -> argparse.ArgumentParser:
                        ("reset", "nouveau mot de passe sans l'ancien, et fin des attentes"),
                        ("rename", "changer l'identifiant"), ("show", "dire si le compte existe")):
         actions.add_parser(name, help=text)
+    adopted = actions.add_parser("adopt", help="créations sans compte : les lister, ou les rendre à l'administrateur")
+    adopted.add_argument("uid", nargs="?")
     cert = commands.add_parser("cert", help="l'autorité et le certificat du HTTPS")
     actions = cert.add_subparsers(dest="action", required=True)
     for name, text in (("create", "créer l'autorité si besoin, puis le certificat du serveur"),
@@ -81,12 +83,13 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def show_status(db: Database, ident: str | None):
+def show_status(db: Database, ident: str | None, space: owned.Space | None = None):
     if ident is None:
         for project in db.projects():
-            print(project["id"], project["idea"])
+            if space is None or space.owns(db, project["id"]):
+                print(project["id"], project["idea"])
         return
-    if db.project(ident) is None:
+    if db.project(ident) is None or (space and not space.owns(db, ident)):
         raise PipelineError(f"projet inconnu : {ident}")
     for t in db.takes(ident, active_only=False):
         score = "" if t["score"] is None else f" note {t['score']:.2f}"
@@ -121,7 +124,20 @@ def show_storyboard(board: Storyboard):
             print("  Bruitages :", ", ".join(s.sounds))
 
 
-def write_storyboard(pipeline: Pipeline, idea: str):
+def terminal_space(settings: Settings) -> owned.Space:
+    """Le terminal crée pour l'administrateur et ne lit que ses projets. Prépare la base au passage."""
+    from animeforge.accounts import Accounts
+
+    uid = owned.migrate(settings, Accounts(settings.config_dir))
+    return owned.Space(uid, renders=True, admin=True)
+
+
+def known_project(db: Database, space: owned.Space, ident: str):
+    if not space.owns(db, ident):
+        raise PipelineError(f"projet inconnu : {ident}")
+
+
+def write_storyboard(pipeline: Pipeline, space: owned.Space, idea: str):
     """Modèle simulé, sans file ni GPU."""
     started = time.monotonic()
     try:
@@ -129,16 +145,17 @@ def write_storyboard(pipeline: Pipeline, idea: str):
     finally:
         print(f"{len(pipeline.drafts)} essai(s) refusé(s), {time.monotonic() - started:.0f} s.")
     with pipeline.db.transaction():
+        space.claim(pipeline.db, ident)
         films.register(pipeline.db, ident, idea.strip())
     show_storyboard(board)
     print(f"\nModèle simulé : la scène ne dépend pas de ton idée. Storyboard enregistré : projet {ident}.")
 
 
-def write_film(settings: Settings, idea: str) -> int:
+def write_film(settings: Settings, space: owned.Space, idea: str) -> int:
     """Le film est mis dans la file ; on attend son storyboard, puis il attend l'accord."""
     idea = Pipeline._idea(idea)
     started = time.monotonic()
-    ident = terminal.write(settings, lambda db: films.create(db, idea, "normal", False))
+    ident = terminal.write(settings, lambda db: space.create_film(db, idea, "normal", False))
     print(f"Projet {ident}", flush=True)
     film = terminal.follow(settings, real_engines(settings), ident, lambda text: print(text, flush=True))
     with closing(Database(settings.db_path)) as db:
@@ -244,6 +261,37 @@ def day(seconds: float) -> str:
     return time.strftime("%d/%m/%Y", time.localtime(seconds))
 
 
+def adopt(settings: Settings, uid: str | None) -> int:
+    """Créations d'un propriétaire sans compte : les lister, ou les rattacher à l'administrateur."""
+    from animeforge.accounts import COMMAND, AccountError, Accounts
+
+    accounts = Accounts(settings.config_dir)
+    try:
+        admin = terminal_space(settings).uid
+        if admin is None:
+            raise AccountError(f"Aucun compte. Lance d'abord : {COMMAND} account create")
+        with closing(Database(settings.db_path)) as db:
+            if uid:
+                number = owned.adopt(db, uid, admin, accounts.uids())
+                print(f"{number} projet(s) et personnage(s) rattaché(s) à l'administrateur, avec leurs images et "
+                      "leurs films.")
+                return 0
+            found = owned.ownerless(db.conn, accounts.uids())
+        names = accounts.former_names(found.keys())
+        for owner, kept in found.items():
+            print(f"{owner}  {names.get(owner, 'nom inconnu')} : {kept['projects']} projet(s), "
+                  f"{kept['media']} image(s), {kept['characters']} personnage(s)")
+        print(f"Pour les rattacher à l'administrateur : {COMMAND} account adopt UID" if found
+              else "Toutes les créations ont un compte.")
+        return 0
+    except (AccountError, owned.MigrationError) as error:
+        print(error, "Rien n'a changé.", file=sys.stderr)
+        return 1
+    except (sqlite3.Error, OSError) as error:
+        print(f"La base ne répond pas ({error}). Rien n'a changé.", file=sys.stderr)
+        return 1
+
+
 def manage_account(settings: Settings, action: str) -> int:
     """Aucun mot de passe en argument, ni affiché, ni gardé en clair."""
     from animeforge.accounts import COMMAND, AccountError, Accounts, TooMany
@@ -347,6 +395,7 @@ def manage_certificates(settings: Settings, action: str) -> int:
 def show_cleanup(settings: Settings, days: int | None) -> int:
     """La même liste que l'interface, sans rien écrire dans la base."""
     from animeforge import cleanup
+    from animeforge.accounts import Accounts
 
     if not settings.db_path.is_file():
         print(f"Aucune base dans {settings.projects_dir} : rien à supprimer.")
@@ -355,7 +404,9 @@ def show_cleanup(settings: Settings, days: int | None) -> int:
         with closing(cleanup.read_only(settings)) as db:
             state = cleanup.read_state(db)
             days = days or state["days"] or cleanup.DEFAULT_DAYS
-            found = cleanup.preview(db, settings, days, time.time())
+            # Base d'avant l'isolement : tout y est à l'administrateur.
+            owner = owned.admin_of(Accounts(settings.config_dir)) if owned.marked(db) else cleanup.ALL
+            found = cleanup.preview(db, settings, days, time.time(), owner)
     except (sqlite3.Error, OSError) as error:
         print(f"La base des projets ne se lit pas ({error}). Rien n'est supprimé.", file=sys.stderr)
         return 1
@@ -405,6 +456,11 @@ def serve_web(settings: Settings, args) -> int:
     if found is None:
         print(f"Aucun compte : le service ne démarre pas. Lance d'abord : {COMMAND} account create", file=sys.stderr)
         return NOT_READY
+    try:  # avant d'écouter, sur les deux ports : une base non préparée ne sert rien
+        owned.migrate(settings, accounts)
+    except owned.MigrationError as error:
+        print(error, "Le service ne démarre pas.", file=sys.stderr)
+        return NOT_READY
     certificates = certificates_of(settings)
     if not certificates.ca.is_file():
         print(f"Aucun certificat : le service ne démarre pas. Lance d'abord : {COMMAND} cert create", file=sys.stderr)
@@ -433,6 +489,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "serve":
         return serve_web(settings, args)
     if args.command == "account":
+        if args.action == "adopt":
+            return adopt(settings, args.uid)
         return manage_account(settings, args.action)
     if args.command == "cert":
         return manage_certificates(settings, args.action)
@@ -445,14 +503,18 @@ def main(argv: list[str] | None = None) -> int:
               f"ou {COMMAND} account password.", file=sys.stderr)
         return 1
     try:
+        space = terminal_space(settings)
         if args.command == "write" and not args.simulate:
-            return write_film(settings, args.idea)
+            return write_film(settings, space, args.idea)
         with closing(Database(settings.db_path)) as db:
             pipeline = Pipeline(settings, db, fake_engines(score=demo_score), lambda text: print(text, flush=True))
             if args.command == "write":
-                write_storyboard(pipeline, args.idea)
+                write_storyboard(pipeline, space, args.idea)
             elif args.command == "read":
+                known_project(db, space, args.project)
                 show_storyboard(pipeline.storyboard(args.project))
+            elif args.command in ("shorten", "split", "resume", "redo") and not space.owns(db, args.project):
+                raise PipelineError(f"projet inconnu : {args.project}")
             elif args.command in ("shorten", "split") and terminal.is_film(settings, args.project):
                 return edit_film(settings, args)
             elif args.command == "shorten":
@@ -466,14 +528,19 @@ def main(argv: list[str] | None = None) -> int:
                     print(" -", note)
                 print(f"Lis : animeforge read {args.project}.")
             elif args.command == "status":
-                show_status(db, args.project)
+                show_status(db, args.project, space)
             elif args.command == "demo":
-                print("Film :", pipeline.render(args.idea)[1])
+                ident, made = pipeline.render(args.idea)
+                space.claim(db, ident)
+                print("Film :", made)
             elif args.command == "resume":
                 return resume_project(settings, pipeline, args)
             else:
                 return redo_shot(settings, args)
     except Refused as error:
+        print("Erreur :", error, file=sys.stderr)
+        return 1
+    except owned.MigrationError as error:
         print("Erreur :", error, file=sys.stderr)
         return 1
     except GpuBusy as error:

@@ -6,14 +6,15 @@ from contextlib import closing
 from pathlib import Path
 from typing import Annotated, Literal
 
-from fastapi import FastAPI, Query
+from fastapi import FastAPI, Query, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from animeforge import filmqueue, films
+from animeforge import filmqueue, films, owned
 from animeforge.config import Settings
 from animeforge.db import Database
 from animeforge.films import Refused
+from animeforge.owned import ADMIN, Space
 from animeforge.pipeline import MAX_IDEA
 
 FilmId = Annotated[str, StringConstraints(pattern=r"^[0-9a-z-]{1,40}$")]
@@ -116,8 +117,8 @@ class QueueOrder(Body):
 class Announcer:
     """Publie ce qui a changé dans la base, que l'écriture vienne d'une page, de la file ou du terminal."""
 
-    def __init__(self, settings: Settings, publish):
-        self.settings, self.publish = settings, publish
+    def __init__(self, settings: Settings, publish, admin=lambda: None):
+        self.settings, self.publish, self.admin = settings, publish, admin
         self.conn: sqlite3.Connection | None = None
         self.version = None
         self.seen: dict | None = None
@@ -141,8 +142,9 @@ class Announcer:
                 for plan in plans:
                     found["shot"][ident, plan["id"]] = plan
             self.read = read
+            found["owner"] = owned.project_owners(db)
             found["queue"] = filmqueue.public(db, lambda db, ident: read[ident][1] if ident in read
-                                              else films.summary(db, ident))
+                                              else films.summary(db, ident), self.admin())
         return found
 
     def tick(self):
@@ -162,17 +164,18 @@ class Announcer:
         if old is None:
             return
         for ident in old["film"].keys() - found["film"].keys():
-            self.publish("film_removed", {"id": ident})
+            self.publish("film_removed", {"id": ident}, old["owner"].get(ident))  # le projet n'est peut-être plus là
         for ident, film in found["film"].items():
+            to = found["owner"].get(ident)
             if old["film"].get(ident) != film:
-                self.publish("film", film)
+                self.publish("film", film, to)
             if old["storyboard"].get(ident, 0) != film["revision"]:
-                self.publish("storyboard", {"film": ident, "revision": film["revision"]})
+                self.publish("storyboard", {"film": ident, "revision": film["revision"]}, to)
         for (ident, shot), plan in found["shot"].items():
             if old["shot"].get((ident, shot)) != plan:
-                self.publish("shot", {"film": ident, "plan": plan})
+                self.publish("shot", {"film": ident, "plan": plan}, found["owner"].get(ident))
         if old["queue"] != found["queue"]:
-            self.publish("queue", found["queue"])
+            self.publish("queue", found["queue"], ADMIN)
 
     def close(self):
         with self.lock:
@@ -186,9 +189,19 @@ def add_routes(app: FastAPI, settings: Settings, studio, publish):
     def database():
         return closing(Database(settings.db_path))
 
-    def write(change):
-        """Une modification et la file qui en découle, ensemble ; puis le fil de calcul est réveillé."""
+    def space_of(request: Request) -> Space:
+        return Space.of(request.scope["animeforge.session"])
+
+    def write(space: Space, change, film: str | None = None):
+        """Une modification et la file qui en découle, ensemble ; puis le fil de calcul est réveillé.
+
+        Tout ce qui passe ici peut mettre un calcul en file : second verrou, et le film doit être à ce compte,
+        vérifié dans la même transaction que l'écriture.
+        """
+        space.require_render()
         with database() as db, db.transaction():
+            if film is not None:
+                space.film(db, film)
             found = change(db)
             filmqueue.sync(db)
         studio.wake.set()
@@ -197,21 +210,23 @@ def add_routes(app: FastAPI, settings: Settings, studio, publish):
     def shown(film: dict) -> dict:
         return {**film, "live": studio.film_live(film["id"])}
 
-    def read_summary(ident: str) -> dict:
+    def read_summary(space: Space, ident: str) -> dict:
         with database() as db:
-            return shown(films.summary(db, ident))
+            return shown(space.summary(db, ident))
 
-    def read_detail(ident: str) -> dict:
+    def read_detail(space: Space, ident: str) -> dict:
         with database() as db:
-            return shown(films.detail(db, ident))
+            return shown(space.detail(db, ident))
 
-    def apply(ident: str, change) -> dict:
-        write(change)
-        return read_summary(ident)
+    def apply(request: Request, ident: str, change) -> dict:
+        space = space_of(request)
+        write(space, change, ident)
+        return read_summary(space, ident)
 
-    def corrected(ident: str, body: Correction, build) -> dict:
-        warnings = write(lambda db: films.correct(db, ident, body.revision, body.confirm, build))
-        return {**read_detail(ident), "warnings": warnings}
+    def corrected(request: Request, ident: str, body: Correction, build) -> dict:
+        space = space_of(request)
+        warnings = write(space, lambda db: films.correct(db, ident, body.revision, body.confirm, build), ident)
+        return {**read_detail(space, ident), "warnings": warnings}
 
     def given(body: Body) -> dict:
         return body.model_dump(exclude_none=True, exclude={"revision", "confirm"})
@@ -219,88 +234,99 @@ def add_routes(app: FastAPI, settings: Settings, studio, publish):
     # --- films
 
     @app.post("/api/films", status_code=201)
-    def create(body: NewFilm):
-        ident = write(lambda db: films.create(db, body.idea, body.length, body.auto, body.name.strip()))
-        publish("projects", {})
-        return read_summary(ident)
+    def create(body: NewFilm, request: Request):
+        space = space_of(request)
+        ident = write(space, lambda db: space.create_film(db, body.idea, body.length, body.auto, body.name.strip()))
+        publish("projects", {}, space.uid)
+        return read_summary(space, ident)
 
     @app.get("/api/films")
-    def listed():
+    def listed(request: Request):
+        space = space_of(request)
         with database() as db:
-            return [shown(films.summary(db, ident)) for ident in films.all_films(db)]
+            return [shown(space.summary(db, ident)) for ident in space.films(db)]
 
     @app.get("/api/films/{ident}")
-    def one(ident: FilmId):
-        return read_detail(ident)
+    def one(ident: FilmId, request: Request):
+        return read_detail(space_of(request), ident)
 
     @app.patch("/api/films/{ident}")
-    def change(ident: FilmId, body: FilmChange):
-        found = apply(ident, lambda db: films.change(db, ident, body.name, body.auto, body.paused))
+    def change(ident: FilmId, body: FilmChange, request: Request):
+        found = apply(request, ident, lambda db: films.change(db, ident, body.name, body.auto, body.paused))
         if body.name is not None:
-            publish("projects", {})
+            publish("projects", {}, space_of(request).uid)
         return found
 
     @app.post("/api/films/{ident}/approve")
-    def approve(ident: FilmId, body: Approval):
-        return apply(ident, lambda db: films.approve(db, ident, body.stage, body.revision))
+    def approve(ident: FilmId, body: Approval, request: Request):
+        return apply(request, ident, lambda db: films.approve(db, ident, body.stage, body.revision))
 
     @app.post("/api/films/{ident}/cancel")
-    def cancel(ident: FilmId):
-        write(lambda db: films.cancel(db, ident))
+    def cancel(ident: FilmId, request: Request):
+        space = space_of(request)
+        write(space, lambda db: films.cancel(db, ident), ident)
         studio.cancel_film(ident)
-        return read_summary(ident)
+        return read_summary(space, ident)
 
     @app.post("/api/films/{ident}/resume")
-    def resume(ident: FilmId):
-        found = apply(ident, lambda db: films.resume(db, ident))
+    def resume(ident: FilmId, request: Request):
+        found = apply(request, ident, lambda db: films.resume(db, ident))
         studio.kick()
         return found
 
     @app.post("/api/films/{ident}/assemble")
-    def assemble(ident: FilmId):
-        return apply(ident, lambda db: films.ask_film(db, ident))
+    def assemble(ident: FilmId, request: Request):
+        return apply(request, ident, lambda db: films.ask_film(db, ident))
 
     # --- plans, prises et storyboard
 
     @app.post("/api/films/{ident}/shots/{shot}/takes")
-    def more_takes(ident: FilmId, shot: EntryId, body: MoreTakes):
-        return apply(ident, lambda db: films.more_takes(db, ident, shot, body.kind, body.count))
+    def more_takes(ident: FilmId, shot: EntryId, body: MoreTakes, request: Request):
+        return apply(request, ident, lambda db: films.more_takes(db, ident, shot, body.kind, body.count))
 
     @app.patch("/api/films/{ident}/shots/{shot}")
-    def change_shot(ident: FilmId, shot: EntryId, body: ShotChange):
-        return corrected(ident, body, films.edit_shot(shot, given(body)))
+    def change_shot(ident: FilmId, shot: EntryId, body: ShotChange, request: Request):
+        return corrected(request, ident, body, films.edit_shot(shot, given(body)))
 
     @app.delete("/api/films/{ident}/shots/{shot}")
-    def delete_shot(ident: FilmId, shot: EntryId, revision: int = Query(), confirm: bool = False):
-        return corrected(ident, Correction(revision=revision, confirm=confirm), films.delete_shot(shot))
+    def delete_shot(ident: FilmId, shot: EntryId, request: Request, revision: int = Query(), confirm: bool = False):
+        return corrected(request, ident, Correction(revision=revision, confirm=confirm), films.delete_shot(shot))
 
     @app.post("/api/films/{ident}/shots/{shot}/rewrite")
-    def rewrite_shot(ident: FilmId, shot: EntryId, body: ShotRewrite):
-        write(lambda db: films.ask_shot_rewrite(db, ident, shot, body.revision, body.confirm, body.instruction))
-        return {**read_detail(ident), "warnings": []}
+    def rewrite_shot(ident: FilmId, shot: EntryId, body: ShotRewrite, request: Request):
+        space = space_of(request)
+        write(space, lambda db: films.ask_shot_rewrite(db, ident, shot, body.revision, body.confirm, body.instruction),
+              ident)
+        return {**read_detail(space, ident), "warnings": []}
 
     @app.put("/api/films/{ident}/characters/{entry}")
-    def change_character(ident: FilmId, entry: EntryId, body: CharacterChange):
-        return corrected(ident, body, films.edit_character(entry, given(body)))
+    def change_character(ident: FilmId, entry: EntryId, body: CharacterChange, request: Request):
+        return corrected(request, ident, body, films.edit_character(entry, given(body)))
 
     @app.put("/api/films/{ident}/places/{entry}")
-    def change_place(ident: FilmId, entry: EntryId, body: EntryChange):
-        return corrected(ident, body, films.edit_entry("places", entry, body.description))
+    def change_place(ident: FilmId, entry: EntryId, body: EntryChange, request: Request):
+        return corrected(request, ident, body, films.edit_entry("places", entry, body.description))
 
     @app.put("/api/films/{ident}/objects/{entry}")
-    def change_object(ident: FilmId, entry: EntryId, body: EntryChange):
-        return corrected(ident, body, films.edit_entry("objects", entry, body.description))
+    def change_object(ident: FilmId, entry: EntryId, body: EntryChange, request: Request):
+        return corrected(request, ident, body, films.edit_entry("objects", entry, body.description))
 
     @app.post("/api/films/{ident}/storyboard/rewrite")
-    def rewrite(ident: FilmId, body: Rewrite):
-        write(lambda db: films.ask_rewrite(db, ident, body.revision, body.confirm, body.idea, body.length))
-        return {**read_detail(ident), "warnings": []}
+    def rewrite(ident: FilmId, body: Rewrite, request: Request):
+        space = space_of(request)
+        write(space, lambda db: films.ask_rewrite(db, ident, body.revision, body.confirm, body.idea, body.length), ident)
+        return {**read_detail(space, ident), "warnings": []}
 
     @app.post("/api/takes/{take}/choose")
-    def choose(take: TakeId):
-        ident, shot = write(lambda db: films.choose(db, int(take)))
+    def choose(take: TakeId, request: Request):
+        space = space_of(request)
+
+        def change(db):
+            space.take(db, int(take))
+            return films.choose(db, int(take))
+        ident, shot = write(space, change)
         with database() as db:
-            return next(plan for plan in films.plans(db, ident) if plan["id"] == shot)
+            return space.plan(db, ident, shot)
 
     def take_path(db, take) -> Path:
         """Le fichier d'une prise, seulement s'il est bien rangé dans le dossier de son projet."""
@@ -311,30 +337,31 @@ def add_routes(app: FastAPI, settings: Settings, studio, publish):
         return path
 
     @app.get("/api/takes/{take}/file")
-    def take_file(take: TakeId, download: bool = False):
+    def take_file(take: TakeId, request: Request, download: bool = False):
         with database() as db:
-            found = films.take_row(db, int(take))
+            found = space_of(request).take(db, int(take))
             path = take_path(db, found)
         name = f"animeforge-{found['project']}-{path.name}" if download else None
         return FileResponse(path, media_type=TYPES.get(path.suffix, "application/octet-stream"), filename=name,
-                            headers={"Cache-Control": "private, no-cache"})
+                            headers={"Cache-Control": "no-store"})
 
     @app.get("/api/takes/{take}/thumb")
-    def take_thumb(take: TakeId):
+    def take_thumb(take: TakeId, request: Request):
+        space = space_of(request)
         with database() as db:
-            found = films.take_row(db, int(take))
+            found = space.take(db, int(take))
             if found["step"] == "film":  # la vignette du premier plan
                 used = films.settings_of(found).get("sources") or [None]
-                found = films.take_row(db, used[0]) if used[0] else found
+                found = space.take(db, used[0]) if used[0] else found
             if found["step"] == "video" and found["source"]:
-                found = films.take_row(db, found["source"])
+                found = space.take(db, found["source"])
             if found["step"] != "image":
                 raise Refused("Pas de vignette pour cette prise.", 404)
             image = take_path(db, found)
         thumb = image.with_name(f"{image.stem}.thumb.webp")
         if not thumb.is_file() or thumb.is_symlink():
             raise Refused("Pas de vignette pour cette prise.", 404)
-        return FileResponse(thumb, media_type="image/webp", headers={"Cache-Control": "private, no-cache"})
+        return FileResponse(thumb, media_type="image/webp", headers={"Cache-Control": "no-store"})
 
     # --- file
 
@@ -347,17 +374,18 @@ def add_routes(app: FastAPI, settings: Settings, studio, publish):
         return read_queue()
 
     @app.patch("/api/queue")
-    def change_queue(body: QueueChange):
+    def change_queue(body: QueueChange, request: Request):
+        space = space_of(request)
         if body.paused:
-            write(lambda db: filmqueue.set_state(db, paused=1))
+            write(space, lambda db: filmqueue.set_state(db, paused=1))
         else:
             with studio.lock:  # le fil de calcul ne réécrit pas entre-temps la panne qu'on efface
                 studio.fault = None
-                write(lambda db: filmqueue.set_state(db, paused=0, error=None, waiting=None))
+                write(space, lambda db: filmqueue.set_state(db, paused=0, error=None, waiting=None))
             studio.kick()
         return read_queue()
 
     @app.put("/api/queue/order")
-    def order_queue(body: QueueOrder):
-        write(lambda db: filmqueue.reorder(db, body.ids))
+    def order_queue(body: QueueOrder, request: Request):
+        write(space_of(request), lambda db: filmqueue.reorder(db, body.ids))
         return read_queue()

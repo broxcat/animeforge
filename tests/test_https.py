@@ -1,6 +1,7 @@
 """Certificats, renouvellement, redirection et les deux ports, avec de vraies connexions TLS locales."""
 
 import asyncio
+import io
 import socket
 import ssl
 import subprocess
@@ -10,6 +11,7 @@ from dataclasses import replace
 
 import httpx
 import pytest
+from PIL import Image
 
 from animeforge import certs, cli, server
 from animeforge.api import create_app
@@ -353,3 +355,31 @@ def test_an_event_stream_is_cut_when_the_admin_right_goes(running, account, cert
             start = time.monotonic()
             list(lines)
             assert time.monotonic() - start < 3.5
+
+
+def test_a_user_s_stream_carries_only_their_own_events(running, account, certificates):
+    """Par le vrai serveur : ni certificat, ni carte, ni file, ni créations de l'administrateur (AF-37)."""
+    from test_accounts import FRIEND, FRIEND_SECRET, make_user
+
+    make_user(account)
+    https = running[0]
+    trust = ssl.create_default_context(cafile=certificates.ca)
+    base = f"https://{HOST}:{https}"
+    image = io.BytesIO()
+    Image.new("RGB", (8, 8)).save(image, "PNG")
+    with httpx.Client(base_url=base, verify=trust, headers={"Origin": base}, timeout=15) as friend, \
+            httpx.Client(base_url=base, verify=trust, headers={"Origin": base}, timeout=15) as admin:
+        friend.post("/api/session", json={"username": FRIEND, "password": FRIEND_SECRET})
+        admin.post("/api/session", json={"username": USER, "password": SECRET})
+        with friend.stream("GET", "/api/events") as stream:
+            lines = stream.iter_lines()
+            assert read_until(lines, "event: hello")
+            theirs = admin.post("/api/imports", content=image.getvalue()).json()["id"]
+            mine = friend.post("/api/imports", content=image.getvalue()).json()["id"]
+            seen = []
+            for line in lines:
+                seen.append(line)
+                if mine in line:
+                    break
+    assert [line for line in seen if line.startswith("event: ")] == ["event: media"]
+    assert theirs not in "".join(seen)

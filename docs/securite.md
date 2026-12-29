@@ -9,7 +9,8 @@ Voir aussi : [sauvegarde](sauvegarde.md), [dépannage](depannage.md), [API](api.
 Protégé :
 
 - Toute l'API demande une session. Seules les pages vides de l'interface sont servies sans connexion, pour afficher l'écran de connexion.
-- Un compte utilisateur n'a accès qu'à sa session et à son compte : créations, films, file et réglages sont réservés à l'administrateur.
+- Chaque compte ne voit, ne change et ne supprime que **ses** créations : projets, images, personnages, films. L'objet d'un autre répond exactement comme un objet inexistant. Un utilisateur ne lance aucun calcul ; la file, la carte, la suppression automatique et les comptes sont réservés à l'administrateur.
+- L'administrateur peut regarder l'espace d'un autre, en lecture seule, après avoir retapé son mot de passe (voir « Regarder l'espace d'un utilisateur »).
 - Une requête venue d'une adresse hors du réseau local, sans HTTPS, sous un autre nom ou depuis un autre site est refusée.
 - Le mot de passe n'est pas gardé : seule son empreinte scrypt l'est, avec un sel.
 - Les jetons de session sont gardés sous forme d'empreinte.
@@ -23,7 +24,10 @@ Protégé :
 - Les commandes `account` et `cert` ne demandent aucun mot de passe (sauf `account password`). Qui a un terminal `forge` peut prendre le compte.
 - ComfyUI ne demande aucune connexion aux programmes du container.
 - Pas de second facteur.
-- Les utilisateurs ne sont pas isolés les uns des autres au-delà de leurs sessions : pour l'instant, ils n'ont aucune création à eux.
+- La séparation entre comptes est celle du **site**. Les fichiers et la base sont communs : qui a un terminal `forge` ou un accès au container lit et change les créations de tous, et les sauvegardes les contiennent toutes.
+- Seule la place des images d'un utilisateur est limitée (1 Go). Le nombre de ses projets et personnages ne l'est pas, ni le trafic qu'il peut provoquer.
+- La durée d'une réponse n'a pas été mesurée : elle pourrait, en théorie, distinguer un objet d'un autre d'un objet inexistant. Les identifiants sont tirés au hasard, sauf les numéros de prise.
+- La place libre du disque est commune : un disque plein se voit de tous (message « Le disque des projets est plein »).
 - Aucune alerte en cas d'attaque : il faut lire le journal.
 - Aucune sauvegarde automatique.
 - AnimeForge ne règle ni pare-feu, ni SSH, ni mises à jour du système. N'ouvre pas les ports 8443 et 8080 vers Internet.
@@ -32,8 +36,8 @@ Protégé :
 
 | Rôle | Combien | Créé par | Peut |
 |---|---|---|---|
-| administrateur | un seul, garanti par la base | le terminal (`account create`) | tout, dont gérer les utilisateurs |
-| utilisateur | autant qu'on veut | l'administrateur, dans l'interface | ouvrir une session, voir son compte, changer son mot de passe, fermer ses sessions |
+| administrateur | un seul, garanti par la base | le terminal (`account create`) | tout sur ses créations, les calculs, les utilisateurs, et regarder leur espace |
+| utilisateur | autant qu'on veut | l'administrateur, dans l'interface | gérer son compte ; importer, ranger, télécharger et supprimer ses images, ses projets et ses personnages (1 Go) ; aucun calcul |
 
 - Le droit est relu dans la base à chaque requête. La liste des routes permises à un utilisateur est fermée ([API](api.md), « Rôles ») : une route nouvelle ou oubliée est refusée.
 - Créer un utilisateur ou lui redonner un mot de passe : le serveur tire un **mot de passe provisoire** (20 signes, environ 99 bits), affiché **une seule fois**, valable 7 jours, à changer à la première connexion. Il n'est gardé qu'en empreinte et n'est écrit dans aucun journal. Transmets-le de la main à la main.
@@ -47,6 +51,16 @@ sqlite3 ~/.config/animeforge/access.db "SELECT datetime(at, 'unixepoch', 'localt
 ```
 
 (`sqlite3` n'est pas forcément installé ; les actions paraissent aussi dans `journalctl -u animeforge-web`, lignes « compte : … ».)
+
+## Regarder l'espace d'un utilisateur
+
+L'administrateur ne voit pas les créations des autres en passant : il ouvre leur espace depuis la page Compte, avec son mot de passe (essais limités comme une connexion).
+
+- Lecture seule : projets, personnages, images. Rien ne s'y change, rien ne s'y calcule.
+- 15 minutes, pour la session qui l'a ouvert. Se déconnecter, « Quitter » ou redémarrer le service le ferme.
+- Chaque ouverture est écrite dans la table `actions` (« ouvrir l'espace », avec le compte visé et l'adresse) **avant** de valoir : sans trace, pas d'accès. Le journal ne garde que les 1000 dernières actions, et ne dit pas quels fichiers ont été regardés.
+- Les utilisateurs ne sont pas prévenus par l'interface : dis-le-leur.
+- Supprimer un compte ne supprime aucune de ses créations. Elles restent sur le disque **sans limite de durée** (la suppression automatique ne les touche pas), listées dans la page Compte sous les comptes supprimés. Pour les effacer, il faut d'abord les rattacher à l'administrateur (`account adopt UID`), puis les supprimer dans le site.
 
 ## Le compte administrateur
 

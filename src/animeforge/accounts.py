@@ -612,6 +612,32 @@ class Accounts:
             self._trace(db, actor, "désactiver" if disabled else "réactiver", row, address)
             return public_account(self._user(db, uid), self.clock())
 
+    def uids(self) -> set[str]:
+        with self.database() as db:
+            return {row["uid"] for row in db.execute("SELECT uid FROM accounts")}
+
+    def former_names(self, uids) -> dict[str, str]:
+        """Le dernier identifiant connu de comptes supprimés, d'après le journal des actions."""
+        with self.database() as db:
+            return {row["target"]: row["target_name"] for row in
+                    db.execute("SELECT target, target_name FROM actions ORDER BY id") if row["target"] in uids}
+
+    def open_space(self, current: dict, uid: str, password: str, has_creations: bool, address: str) -> str:
+        """Le droit de regarder l'espace d'un utilisateur, ou d'un compte supprimé qui a encore des créations.
+
+        La trace est écrite avant : si elle ne peut pas l'être, l'accès n'est pas donné. Rend l'identifiant.
+        """
+        confirmed = self._confirm(current, password, address)
+        former = self.former_names({uid})
+        with self.database(write=True) as db:
+            actor = self._still(db, current, confirmed, admin=True)
+            row = db.execute("SELECT uid, username, role FROM accounts WHERE uid = ?", (uid,)).fetchone()
+            if (row and row["role"] != "user") or (row is None and not has_creations):
+                raise UnknownAccount()
+            target = dict(row) if row else {"uid": uid, "username": former.get(uid, "compte supprimé")}
+            self._trace(db, actor, "ouvrir l'espace", target, address)
+            return target["username"]
+
     def delete_user(self, current: dict, uid: str, password: str, confirm: str, address: str):
         """Le compte, ses sessions et ses adresses connues. Aucune création n'est touchée."""
         confirmed = self._confirm(current, password, address)

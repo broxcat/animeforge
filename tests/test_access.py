@@ -195,7 +195,7 @@ def test_tables_stay_bounded_and_keep_the_real_account(store, monkeypatch, clock
 # --- cookies et sessions
 
 @pytest.mark.parametrize("remember, seconds", [(True, 30 * 86400), (False, 12 * 3600)])
-def test_session_length_and_cookie(app, clock, remember, seconds):
+def test_session_length_and_cookie(app, store, clock, remember, seconds):
     with browser(app) as client:
         reply = login(client, remember=remember)
         assert reply.json() == {"ok": True, "username": USER}
@@ -207,7 +207,8 @@ def test_session_length_and_cookie(app, clock, remember, seconds):
         assert ("max-age=2592000" in flags) is remember
         assert any(flag.startswith("max-age") for flag in flags) is remember
         assert client.get("/api/session").json() == {"ok": True, "username": USER, "expires": clock.now + seconds,
-                                                     "remember": remember, "admin": True, "must_change_password": False}
+                                                     "remember": remember, "admin": True, "must_change_password": False,
+                                                     "uid": store.account()["uid"]}
         clock.now += seconds - 1
         assert client.get("/api/session").status_code == 200
         clock.now += 1
