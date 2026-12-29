@@ -2,3 +2,4 @@
 - [Essais du designer](feedback_essais-designer.md) — sous-dossier temporaire à soi, static servi en direct, pas de focus par setTimeout
 - [Téléchargement sans signal](reference_telechargement-sans-signal.md) — iframe muette, le serveur prépare d'abord
 - [Secret hors de la mémoire](reference_secret-hors-memoire.md) — React garde une copie ; instantané mémoire pour le prouver
+- [Changement de compte entre onglets](reference_changement-de-compte-onglets.md) — uid et repère par onglet ; piège d'essai sous la Connexion

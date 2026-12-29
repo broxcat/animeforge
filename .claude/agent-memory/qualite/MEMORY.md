@@ -13,3 +13,5 @@
 - [Contrôle 1080p, AF-32](controle-1080p-af32.md) — refus puis accord ; tuile fantôme après annulation, piège du cache de ComfyUI
 - [Étape 2 d'AF-15](controle-etape2-af15.md) — ajout de personnages refusé à l'aveugle ; quoi agrandir d'abord, garde-fous à éprouver
 - [Contrôle des comptes, AF-36](controle-comptes-af36.md) — témoin pour « Précédent », horloge figée, disque bloqué, page de film figée
+- [Isolement par compte, AF-37](preparation-isolement-af37.md) — essais prêts, pas de verdict ; défauts volontaires, cache du navigateur, piège de strace
+- [Contrôle final, AF-37](controle-isolement-af37.md) — refus (site figé par des imports simultanés) puis accord ; rejouer un retour arrière avec les vrais chemins
