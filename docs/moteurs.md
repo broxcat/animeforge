@@ -11,7 +11,7 @@ Ce qui calcule dans AnimeForge, avec quelle version, quels réglages et quelle l
 | Vidéo | AniSora V3.2 | **ligne de commande** : scripts de mesure ; moteur prêt pour la chaîne du film |
 | Contrôle des images et des vidéos | Qwen4, avec son module d'image | module téléchargé, **jamais exécuté** (AF-12) |
 | Voix | Qwen3-TTS 1.7B | téléchargé, **jamais exécuté** (AF-11) |
-| Musique | ACE-Step 1.5 Turbo | téléchargé, **jamais exécuté** (AF-13) |
+| Musique | ACE-Step 1.5 Turbo | un seul essai (AF-28), son non jugé (AF-13) |
 | Agrandissement | SeedVR2 3B | téléchargé, essayé par un script **sur des images seulement**, non retenu pour elles (AF-32) ; vidéo jamais essayée (AF-13) |
 | Images intermédiaires | RIFE v4.26 | téléchargé, **jamais exécuté** (AF-13) |
 | Bruitages | MMAudio | **pas téléchargé** (AF-19) |

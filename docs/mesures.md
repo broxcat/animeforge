@@ -15,7 +15,8 @@ Tout ce qui a été mesuré sur la carte, avec les commandes et les preuves. Ré
 - **Même graine, même fichier** : vérifié à l'octet pour Anima et AniSora.
 - **Chaleur** : point chaud à 107 °C au plus pendant les 20 plans du banc, sans pause ni coupure.
 - **Qualité** : des défauts restent à chaque étape. Ils sont décrits dans chaque section.
-- **Jamais mesurés** : voix, musique, bruitages, agrandissement d'une vidéo, et interpolation.
+- **Voix** : composants éprouvés seuls, sur des voix d'essai ([AF-28](#composants-de-la-page-voix-af-28-29122026)).
+- **Jamais mesurés** : synthèse vocale, bruitages, agrandissement d'une vidéo, et interpolation. Musique : un seul essai, son non jugé.
 
 Conditions communes, sauf mention contraire : RX 7900 XTX, ComfyUI v0.50.0, PyTorch 2.14.1 pour ROCm 7.2, llama.cpp b13708. Limite de puissance de la carte : 303 W, sauf dans les sections qui disent 272 W. Les chemins sous `/srv/projects` désignent les preuves gardées sur la machine, hors du dépôt.
 
@@ -38,6 +39,7 @@ Conditions communes, sauf mention contraire : RX 7900 XTX, ComfyUI v0.50.0, PyTo
 - [Mouvement, teint et découpes automatiques (AF-15 étape 1, 27/12/2026)](#mouvement-teint-et-découpes-automatiques-af-15-étape-1-27122026)
 - [Pièce, personnages ajoutés et début figé (AF-15 étape 2, 28/12/2026)](#pièce-personnages-ajoutés-et-début-figé-af-15-étape-2-28122026)
 - [Images en 1080p (AF-32, 27 et 28/12/2026)](#images-en-1080p-af-32-27-et-28122026)
+- [Composants de la page Voix (AF-28, 29/12/2026)](#composants-de-la-page-voix-af-28-29122026)
 
 ## llama-server avec Vulkan (AF-04, 25/12/2026)
 
@@ -852,3 +854,43 @@ Même graine, un seul changement au texte. Planche : `decision/figurants-avant-a
 Le nœud `WanImageToVideo` de ComfyUI v0.50.0 recadre l'image au centre, puis la réduit (`common_upscale(..., "bilinear", "center")`). Vérifié avec ce nœud, sur le processeur, sans modèle : un disque de 240 pixels attendus en mesure 240x240 depuis 1920x1080 et 2310x990, et 241x241 depuis 1248x720. Rien n'est étiré. Un 21:9 perd environ 26 % de sa largeur.
 
 Défaut possible : cette réduction ne lisse pas. Sur un portrait 1920x1080 réduit en 832x480, les traits fins sont un peu plus crénelés qu'avec une réduction Lanczos (écart moyen de 1,0 sur 255, contre 0,55 depuis du 720p). Effet sur une vidéo : non mesuré. Les films gardent leurs images clés en 1248x720.
+
+## Composants de la page Voix (AF-28, 29/12/2026)
+
+Séparation, regroupement des locuteurs, entraînement et conversion tournent sur la carte, à 272 W. Le code de ML-Anime-Voice n'est pas sur la machine : seuls ses composants sont éprouvés. Voix : LibriSpeech dev-clean, en anglais, enregistrée à 16 kHz. **Aucun son n'a été écouté.** Commande : `.venv/bin/python scripts/check-voice.py ESSAI`. Preuves : `/srv/projects/af28-essai/journaux`. Installation : `~/voix/INSTALLE.md`.
+
+| Essai | Précision | Temps | VRAM de la carte au plus haut | Point chaud |
+|---|---|---|---|---|
+| Séparer 60 s, MelBand RoFormer | fp32 | 9,0 s, puis 3,8 s | 5,0 Go | 88 °C |
+| Séparer 60 s, BS-RoFormer 1297 | fp32 | 24,2 s, puis 23,3 s | 4,3 Go | 93 °C |
+| Découpage et ECAPA, 585 s de voix | fp32 | 94 s, processeur et carte compris | 1,5 Go | 107 °C |
+| Préparer 6 min 40 s de voix | fp32 | 8 s de découpe, 43 s d'extraction | 2,9 Go | 80 °C |
+| Entraîner, 20 époques en 4 tranches | bf16 | 398 s ; une époque lancée 8 à 10 s, la première de chaque tranche 25 à 27 s, la 7e 32 s | 23,6 Go | 101 °C mesurés, avec des trous |
+| Convertir une phrase de 2,5 à 3 s | fp32 | 15 à 20 s, chargement compris | 3,6 Go | 61 °C |
+
+Aucun débordement en RAM, aucune pause pour chaleur.
+
+- **Trous du relevé** : pendant l'entraînement, le relevé de température s'est arrêté 23, 14, 13, 6 et 6 s. Le vrai maximum a donc pu dépasser 101 °C. Cause : le fil du gardien écrivait lui-même sur le disque des sauvegardes (1,3 Go chacune), et ext4 le faisait attendre. Reproduit sans calcul : trous de 3 à 17 s avec l'ancien relevé, aucun avec un gardien sans écriture au même moment.
+- **Après correction** : un fil à part écrit. Une tranche de 6 époques avec trois sauvegardes : 101 relevés, 1 s au plus entre deux, 96 °C et 23,3 Go au plus. Preuves : `/srv/projects/af28-essai/journaux-carte`.
+- **Puissance** : la limite est restée à 272 W, mais 106 relevés la dépassent, jusqu'à 324 W et 5 s de suite. Pendant la tranche corrigée : 25 relevés, 304 W au plus.
+
+- **Séparation** : une voix et une musique d'ACE-Step à puissance égale. SI-SDR de la voix : 0,9 dB avant, 20,4 dB après avec MelBand, 21,2 dB avec BS-RoFormer. Un seul mélange, plus facile qu'un vrai épisode : voix sans aigus, ni bruitages ni écho.
+- **Locuteurs** : deux groupes de trois personnes, 30 phrases chacun, nombre de personnes donné d'avance. Parole attribuée à la mauvaise personne : 0,3 % et 0 %. Personne ne parle en même temps qu'un autre. Ce score exclut 10 à 12 % du temps, hors des morceaux découpés. Sans donner le nombre de personnes, aucun des quatre seuils essayés (0,5 à 0,8) ne trouve 3 personnes dans les deux groupes.
+- **ECAPA va mieux sur le processeur** : 7 et 12 s, contre 25 et 30 s sur la carte, qui est montée à 107 °C. Résultats identiques à 0,000002 près. Comparaison au premier passage seulement : cache chaud non essayé.
+- **Entraînement** : pertes finies et variables, mais sans baisse nette en 20 époques. Elles ne prouvent pas que le modèle progresse.
+- **Pic de VRAM** : environ 8 Go la plupart du temps, mais 20 à 23,6 Go pendant moins d'une seconde par tranche. Il faut donc la carte presque entière : le script exige 24 Go libres, soit le pic et 0,4 Go de marge.
+- **Reprise** : chaque tranche relit la sauvegarde de la précédente et continue au bon pas, jusqu'à 420.
+- **Convolutions dilatées** : la lenteur connue sur cette carte n'apparaît pas avec PyTorch 2.14.1 et `MIOPEN_FIND_MODE=2`, qu'Applio pose lui-même. En bf16, 1,29 ms avec dilatation contre 1,33 ms sans. Applio mesure, puis décide seul : son contournement s'est activé une fois, dans le processus 1475932 de la deuxième tranche. Le forcer ne change pas la durée d'une époque.
+- **Conversion** : trois phrases d'une autre femme, jamais vues. Ressemblance ECAPA avec la voix cible : 0,09 à 0,17 avant, 0,56 à 0,58 après. Durée gardée à 15 ms près.
+- **Repères de ressemblance** : la vraie voix donne 0,87 dans le même chapitre, mais 0,59 dans un autre ; 117 phrases d'autres personnes donnent 0,40 au plus.
+- **Effet de l'entraînement**, mesuré par le contrôle qualité sur processeur, 8 phrases, ressemblance moyenne :
+
+| Modèle | Sans index | Avec index |
+|---|---|---|
+| Base, sans entraînement | 0,21 | 0,23 |
+| 2 époques | 0,34 | non mesuré |
+| 8 époques | 0,43 | non mesuré |
+| 20 époques | 0,55 | 0,59 |
+
+- **Coupure thermique** : seuil abaissé en plein entraînement, les 7 processus d'Applio sont morts en 0,53 s, puis la tranche a été refaite. Le gardien n'accepte qu'un processus par relevé : le script les lui désigne l'un après l'autre.
+- **Non essayé** : fp16, 40 kHz, voix japonaise ou française, extrait d'anime.

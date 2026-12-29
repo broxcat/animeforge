@@ -48,9 +48,13 @@ class Trial:
     def __init__(self, folder: Path):
         self.folder, self.guard, self.waits = folder, thermal.guard(), []
 
+    def hear(self, event: dict):
+        if "secondes" in event:
+            self.guard.limits = NORMAL  # l'attente est finie : seuils de Lucas, tout de suite
+
     def note(self, line: dict):
+        """Appelée par le fil qui écrit le relevé, un peu après l'événement."""
         if "pause" in line:
-            self.guard.limits = NORMAL  # l'attente est finie : seuils de Lucas
             if line["pause"]["cause"] == "pause" and line["pause"]["reprise"]:
                 self.waits.append(self.cold(line["pause"]["fin"]))
         with open(self.folder / "journal.jsonl", "a") as file:
@@ -176,6 +180,7 @@ def main() -> int:
     args.folder.mkdir(parents=True, exist_ok=True)
     arbiter = lock(Settings().gpu_lock, minutes=240)
     trial = Trial(args.folder)
+    trial.guard.listeners.append(trial.hear)
     try:
         with sqlite3.connect(f"file:{Settings().db_path}?mode=ro", uri=True) as db:
             waiting = db.execute("SELECT count(*) FROM media WHERE status IN ('queued', 'running')").fetchone()[0]

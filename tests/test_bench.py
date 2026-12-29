@@ -3,7 +3,9 @@
 import importlib.util
 import json
 import multiprocessing
+import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -267,6 +269,28 @@ def test_record_that_cannot_be_written_stops_the_bench(play, heat):
         until(lambda: record.failed)
         with pytest.raises(bench.Stop, match="disque plein"):
             play(FakeEngine(), lambda: record.failed, guard=record)
+
+
+def test_blocked_disk_does_not_delay_the_cut(heat, tmp_path):
+    """Une écriture bloquée, comme pendant une grosse sauvegarde : la carte trop chaude est coupée quand même."""
+    blocked, free, notes, heat.value = threading.Event(), threading.Event(), [], 80.0
+    program = subprocess.Popen(["sleep", "60"])
+    try:
+        with thermique.Record(tmp_path / "thermique.csv", notes.append) as record:
+            writerow = record.writer.writerow
+            record.writer.writerow = lambda row: (blocked.set(), free.wait(20), writerow(row))
+            assert blocked.wait(5)
+            with heat.guard.watching(lambda: program.pid if program.poll() is None else None):
+                started, heat.value = time.monotonic(), 112.0
+                program.wait(3)
+                assert time.monotonic() - started < 2 and heat.guard.cut and not notes  # rien n'est encore écrit
+            free.set()
+        assert any("SIGKILL" in line["thermique"]["evenement"] for line in notes)  # et rien n'est perdu
+        assert thermique.load(tmp_path / "thermique.csv")
+    finally:
+        free.set()
+        program.kill()
+        program.wait()
 
 
 def test_record_survives_a_cut(heat, tmp_path):

@@ -2,9 +2,13 @@
 
 La surveillance, la pause et la coupure sont dans animeforge/thermal.py et protègent tous les calculs ; ici, le
 gardien est seulement écouté. Chaque ligne du relevé dit quel plan et quelle phase étaient en cours.
+
+Le fil du gardien n'écrit jamais ici : il dépose, un autre fil écrit. Pendant une grosse sauvegarde, ajouter une
+ligne sur le même disque peut prendre plus de 10 s (AF-28), et le gardien était aveugle d'autant.
 """
 
 import csv
+import queue
 import statistics
 import threading
 from datetime import datetime, timezone
@@ -24,7 +28,8 @@ def stamp() -> str:
 
 
 class Record:
-    """À utiliser avec `with` : écrit une ligne par seconde. `note` reçoit les pauses et les coupures.
+    """À utiliser avec `with` : écrit une ligne par seconde. `note` reçoit les pauses et les coupures, un peu après,
+    dans le fil qui écrit et dans l'ordre du relevé.
 
     `failed` dit pourquoi le relevé ne s'écrit plus : un banc sans relevé doit s'arrêter.
     """
@@ -33,7 +38,7 @@ class Record:
         self.path, self.note, self.guard = path, note, watch or guard()
         self.plan = self.phase = self.interrupted = ""
         self.failed: str | None = None
-        self.lock = threading.Lock()  # à part : un disque lent ne doit pas retenir le gardien
+        self.waiting: queue.SimpleQueue = queue.SimpleQueue()  # (fonction, valeur) à traiter hors du fil du gardien
 
     def __enter__(self):
         cut = self.path.exists() and self.path.stat().st_size and not self.path.read_bytes().endswith(b"\n")
@@ -44,6 +49,8 @@ class Record:
         self.writer = csv.DictWriter(self.file, FIELDS)
         if new:
             self.writer.writeheader()
+        self.thread = threading.Thread(target=self.empty, name="relevé", daemon=True)
+        self.thread.start()
         self.guard.recorder = self.write
         self.guard.listeners.append(self.hear)
         self.holding = self.guard.watching()  # relevé continu, même entre deux calculs
@@ -61,31 +68,44 @@ class Record:
     def close(self):
         self.guard.recorder = None
         self.guard.listeners.remove(self.hear)
-        with self.lock:
-            self.file.close()
+        self.waiting.put(None)
+        self.thread.join()  # tout ce qui est relevé est écrit
+        self.file.close()
 
     def write(self, values: dict, highest: float):
-        try:
-            with self.lock:
-                if self.file.closed:
-                    return
-                self.writer.writerow({key: round(value, 1) for key, value in values.items()}
-                                     | {"heure": stamp(), "plan": self.plan, "phase": self.phase,
-                                        "junction_max": highest})
-                self.file.flush()
-        except (OSError, ValueError) as error:  # disque plein, par exemple
-            self.failed = f"relevé de température interrompu : {error}"
+        """Appelé par le gardien : aucun disque ici, l'heure est celle de la mesure."""
+        self.waiting.put((self.save, {key: round(value, 1) for key, value in values.items()}
+                          | {"heure": stamp(), "plan": self.plan, "phase": self.phase, "junction_max": highest}))
+
+    def empty(self):
+        while (item := self.waiting.get()) is not None:
+            act, value = item
+            try:
+                act(value)
+            except Exception as error:  # disque plein, par exemple
+                self.failed = f"relevé de température interrompu : {error}"
+
+    def settle(self):
+        """Attend que tout ce qui a été relevé jusqu'ici soit écrit. Jamais depuis le gardien."""
+        done = threading.Event()
+        self.waiting.put((lambda _: done.set(), None))
+        done.wait()
+
+    def save(self, row: dict):
+        self.writer.writerow(row)
+        self.file.flush()
 
     def hear(self, event: dict):
         if "secondes" in event:  # fin d'une attente
             self.phase = self.interrupted
-            self.note({"pause": {"debut": event["debut"], "fin": event["heure"], "secondes": event["secondes"],
-                                 "avant": event["avant"], "apres": event["degres"], "reprise": event["reprise"],
-                                 "cause": event["cause"]}})
+            pause = {"debut": event["debut"], "fin": event["heure"], "secondes": event["secondes"],
+                     "avant": event["avant"], "apres": event["degres"], "reprise": event["reprise"],
+                     "cause": event["cause"]}
+            self.waiting.put((self.note, {"pause": pause}))
         elif "debut" in event:
             self.interrupted, self.phase = self.phase, "pause"
         else:
-            self.note({"thermique": event | {"plan": self.plan, "phase": self.phase}})
+            self.waiting.put((self.note, {"thermique": event | {"plan": self.plan, "phase": self.phase}}))
 
 
 def load(path: Path) -> list[dict]:
