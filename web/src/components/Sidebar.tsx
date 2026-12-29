@@ -1,23 +1,26 @@
-import { Bell, CircleCheck, Clapperboard, Eye, ListOrdered, CircleUserRound, Cpu, Ellipsis, Folder, House, LogOut, Settings, TriangleAlert, WandSparkles, Workflow } from "lucide-react";
+import { Bell, CircleCheck, Clapperboard, Eye, ListOrdered, CircleUserRound, Cpu, Ellipsis, Folder, House, LogOut, UserRound, Settings, TriangleAlert, WandSparkles, Workflow } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { go as size, many, seconds, takeThumb, thumbUrl, titleOf, type Media } from "../api";
 import { go, usePath, type Path } from "../router";
 import { events } from "../api";
 import { CleanupSettings } from "./Cleanup";
 import { label as filmLabel, nameOf, useFilms } from "../films";
-import { useBase, useBelow, useMedia, useSaved, useStore } from "../store";
+import { useBelow, useMedia, useSaved, useStore } from "../store";
 import { QueueDialog } from "./Queue";
-import { cx, Dialog, Menu, Popover, Segmented } from "./ui";
+import { cx, Dialog, Menu, Popover, Segmented, Soon } from "./ui";
 
 const PAGES: { path: Path; label: string; icon: typeof House }[] = [
   { path: "/", label: "Accueil", icon: House }, { path: "/generer", label: "Générer", icon: WandSparkles },
   { path: "/films", label: "Films", icon: Clapperboard },
   { path: "/canvas", label: "Canvas", icon: Workflow }, { path: "/ressources", label: "Ressources", icon: Folder },
 ];
+/** Un utilisateur : ce qui marche, puis ce qui arrive. */
+const USER_PAGES: typeof PAGES = [{ path: "/ressources", label: "Ressources", icon: Folder }, { path: "/compte", label: "Compte", icon: UserRound }];
+const USER_SOON = [{ label: "Générer", icon: WandSparkles }, { label: "Films", icon: Clapperboard }];
 
 export function Sidebar() {
   const path = usePath();
-  const { signOut, certificate, cleanup } = useStore();
+  const { admin, signOut, certificate, cleanup } = useStore();
   const [settings, setSettings] = useState(false);
   const phone = useBelow(760); // Canvas, « À venir », laisse sa place sur téléphone : il est dans le menu
   useEffect(() => { // « Voir », depuis l'alerte du nettoyage
@@ -25,32 +28,26 @@ export function Sidebar() {
     events.addEventListener("settings", open);
     return () => events.removeEventListener("settings", open);
   }, []);
+  const home = admin ? "/" : "/ressources", menu = admin ? "Compte, réglages et déconnexion" : "Réglages et déconnexion";
   return <nav className="sidebar" aria-label="Navigation">
-    <a href="/" className="logo" aria-label="AnimeForge, accueil" onClick={(e) => { e.preventDefault(); go("/"); }}><img src="/logo.svg" alt="" width={30} height={30} /></a>
-    <div className="nav">{PAGES.filter((p) => !phone || p.path !== "/canvas").map((p) => <a key={p.path} href={p.path} className="nav-item" aria-current={path === p.path || p.path === "/films" && path.startsWith("/films/") ? "page" : undefined}
+    <a href={home} className="logo" aria-label="AnimeForge, accueil" onClick={(e) => { e.preventDefault(); go(home); }}><img src="/logo.svg" alt="" width={30} height={30} /></a>
+    <div className="nav">{(admin ? PAGES : USER_PAGES).filter((p) => !phone || p.path !== "/canvas").map((p) => <a key={p.path} href={p.path} className="nav-item" aria-current={path === p.path || p.path === "/films" && path.startsWith("/films/") ? "page" : undefined}
       onClick={(e) => { if (e.ctrlKey || e.metaKey) return; e.preventDefault(); go(p.path); }}>
-      <p.icon size={21} strokeWidth={1.8} aria-hidden /><span>{p.label}</span></a>)}</div>
+      <p.icon size={21} strokeWidth={1.8} aria-hidden /><span>{p.label}</span></a>)}
+      {!admin && USER_SOON.map((p) => <div key={p.label} className="nav-item off"><p.icon size={21} strokeWidth={1.8} aria-hidden /><span>{p.label}</span><Soon text="Bientôt" /></div>)}</div>
     <div className="nav-bottom">
-      <Notifications />
-      <GpuState />
-      <Popover side="right" className={cx("nav-icon", path === "/compte" && "current")} label={certificate?.error ? "Compte, réglages et déconnexion. Certificat à vérifier" : "Compte, réglages et déconnexion"} width="sm"
+      {admin && <><Notifications /><GpuState /></>}
+      <Popover side="right" className={cx("nav-icon", admin && path === "/compte" && "current")} label={certificate?.error ? `${menu}. Certificat à vérifier` : menu} width="sm"
         button={<><Ellipsis size={20} aria-hidden />{certificate?.error && <i className="dot" />}</>}>
-        {(close) => <Menu label="Compte, réglages et déconnexion" close={close} items={[
-          { id: "account", label: "Compte", icon: CircleUserRound, note: certificate?.error ? "Certificat à vérifier" : undefined, run: () => go("/compte") },
+        {(close) => <Menu label={menu} close={close} items={[
+          admin && { id: "account", label: "Compte", icon: CircleUserRound, note: certificate?.error ? "Certificat à vérifier" : undefined, run: () => go("/compte") },
           { id: "settings", label: "Réglages", icon: Settings, note: cleanup?.suspended ? "Nettoyage arrêté par prudence" : undefined, run: () => setSettings(true) },
-          phone && { id: "canvas", label: "Canvas", icon: Workflow, note: "À venir", run: () => go("/canvas") },
+          admin && phone && { id: "canvas", label: "Canvas", icon: Workflow, note: "À venir", run: () => go("/canvas") },
           { id: "out", label: "Se déconnecter", icon: LogOut, run: signOut }]} />}
       </Popover>
     </div>
     {settings && <SettingsDialog onClose={() => setSettings(false)} />}
   </nav>;
-}
-
-/** Un utilisateur n'a que sa page Compte : pas de navigation, seulement la déconnexion. */
-export function UserBand() {
-  const { signOut } = useBase();
-  return <header className="user-band"><img src="/logo.svg" alt="" width={28} height={28} /><b>AnimeForge</b>
-    <button type="button" className="button" onClick={signOut}><LogOut size={16} aria-hidden />Se déconnecter</button></header>;
 }
 
 function Notifications() {
@@ -125,12 +122,12 @@ function GpuState() {
 }
 
 function SettingsDialog({ onClose }: { onClose: () => void }) {
-  const { display, setDisplay } = useStore();
+  const { admin, display, setDisplay } = useStore();
   return <Dialog title="Réglages" onClose={onClose}>
-    <h3>Vue de la page Générer</h3>
-    <Segmented label="Vue" value={display.view} options={[{ id: "grid", label: "Grille" }, { id: "list", label: "Liste" }]} onChange={(view) => setDisplay({ view })} />
+    {admin && <><h3>Vue de la page Générer</h3>
+    <Segmented label="Vue" value={display.view} options={[{ id: "grid", label: "Grille" }, { id: "list", label: "Liste" }]} onChange={(view) => setDisplay({ view })} /></>}
     <DisplayOptions />
-    <CleanupSettings />
+    {admin && <CleanupSettings />}
   </Dialog>;
 }
 

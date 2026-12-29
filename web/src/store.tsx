@@ -18,26 +18,30 @@ export function useSaved<T>(key: string, initial: T) {
 }
 const isRecord = (v: unknown): v is object => typeof v === "object" && v !== null && !Array.isArray(v);
 
-/** Ce que l'interface garde dans le navigateur. Le nom du compte sert à savoir si c'est le même qui revient. */
-const OWNER = "animeforge.account";
+/** Ce que l'interface garde dans le navigateur. L'uid dit si c'est le même compte qui revient ; le nom, lui, peut changer ou être repris. */
+const OWNER = "animeforge.account", UID = "animeforge.uid";
 /** Seules clés gardées après une déconnexion : des réglages d'affichage, sans texte, projet ni image. */
 const HABITS = ["animeforge.display", "animeforge.compare-side", "animeforge.seen"];
 function wipe(store: Storage, spare: string[] = []) {
   for (const key of Object.keys(store)) if (key.startsWith("animeforge.") && !spare.includes(key)) store.removeItem(key);
 }
 export const owner = () => { try { return localStorage.getItem(OWNER); } catch { return null; } };
-/** Autre compte : tout est effacé. Un utilisateur ne garde rien ici, sauf son nom. */
-export function keepOwner({ username, admin }: Session) {
+/** Autre compte : tout est effacé, même dans un onglet resté ouvert : chaque onglet note à qui il est. */
+export function keepOwner({ uid, username, admin }: Session) {
   try {
-    const before = owner(), other = !!before && before !== username;
-    if (other || !admin) { wipe(localStorage, other ? [] : [OWNER]); wipe(sessionStorage); }
+    const before = localStorage.getItem(UID);
+    // Sans uid : rangé avant AF-37, où seul l'administrateur gardait quelque chose.
+    if (before ? before !== uid : !admin || owner() !== username) wipe(localStorage);
+    if (sessionStorage.getItem(UID) !== uid) wipe(sessionStorage);
+    localStorage.setItem(UID, uid); sessionStorage.setItem(UID, uid);
     localStorage.setItem(OWNER, username);
   } catch { /* stockage refusé */ }
 }
-/** Déconnexion volontaire. Les autres onglets l'apprennent par la disparition du compte. */
-export function forget() { try { wipe(localStorage, HABITS); } catch { /* stockage refusé */ } forgetTab(); }
+/** Déconnexion volontaire. L'uid reste : au retour, il dit si les réglages gardés sont ceux de ce compte. */
+export function forget() { try { wipe(localStorage, [...HABITS, UID]); } catch { /* stockage refusé */ } forgetTab(); }
 export function forgetTab() { try { wipe(sessionStorage); } catch { /* stockage refusé */ } }
-export const isSignOut = (e: StorageEvent) => (e.key === OWNER || e.key === null) && e.newValue === null;
+/** Vu d'un autre onglet : déconnexion, ou autre compte entré. */
+export const isGone = (e: StorageEvent, uid: string) => (e.key === OWNER || e.key === null) && e.newValue === null || e.key === UID && e.newValue !== uid;
 
 /** Vrai sous une largeur. Les limites sont celles d'app.css : 1240, 1000 et 760 px. */
 export function useBelow(width: 1240 | 1000 | 760) {
@@ -59,8 +63,9 @@ interface Base {
   toasts: Toast[]; dismiss: (id: number) => void;
   signOut: () => Promise<void>;
 }
-/** Le studio : administrateur seulement. */
+/** Les créations du compte. `admin` et `canRender` choisissent ce qui est montré ; les droits sont ceux du serveur. */
 interface Store extends Base {
+  admin: boolean; canRender: boolean;
   studio: Studio; gpu: Gpu; cleanup: Cleanup | null;
   projects: Project[]; project: Project; setProject: (id: string) => void; reloadProjects: () => Promise<void>;
   characters: Character[];
@@ -111,16 +116,19 @@ function useMessages(lapsed: boolean, onSignedOut: () => void) {
   return useMemo(() => ({ toasts, notify, attempt, dismiss, signOut }), [toasts, notify, attempt, dismiss, signOut]);
 }
 
-/** Un utilisateur : ni studio, ni flux direct. Rien ici n'appelle une route de l'administrateur. */
-export function UserProvider({ children, lapsed, onSignedOut }: { children: ReactNode; lapsed: boolean; onSignedOut: () => void }) {
+/** Messages seulement, sans créations ni flux direct : l'espace d'un autre compte ne se mêle à rien. */
+export function QuietProvider({ children, lapsed, onSignedOut }: { children: ReactNode; lapsed: boolean; onSignedOut: () => void }) {
   const messages = useMessages(lapsed, onSignedOut);
   const value = useMemo<Base>(() => ({ ...messages, online: true, certificate: null }), [messages]);
   return <BaseContext.Provider value={value}>{children}</BaseContext.Provider>;
 }
 
-export function StoreProvider({ children, loading, failed, lapsed, onSignedOut }: {
-  children: ReactNode; loading: ReactNode; failed: (text: string, retry: () => void) => ReactNode; lapsed: boolean; onSignedOut: () => void;
+const NO_GPU: Gpu = { used: null, total: null, loaded: false, working: false, external: false, short: false }; // un utilisateur ne la voit pas
+
+export function StoreProvider({ session, children, loading, failed, lapsed, onSignedOut }: {
+  session: Session; children: ReactNode; loading: ReactNode; failed: (text: string, retry: () => void) => ReactNode; lapsed: boolean; onSignedOut: () => void;
 }) {
+  const { uid, admin } = session;
   const messages = useMessages(lapsed, onSignedOut);
   const [studio, setStudio] = useState<Studio>();
   const [gpu, setGpu] = useState<Gpu>();
@@ -131,7 +139,7 @@ export function StoreProvider({ children, loading, failed, lapsed, onSignedOut }
   const [cleanup, setCleanup] = useState<Cleanup | null>(null);
   const shown = useRef<Cleanup>(null); // dernier état reçu
   const [problem, setProblem] = useState("");
-  const [current, setProject] = useSaved("project", "defaut");
+  const [current, setProject] = useSaved("project", "");
   const [draft, saveDraft] = useSaved<Draft>("draft", EMPTY);
   const [display, saveDisplay] = useSaved<Display>("display", { view: "grid", size: "medium", fit: "cover", sort: "new", panel: false });
   const lost = useRef(false); // le direct a été coupé : tout relire à son retour
@@ -142,7 +150,7 @@ export function StoreProvider({ children, loading, failed, lapsed, onSignedOut }
   const load = useCallback(async () => {
     try {
       const [state] = await Promise.all([call<Studio>("GET", "studio"), reloadProjects(), reloadCharacters()]);
-      setStudio(state); setGpu(state.gpu); setProblem("");
+      setStudio(state); setGpu(state.gpu ?? NO_GPU); setProblem("");
     } catch (error) { setProblem((error as Error).message); }
   }, [reloadProjects, reloadCharacters]);
 
@@ -150,7 +158,10 @@ export function StoreProvider({ children, loading, failed, lapsed, onSignedOut }
     if (lapsed) { lost.current = true; setOnline(true); return; }
     if (!lost.current) load();
     let source: EventSource, retry: number, timer: number, failures = 0, closed = false;
-    const later = () => { clearTimeout(timer); timer = window.setTimeout(() => reloadProjects().catch(() => {}), 400); };
+    const later = () => { clearTimeout(timer); timer = window.setTimeout(() => {
+      reloadProjects().catch(() => {});
+      if (!admin) call<Studio>("GET", "studio").then(setStudio).catch(() => {}); // jauge d'espace
+    }, 400); };
     const again = (delay: number) => { if (!closed) { clearTimeout(retry); retry = window.setTimeout(open, delay); } };
     const open = () => {
       source = new EventSource("/api/events");
@@ -177,7 +188,7 @@ export function StoreProvider({ children, loading, failed, lapsed, onSignedOut }
         source.close();
         lost.current = true;
         let status = 200;
-        try { await call("GET", "session", undefined, 5000); } catch (error) { status = (error as ApiError).status; }
+        try { if ((await call<Session>("GET", "session", undefined, 5000)).uid !== uid) status = 401; } catch (error) { status = (error as ApiError).status; }
         if (closed) return;
         if (status === 401) emit("signed-out");
         else if (status !== 200 || ++failures > 1) setOnline(false);
@@ -186,7 +197,7 @@ export function StoreProvider({ children, loading, failed, lapsed, onSignedOut }
     };
     open();
     return () => { closed = true; source.close(); clearTimeout(retry); clearTimeout(timer); };
-  }, [load, reloadProjects, reloadCharacters, lapsed]);
+  }, [load, reloadProjects, reloadCharacters, lapsed, uid, admin]);
 
   useEffect(() => { // réglage ou date changés : les listes relisent leurs dates de suppression
     const onCleanup = (e: Event) => {
@@ -198,12 +209,12 @@ export function StoreProvider({ children, loading, failed, lapsed, onSignedOut }
     return () => events.removeEventListener("cleanup", onCleanup);
   }, []);
 
-  const project = projects?.find((p) => p.id === current) ?? projects?.[0];
+  const project = projects?.find((p) => p.id === current) ?? projects?.find((p) => p.default) ?? projects?.[0];
   const value = useMemo<Store | null>(() => studio && gpu && projects && project ? {
-    ...messages, studio, gpu, online, certificate, cleanup, projects, project, setProject, reloadProjects, characters, draft, display,
+    ...messages, admin, canRender: studio.can_render, studio, gpu, online, certificate, cleanup, projects, project, setProject, reloadProjects, characters, draft, display,
     setDraft: (change) => saveDraft((d) => ({ ...d, ...change })),
     setDisplay: (change) => saveDisplay((d) => ({ ...d, ...change })),
-  } : null, [messages, studio, gpu, online, certificate, cleanup, projects, project, characters, draft, display, setProject, reloadProjects, saveDraft, saveDisplay]);
+  } : null, [messages, admin, studio, gpu, online, certificate, cleanup, projects, project, characters, draft, display, setProject, reloadProjects, saveDraft, saveDisplay]);
 
   if (!value) return problem ? failed(problem, load) : loading;
   return <BaseContext.Provider value={value}><Context.Provider value={value}>{children}</Context.Provider></BaseContext.Provider>;
@@ -235,8 +246,8 @@ function merge(items: Media[], changes: Media[], query: Query, partial: boolean)
   return [...shown, ...items].sort((a, b) => newest ? b.created - a.created : a.created - b.created);
 }
 
-/** Liste de médias tenue à jour en direct, chargée page par page. */
-export function useMedia(query: Query) {
+/** Liste de médias tenue à jour en direct, chargée page par page. `space` : celle d'un autre compte, sans le direct, qui ne parle que des créations de l'administrateur. */
+export function useMedia(query: Query, space?: string) {
   const key = JSON.stringify(query);
   const [state, setState] = useState<{ key: string; items: Media[]; next: string | null; loading: boolean; error: string }>(
     { key, items: [], next: null, loading: true, error: "" });
@@ -245,8 +256,8 @@ export function useMedia(query: Query) {
   const url = useCallback((after?: string) => {
     const params = new URLSearchParams();
     for (const [name, value] of Object.entries({ ...JSON.parse(key), after })) if (value) params.set(name, String(value));
-    return `media?${params}`;
-  }, [key]);
+    return `${space ? `spaces/${space}/` : ""}media?${params}`;
+  }, [key, space]);
   /** Ce qui change pendant un chargement : la réponse du serveur peut être plus ancienne. */
   const during = useRef<{ media: Media[]; removed: string[] }>({ media: [], removed: [] });
   const load = useCallback(async () => {
@@ -290,6 +301,7 @@ export function useMedia(query: Query) {
 
   useEffect(() => {
     load();
+    if (space) return;
     let timer = 0;
     const onDates = () => { clearTimeout(timer); timer = window.setTimeout(dates, 200); };
     events.addEventListener("dates", onDates);
@@ -317,7 +329,7 @@ export function useMedia(query: Query) {
       events.removeEventListener("removed", onRemoved);
       events.removeEventListener("reconnected", load);
     };
-  }, [key, load, dates]);
+  }, [key, load, dates, space]);
 
   const fresh = state.key === key;
   return { items: fresh ? state.items : [], next: fresh ? state.next : null, loading: !fresh || state.loading, error: fresh ? state.error : "", reload: load, more };

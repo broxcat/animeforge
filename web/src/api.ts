@@ -10,13 +10,16 @@ export interface Media {
 }
 export interface Project { id: string; name: string; default: boolean; count: number; cover: string | null; updated: number; shots: number; keep: boolean; film?: boolean }
 export interface Character { id: string; name: string; description: string; portrait: string | null }
+/** Place prise par les fichiers du compte. `quota_bytes` vaut null sans limite (administrateur). */
+export interface Room { used_bytes: number; quota_bytes: number | null }
 export interface Gpu { used: number | null; total: number | null; loaded: boolean; working: boolean; external: boolean; short: boolean }
 export interface Model {
   id: string; name: string; kind: string; available: boolean; references?: boolean; languages?: string[];
   seconds?: Record<string, Record<string, number>>; load_seconds?: number; // temps d'une image : résolution, puis format
 }
 export interface Studio {
-  models: Model[]; max_count: number; sizes: Record<string, Record<string, [number, number]>>; gpu: Gpu; import_bytes: number;
+  models: Model[]; max_count: number; sizes: Record<string, Record<string, [number, number]>>; gpu?: Gpu; import_bytes: number;
+  can_render: boolean; space: Room; // `gpu` : administrateur seulement
   film?: { lengths: Record<Length, [number, number]>; framings: string[]; cameras: string[]; takes_per_image: number; max_seconds: number; kinds?: string[]; max_movements?: number };
 }
 
@@ -43,7 +46,8 @@ export interface Role {
 }
 export interface Thing { id: string; description: string }
 export interface FilmDetail extends Film { title: string; characters: Role[]; places: Thing[]; objects: Thing[]; plans: Plan[]; montages?: Take[]; warnings?: string[] }
-export interface QueueEntry { id: string; kind: "film" | "images"; film: string | null; batch: string | null; name: string; running: boolean; paused: boolean; estimate: number; starts_in: number }
+/** `mine: false` : demande d'un autre compte, sans nom, film ni lot. */
+export interface QueueEntry { id: string; kind: "film" | "images"; mine?: boolean; film?: string | null; batch?: string | null; name?: string; running: boolean; paused: boolean; estimate: number; starts_in: number }
 export interface QueueState { paused: boolean; waiting: string | null; error: string | null; holding: { id: string; stage: string; left: number; seconds: number } | null; entries: QueueEntry[] }
 export const takeFile = (id: number) => `/api/takes/${id}/file`;
 export const takeThumb = (id: number) => `/api/takes/${id}/thumb`;
@@ -62,7 +66,7 @@ export interface CleanupPreview {
 export interface CleanupLog extends Omit<CleanupItem, "delete_at"> { seq: number; at: number; days: number | null; files: string[]; state: "deleted" | "refused" | "pending" | "error" }
 
 /** `admin` et `must_change_password` choisissent ce que l'écran montre. Les droits, eux, sont vérifiés par le serveur à chaque demande. */
-export interface Session { username: string; expires: number; remember: boolean; admin: boolean; must_change_password: boolean }
+export interface Session { uid: string; username: string; expires: number; remember: boolean; admin: boolean; must_change_password: boolean }
 export interface Certificate { expires: number | null; error: string | null }
 export interface OpenSession { id: string; device: string; address: string; created: number; last_seen: number; expires: number; current: boolean }
 /** Un compte utilisateur, vu par l'administrateur. */
@@ -70,6 +74,10 @@ export interface Managed {
   uid: string; username: string; created: number; disabled: boolean; password_changed: number;
   must_change_password: boolean; password_expires: number | null; password_expired: boolean;
 }
+/** Compte supprimé dont les créations restent. Nom inconnu : « compte supprimé ». */
+export interface Deleted { uid: string; username: string; count: number }
+/** L'espace d'un autre compte, ouvert en lecture seule. `left` : secondes restantes, selon le serveur. */
+export interface SpaceView { uid: string; username: string; expires: number; left: number; projects: Project[]; characters: Character[]; used_bytes: number }
 export interface Account { username: string; password_changed: number; sessions: OpenSession[]; certificate: Certificate }
 
 export class ApiError extends Error {
@@ -104,8 +112,10 @@ const refusal = (data: any, status: number) => {
   return new ApiError(typeof detail === "string" ? detail : "Demande refusée. Vérifie les champs, puis réessaie.", status, Number(data?.retry_after) || 0, data);
 };
 
-export const fileUrl = (m: { id: string }) => `/api/media/${m.id}/file`;
-export const thumbUrl = (id: string) => `/api/media/${id}/thumb`;
+/** `space` : l'espace d'un autre compte, ouvert par l'administrateur. */
+const mediaUrl = (space?: string) => `/api/${space ? `spaces/${space}/` : ""}media`;
+export const fileUrl = (m: { id: string }, space?: string) => `${mediaUrl(space)}/${m.id}/file`;
+export const thumbUrl = (id: string, space?: string) => `${mediaUrl(space)}/${id}/thumb`;
 
 /** Le serveur prépare d'abord : ses refus arrivent ici. Le navigateur écrit ensuite le fichier, sans la mémoire de la page. */
 export async function download(ids: string[]) {

@@ -1,16 +1,17 @@
 import { QueueNotice } from "../components/Queue";
 import { useFilms } from "../films";
 import {
-  Clapperboard, Ellipsis, Pin, PinOff, Funnel, Images, LayoutGrid, LayoutList, PanelLeft, Pencil, Plus, Search, SlidersVertical, Trash2, Upload, X, Download, Quote,
+  Clapperboard, Ellipsis, Pin, PinOff, Funnel, Images, LayoutGrid, LayoutList, LoaderCircle, PanelLeft, Pencil, Plus, Search, SlidersVertical, Trash2, Upload, X, Download, Quote,
 } from "lucide-react";
 import { useDeferredValue, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { call, emit, fileUrl, received, thumbUrl, titleOf, type Media, type Project } from "../api";
+import { ApiError, call, emit, fileUrl, received, thumbUrl, titleOf, type Media, type Project } from "../api";
 import { useKeep } from "../components/Cleanup";
 import { CreationBar, focusBar } from "../components/CreationBar";
 import { Cover, Details, EditButtons, FavoriteButton, MoreMenu, Pending, Tile, useMediaActions, Viewer, type MediaActions } from "../components/media";
+import { useProjectDialogs } from "../components/Projects";
 import { DisplayOptions } from "../components/Sidebar";
-import { Confirm, cx, Empty, Failure, Loading, Menu, More, NameDialog, Picture, Popover, Segmented, smooth, Soon } from "../components/ui";
+import { cx, Empty, Failure, Loading, Menu, More, Picture, Popover, Segmented, smooth, Soon } from "../components/ui";
 import { useBelow, useMedia, useStore } from "../store";
 
 export interface Filters { status?: string; ratio?: string; favorite?: boolean }
@@ -107,11 +108,9 @@ function List({ items, actions, open }: { items: Media[]; actions: MediaActions;
 }
 
 function ProjectPanel() {
-  const { projects, project, setProject, reloadProjects, setDisplay, attempt } = useStore();
-  const [dialog, setDialog] = useState<{ kind: "new" | "rename" | "delete"; target?: Project }>();
+  const { projects, project, setProject, setDisplay } = useStore();
   const keep = useKeep();
   const narrow = useBelow(1000);
-  const close = () => setDialog(undefined);
   useLayoutEffect(() => { // par-dessus la page : ce qui est sous le voile n'est plus atteignable
     if (!narrow) return;
     const behind = document.querySelectorAll<HTMLElement>(".sidebar, .notice, .top-band, .generate-body, .bar-dock");
@@ -120,49 +119,48 @@ function ProjectPanel() {
   }, [narrow]);
   const hide = () => changeAndFocus(() => setDisplay({ panel: false }), ".project-button");
   const pick = (id: string) => { setProject(id); if (narrow) hide(); };
+  const { create, rename, remove, dialogs } = useProjectDialogs({ made: (p) => pick(p.id), gone: (id) => { if (id === project.id) setProject(""); } });
   const row = (p: Project) => <div key={p.id} className={cx("project-line", p.id === project.id && "current")}>
     <button type="button" className="project-row" aria-current={p.id === project.id || undefined} onClick={() => pick(p.id)}><Cover project={p} /><span>{p.name}</span></button>
     {!p.default && <Popover className="icon-button small" label={`Actions du projet ${p.name}`} width="sm" button={<Ellipsis size={16} aria-hidden />}>
-      {(done) => <Menu label="Projet" close={done} items={[{ id: "rename", label: "Renommer", icon: Pencil, run: () => setDialog({ kind: "rename", target: p }) },
+      {(done) => <Menu label="Projet" close={done} items={[{ id: "rename", label: "Renommer", icon: Pencil, run: () => rename(p) },
         !!p.shots && { id: "keep", label: p.keep ? "Ne plus garder les prises" : "Garder les prises", note: "Calculées dans le terminal", icon: p.keep ? PinOff : Pin, run: () => keep(!p.keep, [], [p.id]) },
-        { id: "delete", label: "Supprimer", icon: Trash2, danger: true, run: () => setDialog({ kind: "delete", target: p }) }]} />}</Popover>}
+        { id: "delete", label: "Supprimer", icon: Trash2, danger: true, run: () => remove(p) }]} />}</Popover>}
   </div>;
-  const target = dialog?.target;
   return <>
     <div className="panel-shade" onClick={() => setDisplay({ panel: false })} />
     <aside className="project-panel" aria-label="Projets" onKeyDown={(e) => { if (e.key === "Escape") hide(); }}>
       <header><h2>{project.name}</h2><button type="button" className="icon-button" aria-label="Fermer les projets" title="Fermer les projets" onClick={hide}><PanelLeft size={17} /></button></header>
-      <div className="project-line"><button type="button" className="project-row" onClick={() => setDialog({ kind: "new" })}><i className="project-cover" aria-hidden><Plus size={18} /></i><span>Nouveau projet</span></button></div>
+      <div className="project-line"><button type="button" className="project-row" onClick={create}><i className="project-cover" aria-hidden><Plus size={18} /></i><span>Nouveau projet</span></button></div>
       {projects.filter((p) => p.default).map(row)}
       {projects.length > 1 && <h3>Projets récents</h3>}
       {projects.filter((p) => !p.default).map(row)}
     </aside>
-    {dialog?.kind === "new" && <NameDialog title="Nouveau projet" action="Créer" onClose={close} onSave={async (name) => {
-      const made = await call<Project>("POST", "projects", { name }); await reloadProjects(); pick(made.id); return made; }} />}
-    {dialog?.kind === "rename" && target && <NameDialog title="Renommer le projet" action="Renommer" initial={target.name} onClose={close} onSave={async (name) => {
-      const made = await call("PATCH", `projects/${target.id}`, { name }); await reloadProjects(); return made; }} />}
-    {dialog?.kind === "delete" && target && <Confirm title={`Supprimer « ${target.name} » ?`} action="Supprimer le projet" onClose={close}
-      text={`${target.count ? `Ses ${target.count} éléments sont effacés du disque` : "Le projet est effacé"}${target.film ? ", ainsi que son film et toutes ses prises" : target.shots ? ", ainsi que son film rendu dans le terminal" : ""}. Cette action est définitive.`}
-      onConfirm={() => attempt(async () => { await call("DELETE", `projects/${target.id}`); if (target.id === project.id) setProject("defaut"); await reloadProjects(); })} />}
+    {dialogs}
   </>;
 }
 
-export function ImportButton() {
-  const { project, studio, attempt, notify } = useStore();
+/** `target` : projet qui reçoit, sinon le projet ouvert. `wide` : bouton principal, avec son nom. */
+export function ImportButton({ target, wide }: { target?: Project; wide?: boolean }) {
+  const { project: current, studio, attempt, notify } = useStore();
+  const project = target ?? current;
   const input = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const send = async (files: File[]) => {
     setBusy(true);
-    let count = 0;
+    let count = 0, full = false;
     for (const file of files) {
+      if (full) break; // plus de place : les suivants seraient refusés aussi
       if (file.size > studio.import_bytes) { notify(`« ${file.name} » est trop lourd : ${studio.import_bytes / 1e6} Mo au plus.`, true); continue; }
-      const made = await attempt(() => call<Media>("POST", `imports?${new URLSearchParams({ project: project.id, name: file.name.slice(0, 200) })}`, file));
+      const made = await attempt(() => call<Media>("POST", `imports?${new URLSearchParams({ project: project.id, name: file.name.slice(0, 200) })}`, file)
+        .catch((error: ApiError) => { full = error.status === 413 && !!error.data?.quota; throw error; }));
       if (made) { count++; emit("media", received([made])); }
     }
     setBusy(false);
     if (count) notify(count > 1 ? `${count} images importées dans « ${project.name} ».` : `Image importée dans « ${project.name} ».`);
   };
-  return <><button type="button" className="icon-button framed" aria-label="Importer des images" title="Importer des images (PNG, JPEG, WebP)" disabled={busy} onClick={() => input.current!.click()}><Upload size={16} /></button>
+  return <>{wide ? <button type="button" className="button primary" disabled={busy} onClick={() => input.current!.click()}>{busy ? <LoaderCircle size={16} className="spin" aria-hidden /> : <Upload size={16} aria-hidden />}Importer des images</button>
+    : <button type="button" className="icon-button framed" aria-label="Importer des images" title="Importer des images (PNG, JPEG, WebP)" disabled={busy} onClick={() => input.current!.click()}>{busy ? <LoaderCircle size={16} className="spin" aria-hidden /> : <Upload size={16} />}</button>}
     <input ref={input} type="file" hidden multiple accept="image/png,image/jpeg,image/webp" onChange={(e) => { const files = [...e.target.files!]; e.target.value = ""; send(files); }} /></>;
 }
 

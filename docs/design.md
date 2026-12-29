@@ -7,7 +7,7 @@ Propriétaire : designer. Ce document décrit l'interface qui existe (AF-27, lot
 - Référence d'usage : l'application web de Kling (kling.ai/app) pour les parcours, l'organisation et la densité. Ni logo, ni nom, ni slogan, ni icônes, ni images, ni code.
 - Thème sombre seulement. Les images sont la couleur ; l'interface reste neutre.
 - L'accent (`--accent`) sert à l'action principale et à l'élément actif, à rien d'autre. Une seule action principale visible par zone.
-- Une fonction future est visible, grisée et marquée « À venir ». Jamais de bouton factice.
+- Une fonction future est visible, grisée et marquée « À venir ». Ce qui marche déjà pour l'administrateur mais pas encore pour un utilisateur est marqué « Bientôt ». Jamais de bouton factice.
 - Tutoiement, phrases courtes. Une erreur dit ce qui s'est passé et quoi faire.
 - Tout est servi par la machine : police Inter, icônes Lucide, vignettes dessinées par Anima.
 
@@ -34,7 +34,8 @@ Largeurs de contrôle : 1440, 1024 et 390 px.
 | `/films/{id}` | Un film, étape par étape | `web/src/pages/Film.tsx` |
 | `/ressources` | Ressources | `web/src/pages/Resources.tsx` |
 | `/canvas` | Canvas, « À venir » (lot C) | `web/src/lots/Canvas.tsx` |
-| `/compte` | Compte, depuis le menu « … » ; seule page d'un utilisateur | `web/src/pages/Account.tsx` |
+| `/compte` | Compte, depuis le menu « … » (dans la barre pour un utilisateur) | `web/src/pages/Account.tsx` |
+| `/espace/{uid}` | Espace d'un autre compte, administrateur, lecture seule | `web/src/pages/Space.tsx` |
 | toutes, avec un mot de passe provisoire | Première connexion | `web/src/pages/FirstPassword.tsx` |
 
 **Barre latérale** (administrateur, tous les écrans sauf Connexion) : logo, Accueil, Générer, Films, Canvas, Ressources ; en bas, notifications (une par demande d'images terminée, et une par film qui attend un accord, se termine ou se bloque, avec pastille), état de la carte graphique (Libre, Calcul, Occupée, Absente), menu « … » : compte, réglages, déconnexion. Un point signale un certificat à vérifier.
@@ -48,10 +49,11 @@ Largeurs de contrôle : 1440, 1024 et 390 px.
 
 **Session finie** (expirée, ou fermée ailleurs) : la Connexion se pose par-dessus la page, opaque, sans la fermer. Adresse, vue, défilement, boîtes ouvertes et textes saisis sont donc retrouvés tels quels après la connexion ; il n'existe aucune adresse de retour à contrôler. Échap ne la ferme pas. L'identifiant est déjà écrit. Une action refusée pendant ce temps est signalée au retour, jamais rejouée.
 - Quand le direct se coupe, la page demande d'abord si la session vaut encore : « Connexion perdue » ne s'affiche que si le serveur ne répond pas.
-- Déconnexion volontaire, dans tous les onglets : tout ce que l'interface gardait dans le navigateur est effacé, sauf trois réglages sans contenu (affichage, côte à côte, date des notifications lues). Autre compte : tout est effacé, ces réglages compris. Dans les deux cas la page se recharge, pour vider aussi la mémoire. Pour un utilisateur, seul son identifiant est gardé.
+- Déconnexion volontaire, dans tous les onglets : tout ce que l'interface gardait dans le navigateur est effacé, sauf trois réglages sans contenu (affichage, côte à côte, date des notifications lues). Autre compte : tout est effacé, ces réglages compris. Dans les deux cas la page se recharge, pour vider aussi la mémoire.
+- « Autre compte » se juge à l'`uid`, jamais au nom : un compte supprimé puis recréé sous le même nom est un autre. L'`uid` est noté dans le navigateur, où il reste après une déconnexion, et dans chaque onglet : un onglet resté ouvert se vide quand un autre compte entre par un autre onglet. Un utilisateur garde donc ses réglages tant que c'est lui.
 
 **Rôles** (AF-36) : `admin` et `must_change_password` choisissent l'écran montré. Ils ne donnent aucun droit : le serveur vérifie chaque demande.
-- **Utilisateur** : une bande haute (logo, « Se déconnecter ») et la page Compte, sans certificat ni comptes. Une phrase dit que la création arrivera plus tard. Toute adresse de l'application mène à `/compte`. Pas de flux direct, donc jamais de « Connexion perdue » : la page est relue quand on y revient.
+- **Utilisateur** (AF-37) : Ressources et Compte ; Générer et Films sont dans la barre, grisés, « Bientôt », sans lien ni bouton. Ni file, ni carte graphique, ni notifications, ni Canvas, ni nettoyage. Toute autre adresse mène à `/ressources`. Aucune action de calcul (varier, refaire, réessayer, annuler) ni « Garder » n'est montrée : `can_render` pour les calculs, le rôle pour le reste. L'interface n'appelle aucune route interdite à ce compte.
 - **Première connexion** : dans le cadre de la Connexion, le mot de passe provisoire, le nouveau, la confirmation, et « Se déconnecter ». Rien d'autre. Refus sous le champ en cause ; attente avec compte à rebours ; session perdue : retour à la Connexion. Si le mot de passe est changé mais que le serveur ne répond plus, l'écran le dit et propose « Continuer ».
 
 **Compte** : à gauche, mot de passe (actuel, nouveau, confirmation) puis certificat ; à droite, sessions. Sur une colonne : mot de passe, certificat, sessions, car la liste peut être longue (dix, puis « Afficher les autres »).
@@ -102,12 +104,24 @@ Largeurs de contrôle : 1440, 1024 et 390 px.
 - **Comparateur** (plein écran) : la liste des plans avec ce qui reste à choisir, une grande image, les candidates dessous. Les images se remplacent au même endroit, sans fondu, pour voir les différences. Flèches gauche et droite : image. Haut et bas : plan. Chiffres : image directe. Entrée : choisir et passer au prochain plan sans choix. C : côte à côte. Échap : fermer. Le dernier choix fait n'approuve rien : le bouton de validation apparaît, sans prendre le focus. Le choix s'affiche et le plan suivant arrive sans attendre le serveur ; un refus ramène au plan, avec le message. Un double clic ne choisit qu'un plan.
 - **Vidéos** : une carte par plan, lecture sur place, prises dessous, refaire, choisir, détails. **Film** : lecteur, montages précédents. Lecteur : l'image et un seul bouton de lecture ; les commandes du navigateur arrivent à la lecture. Une vidéo refaite s'affiche dans sa carte dès qu'elle arrive, avec « Choisir cette vidéo » ; la page reste sur Vidéos.
 - **Détails d'une prise** : texte envoyé, graine, modèle, réglages, temps de calcul, durée, et pourquoi elle est écartée.
-- **File** : dans Films et, partout ailleurs, dans une boîte ouverte depuis la carte graphique ou un film. Monter, descendre, pause, annulation, au clavier aussi. Deux phrases fixes : un nouvel ordre vaut à la fin de l'étape en cours ; une pause laisse finir le calcul en cours. Une demande placée avant l'étape commencée d'une autre dit quand elle commencera (`holding`). Le focus suit la demande déplacée. Dans Générer, si la file est arrêtée, en pause ou si la carte est prise alors que des demandes attendent, un encart en haut de la grille donne la phrase du serveur, avec « Relancer la file » (panne) ou « Reprendre la file » (pause) ; les tuiles disent « File arrêtée », « File en pause » ou « Carte occupée, la file réessaie ». Une demande d'images porte le début de son texte, personnages cités par leur nom.
+- **File** : dans Films et, partout ailleurs, dans une boîte ouverte depuis la carte graphique ou un film. Monter, descendre, pause, annulation, au clavier aussi. Deux phrases fixes : un nouvel ordre vaut à la fin de l'étape en cours ; une pause laisse finir le calcul en cours. Une demande placée avant l'étape commencée d'une autre dit quand elle commencera (`holding`). Le focus suit la demande déplacée. La demande d'un autre compte s'affiche « Demande d'un autre compte », sans nom, lien ni annulation. Dans Générer, si la file est arrêtée, en pause ou si la carte est prise alors que des demandes attendent, un encart en haut de la grille donne la phrase du serveur, avec « Relancer la file » (panne) ou « Reprendre la file » (pause) ; les tuiles disent « File arrêtée », « File en pause » ou « Carte occupée, la file réessaie ». Une demande d'images porte le début de son texte, personnages cités par leur nom.
 - Tant qu'il n'y a ni voix ni musique, le film est dit « muet » là où les répliques se lisent et là où il se regarde.
 
 **Vue agrandie** : image (sa vignette en attendant l'original), puis détails, favori, téléchargement, menu. Actions : Varier (dé, nouvelle graine), Refaire avec la même graine (flèches en rond), Modifier (garde la graine), Réutiliser (graine au hasard). Ces mots et ces icônes sont les mêmes partout. Flèches gauche et droite pour changer d'image, y compris au-delà de la page chargée.
 
 **Ressources** : onglets Créations, Imports, Personnages, Favoris ; recherche, filtres, import, sélection de plusieurs images (déplacer, télécharger, supprimer).
+
+- **Utilisateur** : un onglet de plus, Projets (cartes, créer, renommer, supprimer). Un projet s'ouvre sur place ; un import fait là y va, sinon dans le projet par défaut (`default`, jamais un identifiant écrit dans le code).
+- **Place** : à droite du titre, « 312 Mo sur 1 Go » et une jauge. À 90 % elle passe au jaune et le dit ; pleine, elle dit quoi faire. Un import refusé faute de place arrête les suivants du même envoi.
+- **Espace vide** d'un utilisateur : « Bienvenue » à la place des onglets. Trois cartes (images, personnages, projets), une seule action principale, « Importer des images », puis ce qui arrive bientôt. La page dit que l'administrateur peut ouvrir l'espace. Au premier contenu, les onglets reviennent et le focus passe au titre.
+
+**Espace d'un autre compte** (AF-37, administrateur) : page à part, sans barre latérale, pour ne jamais la confondre avec la sienne.
+- Ouverture depuis Compte, « Voir l'espace », par une boîte qui demande le mot de passe et dit que l'ouverture est notée. Les comptes supprimés qui ont encore des créations sont listés sous les autres.
+- Bandeau permanent, présent aussi au-dessus de la vue agrandie : « Tu regardes l'espace de X, lecture seule », temps restant, « Quitter ». Trait jaune, et temps en jaune la dernière minute, annoncée au lecteur d'écran.
+- Créations, Imports, Projets, Personnages, recherche, vue agrandie. Aucune action, aucun téléchargement proposé.
+- Aucun flux direct sur cette page : les événements parlent des créations de l'administrateur. L'état est relu chaque minute, au retour sur la page et après une reconnexion.
+- « Quitter » et « Précédent » ferment l'espace sur le serveur. Si « Quitter » échoue, la page reste et le dit.
+- Fin des 15 minutes, fermeture ailleurs ou redémarrage : images et noms quittent l'écran, « Espace fermé » donne la raison, avec « Rouvrir » (mot de passe) et « Revenir à Compte ».
 
 **Nettoyage automatique** (AF-31, désactivé à la livraison), dans les Réglages : état, durée (7, 30, 90 jours, jamais), place utilisée et libérée, liste, journal.
 - Activer ou raccourcir passe toujours par la liste : nombre, taille, projet et date de chaque élément, puis ce qui est gardé et pourquoi. Le bouton de confirmation est rouge plein ; si la liste a changé, la nouvelle s'affiche avec un avertissement et rien n'est activé. Allonger et désactiver sont immédiats.
@@ -185,7 +199,10 @@ Icônes : tailles données à Lucide, de 13 à 28 px selon le bouton.
 | `PasswordField` | `Access.tsx` | masqué, affiché, en erreur, Verr. Maj |
 | `PasswordForm` | `Access.tsx` | vide, en cours, refus par champ, trop d'essais ; page Compte et première connexion |
 | `Accounts` | `Accounts.tsx` | chargement, erreur, vide, liste, longue liste ; boîtes : saisie, envoi, refus, trop d'essais, mot de passe provisoire (affiché, copié, copie refusée) |
-| `UserBand` | `Sidebar.tsx` | bande haute d'un utilisateur |
+| `ProjectCards`, `useProjectDialogs` | `Projects.tsx` | cartes de projets ; créer, renommer, supprimer |
+| `Gauge`, `Welcome` | `Resources.tsx` | place : normale, presque pleine, pleine ; espace vide |
+| `VisitDialog` | `Accounts.tsx` | ouvrir ou rouvrir l'espace d'un compte |
+| `SpacePage` | `Space.tsx` | chargement, ouvert, dernière minute, fermé (raison), erreur, vide, recherche sans résultat |
 | `Login` | `Login.tsx` | page ou par-dessus l'app ; vide, en cours, refusé, trop d'essais, serveur injoignable |
 | `CharacterDialog` | `CharacterDialog.tsx` | nouveau, modification, avec ou sans portrait |
 | `FilmsProvider`, `useFilms` | `films.tsx` | films et file tenus à jour en direct ; chargement, erreur |

@@ -31,7 +31,7 @@ Si la session se termine pendant que tu travailles, la connexion s'affiche par-d
 
 ## Se repérer
 
-La barre de gauche est présente partout. Sur téléphone, elle est en bas.
+La barre de gauche est présente partout. Sur téléphone, elle est en bas. Voici celle de l'administrateur ; un utilisateur en voit moins : [Ce que voit un utilisateur](#ce-que-voit-un-utilisateur).
 
 | Élément | Rôle |
 |---|---|
@@ -371,7 +371,7 @@ Ouvre le menu **…** de la barre, puis **Compte**.
 - **Sessions ouvertes** : les appareils connectés. **Fermer** en déconnecte un, **Fermer les autres** ne garde que celui-ci.
 - **Certificat HTTPS** : sa date de fin. Il se renouvelle seul ; si cela échoue, une alerte s'affiche en haut de la page.
 
-**Se déconnecter** est dans le même menu. Les textes en cours et le projet choisi sont alors oubliés par le navigateur, dans tous les onglets. Les images et la file restent.
+**Se déconnecter** est dans le même menu. Les textes en cours et le projet choisi sont alors oubliés par le navigateur, dans tous les onglets. Les images et la file restent. Si un autre compte se connecte ensuite, tes réglages d'affichage sont effacés aussi.
 
 ### Comptes des autres personnes
 
@@ -380,13 +380,27 @@ Pour l'administrateur seulement, en bas de la page **Compte**.
 - **Créer un compte** : choisis un identifiant et écris ton propre mot de passe. Un mot de passe provisoire s'affiche **une seule fois** : copie-le ou note-le, puis donne-le de la main à la main. Il est valable 7 jours.
 - **Redonner un mot de passe** (menu **…** du compte) : s'il est perdu ou expiré. L'ancien ne marche plus et les sessions du compte se ferment.
 - **Désactiver** : la personne est déconnectée et ne peut plus entrer. Ses créations restent. **Réactiver** lui rend l'accès.
-- **Supprimer** : c'est définitif. Il faut retaper l'identifiant du compte et ton mot de passe. Ses créations restent.
+- **Supprimer** : c'est définitif. Il faut retaper l'identifiant du compte et ton mot de passe. Ses créations restent, sous **Comptes supprimés**.
+
+Chacun ne voit que ses créations, toi compris. Pour regarder celles d'un autre :
+
+1. Menu **…** du compte, **Voir l'espace**. Pour un compte supprimé, le bouton est dans la liste **Comptes supprimés**.
+2. Écris ton mot de passe. L'ouverture est notée.
+3. Tu as 15 minutes, en lecture seule. Le bandeau du haut dit chez qui tu es et le temps qui reste.
+4. **Quitter** ferme l'espace. Passé 15 minutes, il se ferme seul ; **Rouvrir** redemande ton mot de passe.
 
 ### Première connexion
 
 Connecte-toi avec l'identifiant et le mot de passe provisoire reçus. L'écran demande ensuite d'écrire le provisoire, puis deux fois ton nouveau mot de passe (12 caractères au moins).
 
-Pour l'instant, le compte d'un utilisateur n'ouvre que la page **Compte** : changer son mot de passe et fermer ses sessions. La création arrivera plus tard.
+### Ce que voit un utilisateur
+
+- **Ressources** : ses images importées, ses personnages, ses favoris et ses projets. Il peut importer, ranger, télécharger et supprimer. L'onglet **Projets** crée, renomme et supprime les siens ; une image importée dans un projet ouvert y est rangée.
+- **La jauge**, en haut : la place prise, sur 1 Go. Espace plein : supprimer des images pour en importer d'autres.
+- **Compte** : son mot de passe et ses sessions.
+- **Générer** et **Films** sont marqués « Bientôt » : il ne peut pas encore lancer de calcul.
+
+Il ne voit rien des autres comptes. L'administrateur peut ouvrir son espace en lecture seule ; la page d'accueil le dit.
 
 ## Sur téléphone
 

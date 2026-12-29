@@ -183,5 +183,5 @@ function MentionList({ x, y, found, active, insert, none, references }: {
   </div>;
 }
 
-export const Portrait = ({ character }: { character: Character }) => character.portrait
-  ? <img className="portrait" src={thumbUrl(character.portrait)} alt="" /> : <i className="portrait" aria-hidden>{character.name.slice(0, 1).toUpperCase()}</i>;
+export const Portrait = ({ character, space }: { character: Character; space?: string }) => character.portrait
+  ? <img className="portrait" src={thumbUrl(character.portrait, space)} alt="" /> : <i className="portrait" aria-hidden>{character.name.slice(0, 1).toUpperCase()}</i>;

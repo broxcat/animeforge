@@ -1,8 +1,9 @@
 /** Les comptes des utilisateurs, dans la page Compte de l'administrateur. */
-import { Copy, Check, Ellipsis, KeyRound, LoaderCircle, Trash2, TriangleAlert, UserRoundCheck, UserRoundPlus, UserRoundX } from "lucide-react";
+import { Copy, Check, Ellipsis, Eye, KeyRound, LoaderCircle, Trash2, TriangleAlert, UserRoundCheck, UserRoundPlus, UserRoundX } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { flushSync } from "react-dom";
-import { call, day, events, many, type ApiError, type Managed } from "../api";
+import { call, day, events, many, type ApiError, type Deleted, type Managed } from "../api";
+import { go } from "../router";
 import { useBase } from "../store";
 import { PasswordField, useWait } from "./Access";
 import { Confirm, cx, Dialog, Failure, Menu, Popover } from "./ui";
@@ -10,11 +11,12 @@ import { Confirm, cx, Dialog, Failure, Menu, Popover } from "./ui";
 const SHOWN = 10;
 const until = (at: number) => new Date(at * 1000).toLocaleString("fr-FR", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" });
 interface Given { account: Managed; temporary_password: string }
-type Doing = { what: "create" } | { what: "renew" | "disable" | "remove"; account: Managed } | { what: "given"; fresh: boolean; given: Given };
+type Doing = { what: "create" } | { what: "renew" | "disable" | "remove"; account: Managed } | { what: "visit"; uid: string; name: string } | { what: "given"; fresh: boolean; given: Given };
 
 export function Accounts({ admin }: { admin: string }) {
   const { attempt, notify } = useBase();
   const [accounts, setAccounts] = useState<Managed[]>();
+  const [deleted, setDeleted] = useState<Deleted[] | null>([]); // null : pas pu être lus
   const [problem, setProblem] = useState("");
   const [doing, setDoing] = useState<Doing>();
   const [enabling, setEnabling] = useState<string>();
@@ -25,8 +27,8 @@ export function Accounts({ admin }: { admin: string }) {
   const load = useCallback(async () => {
     const mine = ++serial.current;
     try {
-      const now = await call<Managed[]>("GET", "accounts");
-      if (mine === serial.current) { setAccounts(now); setProblem(""); }
+      const [now, old] = await Promise.all([call<Managed[]>("GET", "accounts"), call<Deleted[]>("GET", "accounts/deleted").catch(() => null)]);
+      if (mine === serial.current) { setAccounts(now); setDeleted(old); setProblem(""); }
     } catch (error) { if (mine === serial.current) setProblem((error as Error).message); }
   }, []);
   useEffect(() => {
@@ -69,12 +71,18 @@ export function Accounts({ admin }: { admin: string }) {
           {enabling === a.uid && <LoaderCircle size={16} className="spin" role="status" aria-label="Réactivation" />}
           <Popover className="icon-button" label={`Actions pour ${a.username}`} button={<Ellipsis size={18} aria-hidden />}>
             {(shut) => <Menu label={`Actions pour ${a.username}`} close={shut} items={[
+              { id: "visit", label: "Voir l'espace", note: "En lecture seule", icon: Eye, run: () => setDoing({ what: "visit", uid: a.uid, name: a.username }) },
               { id: "renew", label: "Redonner un mot de passe", icon: KeyRound, run: () => setDoing({ what: "renew", account: a }) },
               a.disabled ? { id: "enable", label: "Réactiver", icon: UserRoundCheck, run: () => enable(a) }
                 : { id: "disable", label: "Désactiver", icon: UserRoundX, run: () => setDoing({ what: "disable", account: a }) },
               { id: "remove", label: "Supprimer", icon: Trash2, danger: true, run: () => setDoing({ what: "remove", account: a }) }]} />}
           </Popover></li>)}</ul>}
         {accounts.length > shown!.length && <button type="button" className="button" onClick={showAll}>Afficher {accounts.length - SHOWN > 1 ? `les ${many(accounts.length - SHOWN, "autre")}` : "le dernier"}</button>}
+        {deleted === null ? <p className="form-error" role="alert">Les comptes supprimés n'ont pas pu être lus. Recharge la page pour réessayer.</p>
+          : deleted.length > 0 && <div className="deleted-accounts"><h3>Comptes supprimés ({deleted.length})</h3><p className="muted">Ils ne peuvent plus se connecter. Leurs créations sont gardées.</p>
+            <ul className="sessions">{deleted.map((d) => <li key={d.uid}><i className="portrait" aria-hidden><UserRoundX size={15} /></i>
+              <div><b>{d.username}</b><small>{many(d.count, "élément")}{d.username === "compte supprimé" && ` · ${d.uid}`}</small></div>
+              <button type="button" className="button small" aria-label={`Voir l'espace de ${d.username}`} onClick={() => setDoing({ what: "visit", uid: d.uid, name: d.username })}><Eye size={14} aria-hidden />Voir l'espace</button></li>)}</ul></div>}
       </>}
 
     {doing?.what === "create" && <Guarded title="Créer un compte" action="Créer le compte" admin={admin} onClose={close} gone={gone} unsure={load}
@@ -82,11 +90,12 @@ export function Accounts({ admin }: { admin: string }) {
       field={{ label: "Identifiant du nouveau compte", hint: "3 à 32 signes : lettres sans accent, chiffres, points, tirets ou soulignés.",
         check: (name) => name ? undefined : "Écris un identifiant." }}
       send={(password, username) => call<Given>("POST", "accounts", { username, password }, 30_000)} done={given(true)} />}
+    {doing?.what === "visit" && <VisitDialog uid={doing.uid} name={doing.name} admin={admin} onClose={close} gone={gone} done={() => go(`/espace/${doing.uid}`)} />}
     {doing?.what === "renew" && <Guarded title="Redonner un mot de passe" action="Redonner un mot de passe" admin={admin} onClose={close} gone={gone} unsure={load}
       text={<><b>{doing.account.username}</b> recevra un nouveau mot de passe provisoire. L'ancien ne marchera plus et ses sessions ouvertes seront fermées.{doing.account.disabled && " Le compte restera désactivé."}</>}
       send={(password) => call<Given>("POST", `accounts/${doing.account.uid}/password`, { password }, 30_000)} done={given(false)} />}
     {doing?.what === "remove" && <Guarded title="Supprimer ce compte ?" action="Supprimer définitivement" danger admin={admin} onClose={close} gone={gone} unsure={load}
-      text={<><b>{doing.account.username}</b> ne pourra plus se connecter et ses sessions seront fermées. C'est définitif. Ses créations restent.</>}
+      text={<><b>{doing.account.username}</b> ne pourra plus se connecter et ses sessions seront fermées. C'est définitif. Ses créations restent : tu les verras sous « Comptes supprimés ».</>}
       field={{ label: "Retape l'identifiant du compte", check: (name) => name.toLowerCase() === doing.account.username.toLowerCase() ? undefined : `Écris exactement : ${doing.account.username}` }}
       send={(password, confirm) => call("DELETE", `accounts/${doing.account.uid}`, { password, confirm }, 30_000)}
       done={async () => { await load(); close(); notify(`Compte ${doing.account.username} supprimé.`); }} />}
@@ -95,6 +104,13 @@ export function Accounts({ admin }: { admin: string }) {
       onConfirm={() => change(doing.account, "disable")} />}
     {doing?.what === "given" && <GivenDialog {...doing} onClose={close} />}
   </section>;
+}
+
+/** Ouvrir l'espace d'un compte. Sert aussi à le rouvrir, une fois les 15 minutes passées. */
+export function VisitDialog({ uid, name, ...rest }: { uid: string; name: string; admin: string; onClose: () => void; gone: () => unknown; done: () => unknown }) {
+  return <Guarded {...rest} title="Voir l'espace" action="Voir l'espace" unsure={() => {}}
+    text={<>Tu verras les projets, les images et les personnages de <b>{name}</b> pendant 15 minutes, sans rien pouvoir changer. Cette ouverture est notée.</>}
+    send={(password) => call("POST", `accounts/${uid}/space`, { password }, 30_000)} />;
 }
 
 /** L'état se lit : la couleur ne fait que l'appuyer. */

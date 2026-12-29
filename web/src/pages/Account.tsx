@@ -15,7 +15,7 @@ function ago(at: number) {
   return minutes < 2 ? "active à l'instant" : minutes < 60 ? `active il y a ${minutes} min` : minutes < 24 * 60 ? `active il y a ${Math.floor(minutes / 60)} h` : `active le ${moment(at)}`;
 }
 
-/** `admin` choisit seulement ce qui est montré. Un utilisateur n'a ni flux direct, ni certificat à surveiller, ni comptes à gérer. */
+/** `admin` choisit seulement ce qui est montré. Un utilisateur n'a ni certificat à surveiller, ni comptes à gérer. */
 export function Account({ admin }: { admin: boolean }) {
   const { certificate: live } = useBase();
   const [data, setData] = useState<Data>();
@@ -27,11 +27,10 @@ export function Account({ admin }: { admin: boolean }) {
   useEffect(() => {
     load();
     const back = () => { if (document.visibilityState === "visible") load(); };
-    const again = admin ? "reconnected" : "verified"; // sans flux direct : relire après une nouvelle connexion
-    events.addEventListener(again, load);
+    events.addEventListener("reconnected", load);
     document.addEventListener("visibilitychange", back);
-    return () => { events.removeEventListener(again, load); document.removeEventListener("visibilitychange", back); };
-  }, [load, admin]);
+    return () => { events.removeEventListener("reconnected", load); document.removeEventListener("visibilitychange", back); };
+  }, [load]);
 
   if (!data) return <main className="account">{problem ? <Failure text={problem} retry={load} />
     : <div className="alone"><LoaderCircle size={24} className="spin" role="status" aria-label="Chargement" /></div>}</main>;
@@ -39,7 +38,7 @@ export function Account({ admin }: { admin: boolean }) {
   return <main className="account">
     <header><i className="portrait" aria-hidden>{data.username.slice(0, 1).toUpperCase()}</i>
       <div><h1>{data.username}</h1><p className="muted">Mot de passe changé le {day(data.password_changed)}</p></div></header>
-    {!admin && <p className="account-note muted">Pour l'instant, ton compte n'ouvre que cette page. La création d'images et de films arrivera plus tard.</p>}
+    {!admin && <p className="account-note muted">La création d'images et de films arrive bientôt pour ton compte. Tes images importées et tes personnages sont dans Ressources.</p>}
     <div className="account-columns">
       <div>
         <PasswordCard username={data.username} changed={load} />

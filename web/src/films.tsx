@@ -6,7 +6,7 @@ import { useStore } from "./store";
 
 const NO_QUEUE: QueueState = { paused: false, waiting: null, error: null, holding: null, entries: [] };
 /** Nom d'une demande. Celui d'images est le début de leur texte : le serveur peut couper au milieu d'un personnage cité. */
-export const entryName = (e: QueueEntry) => e.kind === "film" ? e.name : `${plain(e.name).replace(/@\[([^\]]*)(\].*)?$/, "$1").trim()}${e.name.length >= 80 ? "…" : ""}`;
+export const entryName = (e: QueueEntry) => e.mine === false || e.name === undefined ? "Demande d'un autre compte" : e.kind === "film" ? e.name : `${plain(e.name).replace(/@\[([^\]]*)(\].*)?$/, "$1").trim()}${e.name.length >= 80 ? "…" : ""}`;
 /** Demande dont l'étape commencée passe avant l'entrée `at`, pourtant placée plus haut. */
 export function heldBy(queue: QueueState, at: number) {
   const held = queue.entries.findIndex((e) => e.id === queue.holding?.id);

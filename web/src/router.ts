@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 
-export type Path = "/" | "/generer" | "/canvas" | "/films" | `/films/${string}` | "/ressources" | "/compte";
+export type Path = "/" | "/generer" | "/canvas" | "/films" | `/films/${string}` | "/ressources" | "/compte" | `/espace/${string}`;
 const listen = (update: () => void) => {
   window.addEventListener("popstate", update);
   return () => window.removeEventListener("popstate", update);

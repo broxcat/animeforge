@@ -61,18 +61,18 @@ export function Queue({ heading = true }: { heading?: boolean }) {
         const Icon = e.kind === "film" ? Clapperboard : ImageIcon;
         return <li key={e.id} data-entry={e.id} className={cx(e.running && "running", e.paused && "paused")}>
           <i className="queue-icon" aria-hidden>{e.running ? <LoaderCircle size={17} className="spin" /> : e.paused ? <Pause size={17} /> : <Icon size={17} />}</i>
-          <div>{film ? <a href={`/films/${film.id}`} onClick={(ev) => { if (ev.ctrlKey || ev.metaKey) return; ev.preventDefault(); document.querySelector<HTMLDialogElement>("dialog.dialog[open]")?.dispatchEvent(new Event("cancel", { cancelable: true })); go(`/films/${film.id}`); }}>{name}</a> : <b>{e.kind === "images" ? `Images : ${name}` : name}</b>}
+          <div>{film ? <a href={`/films/${film.id}`} onClick={(ev) => { if (ev.ctrlKey || ev.metaKey) return; ev.preventDefault(); document.querySelector<HTMLDialogElement>("dialog.dialog[open]")?.dispatchEvent(new Event("cancel", { cancelable: true })); go(`/films/${film.id}`); }}>{name}</a> : <b>{e.kind === "images" && e.mine !== false ? `Images : ${name}` : name}</b>}
             <small>{[film ? label({ ...film, paused: e.paused }).text : e.running ? "En cours" : "En file", live && stepOf(live), e.estimate > 0 && about(e.estimate)].filter(Boolean).join(" · ")}</small>
             {held && <small className="queue-held">Commence quand l'étape en cours de « {entryName(held.entry)} » finit, dans {about(held.seconds)}</small>}</div>
           <span className="queue-actions">
             <button type="button" className="icon-button" data-step={-1} aria-label={`Monter : ${name}`} title="Monter" disabled={busy || i === 0} onClick={() => move(i, -1)}><ArrowUp size={16} /></button>
             <button type="button" className="icon-button" data-step={1} aria-label={`Descendre : ${name}`} title="Descendre" disabled={busy || i === entries.length - 1} onClick={() => move(i, 1)}><ArrowDown size={16} /></button>
             {film ? <button type="button" className="icon-button" aria-label={`${e.paused ? "Reprendre" : "Mettre en pause"} : ${name}`} title={e.paused ? "Reprendre" : "Mettre en pause"} onClick={() => actions.pause(film, !e.paused)}>{e.paused ? <Play size={16} /> : <Pause size={16} />}</button> : <i aria-hidden />}
-            <button type="button" className="icon-button" aria-label={`Annuler : ${name}`} title="Annuler" onClick={() => setCancelling(e)}><X size={16} /></button>
+            {e.mine === false ? <i aria-hidden /> : <button type="button" className="icon-button" aria-label={`Annuler : ${name}`} title="Annuler" onClick={() => setCancelling(e)}><X size={16} /></button>}
           </span></li>;
       })}</ol>
       <p className="queue-help">Un nouvel ordre vaut à la fin de l'étape en cours. Une pause laisse finir le calcul en cours : plusieurs minutes pour une vidéo. Les temps sont des estimations.</p></>}
-    {cancelling && <CancelDialog entry={cancelling} onClose={() => setCancelling(undefined)} onConfirm={() => cancelling.film ? actions.cancel(cancelling.film) : cancelImages(cancelling.batch!)} />}
+    {cancelling && <CancelDialog entry={{ kind: cancelling.kind, name: entryName(cancelling) }} onClose={() => setCancelling(undefined)} onConfirm={() => cancelling.film ? actions.cancel(cancelling.film) : cancelImages(cancelling.batch!)} />}
   </section>;
 }
 

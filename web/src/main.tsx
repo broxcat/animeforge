@@ -3,7 +3,7 @@ import { StrictMode, useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { call, emit, events, type ApiError, type Session } from "./api";
 import { CleanupNotice } from "./components/Cleanup";
-import { Sidebar, UserBand } from "./components/Sidebar";
+import { Sidebar } from "./components/Sidebar";
 import { CertificateNotice, Failure, Messages } from "./components/ui";
 import { Canvas } from "./lots/Canvas";
 import { FilmsProvider } from "./films";
@@ -14,9 +14,10 @@ import { Generate } from "./pages/Generate";
 import { Home } from "./pages/Home";
 import { Login, LoginOver } from "./pages/Login";
 import { Resources } from "./pages/Resources";
+import { closeSpace, SpacePage } from "./pages/Space";
 import { FirstPassword } from "./pages/FirstPassword";
 import { usePath } from "./router";
-import { forget, forgetTab, isSignOut, keepOwner, owner, StoreProvider, UserProvider } from "./store";
+import { forget, forgetTab, isGone, keepOwner, owner, QuietProvider, StoreProvider } from "./store";
 import "./styles/variables.css";
 import "./styles/app.css";
 
@@ -42,8 +43,9 @@ function App() {
   const check = useCallback(() => checking.current ??= (async () => {
     try {
       const now = await call<Session>("GET", "session", undefined, 15_000);
+      if (!now.uid) throw new Error("Le serveur et la page n'ont pas la même version. Redémarre le service, puis recharge la page."); // sans uid, deux comptes seraient confondus
       keepOwner(now);
-      if (known.current && known.current.username !== now.username) { leave(); return true; }
+      if (known.current && known.current.uid !== now.uid) { leave(); return true; }
       known.current = now;
       if (location.pathname === "/connexion") history.replaceState(null, "", "/");
       setSession(now); setLapsed(false); setProblem("");
@@ -67,7 +69,7 @@ function App() {
 
   useEffect(() => {
     retry();
-    const other = (e: StorageEvent) => { if (isSignOut(e) && known.current) { forgetTab(); leave(); } };
+    const other = (e: StorageEvent) => { if (known.current && isGone(e, known.current.uid)) { forgetTab(); leave(); } };
     events.addEventListener("signed-out", retry);
     addEventListener("storage", other);
     return () => { events.removeEventListener("signed-out", retry); removeEventListener("storage", other); };
@@ -80,11 +82,13 @@ function App() {
     return () => removeEventListener("focus", retry);
   }, [out, choosing, retry]);
   const user = !!session && !choosing && !session.admin;
-  useEffect(() => { // un utilisateur n'a que sa page Compte, quelle que soit l'adresse
-    if (user && path !== "/compte") { history.replaceState(null, "", "/compte"); dispatchEvent(new PopStateEvent("popstate")); }
+  useEffect(() => { // un utilisateur n'a que Ressources et Compte, quelle que soit l'adresse
+    if (user && path !== "/compte" && path !== "/ressources") { history.replaceState(null, "", "/ressources"); dispatchEvent(new PopStateEvent("popstate")); }
   }, [user, path]);
+  const visited = path.startsWith("/espace/") ? path.slice(8) : "";
+  useEffect(() => { if (visited) return () => closeSpace(visited); }, [visited]); // « Précédent » ferme l'espace, comme « Quitter »
   useEffect(() => {
-    const title = TITLES[user ? "/compte" : path.startsWith("/films/") ? "/films" : path];
+    const title = path.startsWith("/espace/") ? "Espace d'un compte" : TITLES[path.startsWith("/films/") ? "/films" : path];
     document.title = title && session && !choosing && !lapsed ? `${title} · AnimeForge` : "AnimeForge";
   }, [path, session, user, choosing, lapsed]);
 
@@ -93,15 +97,16 @@ function App() {
   if (!session) return <Login ended={!!owner()} username={owner() ?? ""} onDone={entered} />;
   if (choosing) return <FirstPassword username={session.username} onDone={entered} onSignedOut={signedOut} />;
   const over = lapsed && <LoginOver username={session.username} remember={session.remember} note="Reconnecte-toi : tout est resté en place." onDone={entered} />;
-  if (user) return <>
-    <UserProvider lapsed={lapsed} onSignedOut={signedOut}><div className="app user"><UserBand /><Account admin={false} /><Messages /></div></UserProvider>
+  if (visited && !user) return <>
+    <QuietProvider lapsed={lapsed} onSignedOut={signedOut}><SpacePage key={visited} uid={visited} admin={session.username} /><Messages /></QuietProvider>
     {over}
   </>;
-  const page = path === "/films" ? <Films /> : path.startsWith("/films/") ? <FilmPage key={path} id={path.slice(7)} /> : path === "/generer" ? <Generate /> : path === "/ressources" ? <Resources /> : path === "/canvas" ? <Canvas /> : path === "/compte" ? <Account admin /> : <Home />;
+  const page = user ? path === "/compte" ? <Account admin={false} /> : <Resources /> : path === "/films" ? <Films /> : path.startsWith("/films/") ? <FilmPage key={path} id={path.slice(7)} /> : path === "/generer" ? <Generate /> : path === "/ressources" ? <Resources /> : path === "/canvas" ? <Canvas /> : path === "/compte" ? <Account admin /> : <Home />;
   return <>
-    <StoreProvider lapsed={lapsed} onSignedOut={signedOut} loading={<main className="alone"><Wait /></main>}
+    <StoreProvider session={session} lapsed={lapsed} onSignedOut={signedOut} loading={<main className="alone"><Wait /></main>}
       failed={(text, again) => <main className="alone"><Failure text={text} retry={again} /></main>}>
-      <FilmsProvider><div className="app"><Sidebar /><CertificateNotice /><CleanupNotice />{page}<Messages /></div></FilmsProvider>
+      {user ? <div className="app"><Sidebar />{page}<Messages /></div>
+        : <FilmsProvider><div className="app"><Sidebar /><CertificateNotice /><CleanupNotice />{page}<Messages /></div></FilmsProvider>}
     </StoreProvider>
     {over}
   </>;

@@ -9,7 +9,7 @@ import { useBase, useStore } from "../store";
 export const cx = (...names: (string | false | null | undefined)[]) => names.filter(Boolean).join(" ");
 /** Défilement doux, sauf si le système demande moins de mouvement. */
 export const smooth = (): ScrollBehavior => matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
-export const Soon = () => <span className="soon">À venir</span>;
+export const Soon = ({ text = "À venir" }: { text?: string }) => <span className="soon">{text}</span>;
 
 /** Bouton qui ouvre un panneau flottant, au-dessus ou au-dessous selon la place. */
 export function Popover({ button, label, className, children, width = "md", side, disabled, title }: {
@@ -207,7 +207,7 @@ export function Messages() {
 export function Segmented<T extends string>({ value, options, onChange, label, className }: {
   value: T; options: { id: T; label: string; icon?: LucideIcon }[]; onChange: (v: T) => void; label: string; className?: string;
 }) {
-  return <div className={cx("segmented", className)} role="group" aria-label={label}>
+  return <div className={cx("segmented", className)} role="group" aria-label={label} onFocus={reveal}>
     {options.map((o) => <button key={o.id} type="button" aria-pressed={o.id === value} onClick={() => onChange(o.id)}>
       {o.icon && <o.icon size={15} aria-hidden />}<span>{o.label}</span></button>)}
   </div>;
