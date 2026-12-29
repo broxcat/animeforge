@@ -22,12 +22,12 @@ def leave(page):
     expect(page.get_by_role("button", name="Se connecter")).to_be_visible()
 
 
-def expire(site, c):
-    """Ferme la session de cette page depuis un autre appareil, comme sur la page Compte."""
+def expire(site, c, owner=None):
+    """Ferme la session de cette page depuis un autre appareil, comme sur la page Compte. `owner` : cookie d'une autre session du même compte."""
     cookie = next(k["value"] for k in c.context.cookies() if k["name"] == COOKIE)
     listed = json.loads(site.ask("GET", "/api/account", Cookie=f"{COOKIE}={cookie}")[2])["sessions"]
     mine = next(s["id"] for s in listed if s["current"])
-    assert site.ask("DELETE", f"/api/account/sessions/{mine}", Cookie=site.token())[0] == 200
+    assert site.ask("DELETE", f"/api/account/sessions/{mine}", Cookie=owner or site.token())[0] == 200
 
 
 def test_connexion_au_clavier(site, open_page):
@@ -248,16 +248,16 @@ def test_session_perdue_a_l_envoi(alone, open_page):
 
 @pytest.mark.parametrize("slow", [False, True])
 def test_autre_compte_ne_voit_pas_les_brouillons(alone, open_page, slow):
-    from animeforge.accounts import Accounts
+    """Un vrai autre compte entre dans la page dont la session vient de finir. (Renommé, un compte reste le même : il garde ses brouillons.)"""
+    from comptes import SECRET, Admin
+    Admin(alone).user("quelqu-un")
     c = open_page(alone)
     c.go("/generer", project="vide", prompt="PRIVE-brouillon")
-    Accounts(alone.folder / "acces").rename("quelqu-un")
-    expire_all = alone.session(username="quelqu-un")[1]["Set-Cookie"].split(";")[0]
-    assert alone.ask("POST", "/api/account/sessions/close-others", Cookie=expire_all)[0] == 200
+    expire(alone, c)
     expect(c.page.get_by_role("button", name="Se connecter")).to_be_visible(timeout=15_000)
     if slow:  # connexion lente : le brouillon ne doit pas non plus passer au nouveau compte
         c.page.route("**/api/session", lambda r: (time.sleep(3), r.continue_()) if r.request.method == "POST" else r.continue_())
-    c.sign(username="quelqu-un")
+    c.sign(SECRET, "quelqu-un")
     c.until("() => localStorage.getItem('animeforge.account') === 'quelqu-un'")
     assert "PRIVE-brouillon" not in c.page.evaluate(STORED)
     c.page.wait_for_timeout(1500)  # rien ne le réécrit ensuite

@@ -148,7 +148,7 @@ def test_range(ready):
     code, headers, whole = f.file(take)
     size = len(whole)
     assert code == 200 and headers["Accept-Ranges"] == "bytes" and headers["Content-Type"] == "video/mp4"
-    assert "no-cache" in headers["Cache-Control"] and "private" in headers["Cache-Control"]
+    assert headers.get_all("Cache-Control") == ["no-store"], "un navigateur partagé garderait les images du compte précédent"
     for asked, first, last in (("0-0", 0, 0), ("0-99", 0, 99), (f"{size - 10}-", size - 10, size - 1), ("-10", size - 10, size - 1), (f"5-{size * 9}", 5, size - 1)):
         code, headers, part = f.file(take, Range=f"bytes={asked}")
         assert code == 206 and headers["Content-Range"] == f"bytes {first}-{last}/{size}" and part == whole[first:last + 1], (asked, code)

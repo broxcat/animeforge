@@ -1,13 +1,34 @@
 """Outils des essais de comptes (AF-36) : actions de l'administrateur, utilisateurs d'essai, lecture de la base d'accès."""
 
+import io
 import json
+import re
 import sqlite3
 from contextlib import closing
+from urllib.parse import quote
 
 from instance import PASSWORD
 
 SECRET = "la phrase du second compte"  # mot de passe définitif des utilisateurs d'essai
 ADMIN = "127.0.0.200"  # l'administrateur agit d'ici : ses échecs et ceux des autres ne se mêlent pas
+
+# Recopiée du contrat d'AF-37, jamais du code : une route ouverte en trop doit se voir.
+FOR_USERS = {("GET", "/api/session"), ("DELETE", "/api/session"), ("GET", "/api/account"), ("POST", "/api/account/password"),
+             ("DELETE", "/api/account/sessions/{}"), ("POST", "/api/account/sessions/close-others"), ("GET", "/api/studio"), ("GET", "/api/events"),
+             ("GET", "/api/projects"), ("POST", "/api/projects"), ("GET", "/api/projects/{}"), ("PATCH", "/api/projects/{}"), ("DELETE", "/api/projects/{}"),
+             ("GET", "/api/media"), ("POST", "/api/imports"), ("POST", "/api/media/move"), ("POST", "/api/media/delete"), ("POST", "/api/media/downloads"),
+             ("GET", "/api/media/archive/{}"), ("GET", "/api/media/{}"), ("PATCH", "/api/media/{}"), ("GET", "/api/media/{}/file"), ("GET", "/api/media/{}/thumb"),
+             ("GET", "/api/characters"), ("POST", "/api/characters"), ("PUT", "/api/characters/{}"), ("DELETE", "/api/characters/{}")}
+
+
+def model(path: str) -> str:
+    """Le modèle d'une route, sans le nom de ses paramètres."""
+    return re.sub(r"\{[^}]+\}", "{}", path)
+
+
+def permitted(method: str, path: str) -> bool:
+    """Cette adresse, avec de vrais identifiants, est-elle ouverte à un utilisateur ?"""
+    return any(method == m and re.fullmatch(p.replace("{}", "[^/]+"), path) for m, p in FOR_USERS | {("POST", "/api/session")})
 
 
 class Admin:
@@ -65,3 +86,68 @@ def access(site, query, *args):
 
 def alive(site, cookie, **options) -> int:
     return site.ask("GET", "/api/session", Cookie=cookie, **options)[0]
+
+
+def picture(shade: int = 0, size=(320, 180), noise: int = 0) -> bytes:
+    """Un PNG propre à cette nuance ; `noise` : octets de bruit, pour un fichier lourd."""
+    import os
+
+    from PIL import Image
+    if noise:
+        side = int((noise / 3) ** .5)
+        image = Image.frombytes("RGB", (side, side), os.urandom(side * side * 3))
+    else:
+        image = Image.new("RGB", size, (shade * 37 % 256, shade * 91 % 256, shade * 53 % 256))
+    out = io.BytesIO()
+    image.save(out, "PNG", compress_level=1)
+    return out.getvalue()
+
+
+class Person:
+    """Un compte connecté, administrateur ou non, et ce qu'il demande."""
+
+    def __init__(self, site, name, uid, cookie, source):
+        self.site, self.name, self.uid, self.cookie, self.source = site, name, uid, cookie, source
+
+    def raw(self, method, path, body=None, **headers):
+        return self.site.ask(method, path, body, **{"source": self.source, "Cookie": self.cookie, **headers})
+
+    def call(self, method, path, body=None, **headers):
+        code, _, data = self.raw(method, path, body, **headers)
+        return code, json.loads(data)
+
+    def ok(self, method, path, body=None):
+        code, data = self.call(method, path, body)
+        assert code in (200, 201), (self.name, method, path, code, data)
+        return data
+
+    def send(self, data: bytes, title="image.png", project=None):
+        """Importe un fichier. Sans projet : celui par défaut du compte."""
+        where = f"&project={project}" if project else ""
+        return self.call("POST", f"/api/imports?name={quote(title)}{where}", data, **{"Content-Type": "image/png"})
+
+    def add(self, *args, **options) -> dict:
+        code, item = self.send(*args, **options)
+        assert code == 201, (self.name, code, item)
+        return item
+
+    def all_media(self, query="") -> list[str]:
+        """Tous ses médias, page après page."""
+        found, after = [], ""
+        while True:
+            page = self.ok("GET", f"/api/media?limit=200{query}{after}")
+            found += [m["id"] for m in page["items"]]
+            if not page["next"]:
+                return found
+            after = f"&after={page['next']}"
+
+
+def people(site, *names) -> list[Person]:
+    """L'administrateur, puis un utilisateur par nom, chacun depuis son adresse."""
+    admin = Admin(site)
+    master = access(site, "SELECT uid FROM accounts WHERE role = 'admin'")[0][0]
+    found = [Person(site, "essayeur", master, admin.cookie, ADMIN)]
+    for i, name in enumerate(names):
+        source = f"127.0.0.{210 + i}"
+        found.append(Person(site, name, *admin.user(name, source), source))
+    return found

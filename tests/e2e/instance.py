@@ -25,9 +25,13 @@ DOSSIER/chaleur : point chaud lu par la vraie protection thermique (50 °C sans 
 tient la place de ComfyUI et peut être tué ; DOSSIER/coupes.txt le note. La pause vient après 2 s au lieu de 30,
 la reprise après 3 s de suite sous 70 °C au lieu de 30 (`ANIMEFORGE_E2E_COOL`, en secondes).
 DOSSIER/horloge contient des secondes ajoutées à l'heure du serveur : durées des sessions et des attentes.
+DOSSIER/ecoule contient des secondes ajoutées à son horloge monotone (`Clock`) : temps passé, sans que l'heure du système change.
 DOSSIER/requetes.txt note chaque demande reçue sous /api : « méthode adresse code », dans l'ordre d'arrivée des réponses.
 DOSSIER/mort : le prochain démarrage se tue (SIGKILL) à cette étape d'une suppression automatique, une seule fois :
     journal (avant l'enregistrement)   ligne (ligne partie, fichiers là)   fichier (un sur deux)   fin (fichiers partis)
+DOSSIER/maison : le HOME du serveur, où vont les sauvegardes faites avant une migration.
+ANIMEFORGE_E2E_OUVERT : les routes de calcul sont ouvertes aux utilisateurs, pour éprouver le second verrou.
+ANIMEFORGE_E2E_DECODE : secondes d'attente d'un import quand deux images se décodent déjà, 30 en vrai.
 ANIMEFORGE_E2E_CLEANUP : secondes entre deux passages de la suppression automatique, 60 en vrai.
 DOSSIER/device imite les compteurs de VRAM : la vraie carte n'est jamais lue.
 """
@@ -96,6 +100,10 @@ def settings(folder: Path, **more):
     from animeforge.config import Settings
     if "busy_retry" in Settings.__dataclass_fields__:  # carte prise : nouvel essai toutes les 30 s en vrai
         more["busy_retry"] = float(os.environ.get("ANIMEFORGE_E2E_RETRY", 1))
+    if "backup_dir" in Settings.__dataclass_fields__:  # même lancé à la main, jamais dans le vrai ~/sauvegardes
+        more["backup_dir"] = folder / "maison/sauvegardes"
+    if "decode_wait" in Settings.__dataclass_fields__ and "ANIMEFORGE_E2E_DECODE" in os.environ:  # 30 s en vrai
+        more["decode_wait"] = float(os.environ["ANIMEFORGE_E2E_DECODE"])
     return Settings(**more, projects_dir=folder / "projets", gpu_lock=folder / "gpu.lock",
                     config_dir=folder / "acces", comfy_url="http://127.0.0.1:9",
                     idle_seconds=float(os.environ.get("ANIMEFORGE_E2E_IDLE", 300)))
@@ -130,6 +138,17 @@ def shift_clock(folder: Path):
                 shift = 0.0
         return real() + shift
     time.time = now
+
+
+def shift_elapsed(folder: Path):
+    """Ajoute à Clock.monotonic() les secondes de DOSSIER/ecoule. Ne touche pas à time.monotonic, dont dépendent les fils."""
+    from animeforge.cleanup import Clock
+    real = Clock.monotonic
+
+    def monotonic(self):
+        path = folder / "ecoule"
+        return real(self) + (float(path.read_text()) if path.exists() else 0)
+    Clock.monotonic = monotonic
 
 
 def trust(home: Path, authority: Path):
@@ -190,22 +209,27 @@ class Journal:
         await self.app(scope, receive, noted if scope["type"] == "http" else send)
 
 
-def serve(config, engines, device: Path, port: int):
-    """Comme `animeforge serve` (cli.serve_web), avec un moteur piloté."""
-    import asyncio
-    import logging
+def serve(config, engines, device: Path, port: int, listen=None) -> int:
+    """Le vrai `cli.serve_web`, migration comprise ; seuls changent le moteur, la carte lue et le rythme du certificat.
+    `listen` remplace l'écoute : pour n'essayer que ce qui la précède."""
+    from animeforge import api, cli, server
+    build, run = api.create_app, server.run
 
-    from animeforge import server
-    from animeforge.accounts import Accounts
-    from animeforge.api import create_app
-    from animeforge.certs import Certificates
-    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s %(message)s")
-    certificates = Certificates(config.tls_dir, config.address, config.name)
-    certificates.renew_if_due()
-    app = create_app(config, engines, Accounts(config.config_dir), device=device, certificates=certificates)
-    app.add_middleware(Journal, path=device.parent / "requetes.txt")
-    asyncio.run(server.run(app, certificates, "0.0.0.0", port, port - 363, config.names,
-                           interval=float(os.environ.get("ANIMEFORGE_E2E_RENEW", 86400))))
+    def create_app(settings, _, accounts, **options):
+        app = build(settings, engines, accounts, device=device, **options)
+        app.add_middleware(Journal, path=device.parent / "requetes.txt")
+        return app
+    api.create_app = create_app
+    server.run = listen or (lambda *args: run(*args, interval=float(os.environ.get("ANIMEFORGE_E2E_RENEW", 86400))))
+    args = argparse.Namespace(simulate=False, simulate_seconds=0, host="0.0.0.0", https_port=port, http_port=port - 363)
+    return cli.serve_web(config, args)
+
+
+def open_routes():
+    """ANIMEFORGE_E2E_OUVERT : la liste fermée des utilisateurs laisse passer les calculs. Le second verrou doit suffire."""
+    from animeforge import auth
+    auth.USER_ROUTES = (*auth.USER_ROUTES, ("POST", "/api/creations"), ("POST", "/api/films"), ("POST", "/api/films/.*"),
+                        ("POST", "/api/media/[0-9a-z-]+/redo"), ("POST", "/api/media/[0-9a-z-]+/retry"), ("POST", "/api/takes/.*"))
 
 
 @contextmanager
@@ -520,7 +544,10 @@ def reclaimer(folder: Path):
 class Instance:
     """Lance et arrête le serveur d'essai dans son propre processus."""
 
-    def __init__(self, folder: Path, port: int = 8743, static: Path | None = None, empty: bool = False, tls: Path | None = None):
+    def __init__(self, folder: Path, port: int = 8743, static: Path | None = None, empty: bool = False, tls: Path | None = None,
+                 source: Path | None = None):
+        """`source` : dossier `src` d'une autre version du code, employée à la place de celle du dépôt."""
+        self.source = source
         self.folder, self.port, self.http_port, self.url = folder, port, port - 363, f"https://{HOST}:{port}"
         self.command = [sys.executable, str(Path(__file__).resolve()), str(folder), "--port", str(port)]
         self.command += ["--static", str(static)] if static else []
@@ -545,8 +572,12 @@ class Instance:
         self.folder.mkdir(parents=True, exist_ok=True)
         with open(self.folder / "calculs.jsonl", "a") as journal:
             journal.write('{"event": "boot"}\n')
+        # HOME jetable : le serveur garde des sauvegardes sous ~/sauvegardes, jamais dans le vrai dossier personnel.
+        (self.folder / "maison").mkdir(exist_ok=True)
+        env = {**os.environ, "HOME": str(self.folder / "maison")} | ({"PYTHONPATH": str(self.source)} if self.source else {})
+        env.pop("ANIMEFORGE_BACKUPS", None)
         with open(self.folder / "serveur.txt", "a") as log:
-            self.process = subprocess.Popen(self.command, stdout=log, stderr=subprocess.STDOUT)
+            self.process = subprocess.Popen(self.command, stdout=log, stderr=subprocess.STDOUT, env=env)
         for _ in range(600):
             if self.process.poll() is not None:
                 raise RuntimeError((self.folder / "serveur.txt").read_text()[-2000:])
@@ -625,6 +656,11 @@ class Instance:
         (self.folder / "horloge").write_text(str(seconds))
         time.sleep(.15)
 
+    def elapse(self, seconds: float):
+        """Fait passer du temps sans changer l'heure du système."""
+        (self.folder / "ecoule.part").write_text(str(seconds))
+        (self.folder / "ecoule.part").rename(self.folder / "ecoule")
+
     def received(self, text: str = "") -> list[str]:
         """Les demandes reçues par le serveur dont la ligne contient ce texte."""
         path = self.inside / "requetes.txt"
@@ -688,6 +724,7 @@ def main():
     from animeforge import api, studio
     from animeforge.vram import read_vram
     studio.read_vram = lambda: read_vram(folder / "device")  # la phrase d'attente donne la place libre
+    shift_elapsed(folder)
     config = settings(folder)
     if not config.projects_dir.exists():
         if args.tls:
@@ -702,7 +739,9 @@ def main():
     die_in_montage(folder)
     if args.static:
         api.STATIC = args.static.resolve()
-    serve(config, engines(folder), folder / "device", args.port)
+    if os.environ.get("ANIMEFORGE_E2E_OUVERT"):
+        open_routes()
+    raise SystemExit(serve(config, engines(folder), folder / "device", args.port))
 
 
 if __name__ == "__main__":

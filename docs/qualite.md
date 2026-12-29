@@ -8,7 +8,7 @@ Jamais sur les services, les projets, le compte ni les certificats de Lucas. Mot
 
 ```
 E=$(mktemp -d)
-export ANIMEFORGE_PROJECTS=$E/projets ANIMEFORGE_GPU_LOCK=$E/gpu.lock ANIMEFORGE_CONFIG_DIR=$E/acces
+export ANIMEFORGE_PROJECTS=$E/projets ANIMEFORGE_GPU_LOCK=$E/gpu.lock ANIMEFORGE_CONFIG_DIR=$E/acces ANIMEFORGE_BACKUPS=$E/sauvegardes
 .venv/bin/animeforge account create        # identifiant et mot de passe d'essai, dans un terminal
 .venv/bin/animeforge cert create
 .venv/bin/animeforge serve --simulate --https-port 8743 --http-port 8380
@@ -31,6 +31,7 @@ ANIMEFORGE_E2E_PORT=8746 $T --basetemp=DOSSIER tests/e2e/test_pannes.py  # une p
 .venv/bin/python tests/e2e/durees.py                                     # durée des connexions refusées ; seul, machine calme
 .venv/bin/python tests/e2e/durees.py 150 --etats                         # inconnu, désactivé, provisoire expiré, supprimé
 .venv/bin/python tests/e2e/durees.py 150 --adresses                      # la même mesure, adresse déjà connue ou neuve
+.venv/bin/python tests/e2e/durees_objets.py 150                          # objet d'un autre compte contre objet inexistant
 unshare -rn .venv/bin/python tests/e2e/hors_reseau.py                    # adresses hors du réseau local, dans un réseau privé jetable
 ```
 
@@ -49,7 +50,12 @@ ls tests/test_*.py | xargs -P 6 -I{} sh -c 'n=$(basename {} .py); nice .venv/bin
 ```
 
 - Le premier nombre de chaque ligne doit être 0. Un échec sous charge se relance seul avant de conclure.
-- Les mesures de temps (`durees.py`) restent seules, machine calme. La machine est partagée : pas plus de six à la fois.
+- Essais qui échouent parfois sous charge, et réussissent seuls. **Accepté par Lucas le 29/12/2026** : ils ne bloquent pas un commit, mais un échec se relance seul 3 fois et se rapporte.
+  - `test_resolutions.py::test_la_place_revient` : « database is locked » dans la lecture faite par l'essai (`rows` d'`instance.py`), avec 8 parts ; 3 sur 3 seul.
+  - `test_isolation.py::test_quota` : délai dépassé une fois.
+  - `test_comptes.py::test_flux_coupe_en_trois_secondes` : 3,9 s au lieu de 3,5 avec 6 parts, le calcul du mot de passe étant compté ; 3 sur 3 seul.
+  - `test_comptes_ecran.py::test_de_la_creation_a_l_usage[390]` : l'écran de connexion d'un compte désactivé, normal dans les 2 s, arrive avant le dernier clic de l'essai ; 3 sur 3 seul.
+- Les mesures de temps (`durees.py`, `durees_objets.py`) restent seules, machine calme. La machine est partagée : pas plus de six à la fois.
 - Un nouveau fichier d'essais tient en une minute environ, et ne dépend d'aucun autre.
 - Interface en cours d'écriture : la compiler dans un dossier jetable (`vite build --outDir DOSSIER`), puis `ANIMEFORGE_E2E_STATIC=DOSSIER`. Jamais dans `src/animeforge/static` : le vrai site le sert.
 - Le dossier temporaire de la session est commun aux agents : travailler dans un sous-dossier à son nom.
@@ -58,6 +64,10 @@ ls tests/test_*.py | xargs -P 6 -I{} sh -c 'n=$(basename {} .py); nice .venv/bin
 - `DOSSIER_JETABLE/horloge` avance l'heure du serveur, en secondes : durée des sessions et des attentes.
 - `ANIMEFORGE_E2E_RENEW=2` : certificat vérifié toutes les 2 s au lieu de chaque jour.
 - Sans `ANIMEFORGE_E2E`, `.venv/bin/pytest` ignore ces tests.
+- `tests/e2e/monde.py` : trois comptes remplis (images, film, prises, personnage), et l'inventaire de ce que chacun possède, base et fichiers.
+- `tests/e2e/demarrage.py` : tout ce que `serve` fait avant d'écouter, migration comprise, puis s'arrête. Le HOME de chaque serveur d'essai est `DOSSIER/maison` : ses sauvegardes n'iront jamais dans le vrai `~/sauvegardes`.
+- `ANIMEFORGE_E2E_VRAIE=DOSSIER` : copie de la vraie base à lire (celle du 29/12/2026 par défaut). Absente, `test_isolation_base.py` échoue. Il lit aussi les fichiers de `/srv/projects`, sans rien y écrire.
+- Code en cours d'écriture par les autres : copier `src`, `tests`, `docs` et `web/public` dans un dossier jetable, et lancer de là avec `PYTHONPATH=COPIE/src`.
 - `tests/e2e/comptes.py` : administrateur et utilisateurs d'essai par l'API. Un utilisateur agit depuis une autre adresse (`127.0.0.x`), sinon ses échecs se mêlent à ceux de l'administrateur.
 - Bouton « Précédent » : seul le Chromium complet (`channel="chromium"`) garde les pages quittées en mémoire. La version allégée, celle des autres essais, ne le fait jamais.
 - `DOSSIER_JETABLE/mode` provoque les pannes : `fast`, `slow`, `hold`, `sourd` (comme `hold`, mais l'annulation n'est vue qu'au changement de mode), `comfy`, `vram`, `vram-ours` (place tenue par nos moteurs), `oom` (mémoire épuisée pendant le calcul), `lost`, `error`, `burn` (111 °C à chaque calcul).
@@ -91,8 +101,9 @@ ls tests/test_*.py | xargs -P 6 -I{} sh -c 'n=$(basename {} .py); nice .venv/bin
 - [ ] Se connecter, se déconnecter, se tromper, attendre après trop d'essais, avec et sans « Rester connecté ».
 - [ ] Compte : changer le mot de passe, fermer une session, fermer toutes les autres.
 - [ ] Comptes (`test_comptes_ecran.py`) : créer, copier et donner le provisoire, première connexion, désactiver, réactiver, redonner, supprimer ; liste vide, longue, noms de 32 signes ; chaque refus sous son champ ; tout au clavier.
-- [ ] Utilisateur : chaque adresse mène à sa page Compte, aucune demande hors de ses routes, aucun mot de l'administrateur à l'écran.
-- [ ] Changer de compte dans le même onglet, dans deux onglets et avec « Précédent » : rien de l'autre compte à l'écran ni dans le navigateur.
+- [ ] Utilisateur (`test_isolation_ecran.py`) : Ressources et Compte seulement, toute autre adresse y ramène ; Générer et Films « Bientôt », sans rien à ouvrir ; ni file, ni carte graphique, ni Canvas ; aucune demande hors de ses routes, aucun 403, aucun mot d'un autre compte à l'écran.
+- [ ] Changer de compte dans le même onglet, dans deux onglets et avec « Précédent », après une déconnexion et après une session fermée ailleurs : rien de l'autre compte à l'écran, dans le stockage, ni dans le cache du navigateur (lecture `only-if-cached`).
+- [ ] Espace d'un autre compte : mot de passe, bandeau toujours visible, temps restant, aucune action, « Quitter » et « Précédent » ferment ; à 15 min les images quittent l'écran.
 - [ ] Session finie pendant qu'on écrit : reconnexion au même endroit, aucun texte perdu, pas de fausse « Connexion perdue ».
 - [ ] Créer depuis l'Accueil et depuis Générer ; recharger la page pendant et après le calcul.
 - [ ] Grille, liste, vue agrandie, favori, téléchargement, variante, même graine.
@@ -118,6 +129,7 @@ ls tests/test_*.py | xargs -P 6 -I{} sh -c 'n=$(basename {} .py); nice .venv/bin
 - [ ] Protection thermique : relevé bloqué puis débloqué, capteurs muets, 109 °C atteint avant que le moteur soit lancé, jamais un autre processus tué.
 - [ ] Renouvellement du certificat raté : l'ancien reste servi, alerte dans l'app et dans le journal.
 - [ ] Transformation de la base des comptes (`test_comptes.py`) : base écrite par le vrai ancien code, processus tué à chaque écriture du disque, plusieurs démarrages à la fois, retour arrière de `docs/depannage.md` suivi à la lettre. Une session ouverte avant reste valable.
+- [ ] Passage à l'isolement (`test_isolation_base.py`), sur une copie de la vraie base : 5 projets, 127 images, 62 prises, 2 films, mêmes lignes et mêmes fichiers ; tué à chaque écriture, plusieurs démarrages à la fois, sauvegarde impossible, disque plein, base occupée ; ancien code sur la base migrée, retour de `docs/depannage.md` à la lettre, `account adopt`.
 - [ ] Fichier importé faux, trop lourd ou trop grand : refus expliqué.
 - [ ] Suppression automatique (`tests/e2e/test_nettoyage.py`) : empreintes d'une arborescence témoin avant et après ; serveur tué à chaque étape, heure avancée et reculée en marche et à l'arrêt, base verrouillée, disque plein, calcul en cours, jeton rejoué, liste changée dans un autre onglet. Au doute, elle garde.
 
@@ -125,6 +137,14 @@ ls tests/test_*.py | xargs -P 6 -I{} sh -c 'n=$(basename {} .py); nice .venv/bin
 
 - [ ] Chaque route répond 401 sans session. La liste vient de l'application, jamais recopiée.
 - [ ] Rôles (`test_comptes.py`) : chaque route tirée de l'application répond 403 à un utilisateur et à un compte provisoire, sauf la liste de `docs/api.md` ; adresses, méthodes et en-têtes déguisés ; champs `role`, `uid`, `admin`, `disabled` ajoutés partout ; vrais fichiers, vignettes, prises et ZIP de l'administrateur. Bases et fichiers identiques après.
+- [ ] Accès croisé (`test_isolation.py`), utilisateur vers utilisateur, vers l'administrateur et l'inverse : chaque route à identifiant répond, octet pour octet, comme pour un objet inexistant ; une route oubliée fait échouer l'essai. Listes mélangées, projet de destination, curseur, portrait, personnage cité, prises qui se suivent, jeton de ZIP, HEAD, `Range`, `If-None-Match`. Base et fichiers des victimes identiques après.
+- [ ] Imports en masse (`test_imports_en_masse_ne_figent_pas_le_site`) : cent envois à la fois d'un compte, et les autres lisent, se connectent, importent ; l'administrateur le désactive ; chaque réponse en moins de 5 s (0,1 s mesurée le 29/12/2026, plus de 15 s avant la correction). Corps goutte à goutte, client parti, refus : places rendues, rien sur le disque (`test_imports_lents_ou_abandonnes`). Un lot par l'interface, dans deux onglets, ne rencontre jamais le 429 (`test_lot_importe_par_l_interface`).
+- [ ] Partage de la machine entre comptes (`test_isolation.py`) : douze grandes images à la fois, 201 ou 429 avec sa phrase, rien en trop sur le disque ; un seul ZIP prêt par utilisateur, même après huit demandes simultanées (essai à répéter six fois : la course est intermittente).
+- [ ] Durée des réponses (`durees_objets.py`) : aucun « ÉCART » entre l'objet d'un autre et un objet inexistant, quinze routes. Exception acceptée par Lucas le 29/12/2026 : environ 0,01 ms sur 4 routes (`GET .../file`, `PATCH /api/media/{id}`, `POST /api/media/downloads`, `GET /api/projects/{id}`), trop peu pour s'en servir.
+- [ ] Changement de compte (`test_comptes_ecran.py`) : à chaque image affichée, aucune tuile de l'ancien compte hors de la Connexion.
+- [ ] Trois flux ouverts à la fois : aucun signe de l'activité d'un autre, pas même un événement vide. File : les demandes des autres sans nom, texte ni film.
+- [ ] Aucun calcul pour un utilisateur, même si la liste fermée laissait passer (`ANIMEFORGE_E2E_OUVERT`). Quota de 1 Go avec des imports simultanés : jamais un octet de plus, aucun fichier d'un import refusé.
+- [ ] Espace d'un autre (`test_isolation_admin.py`) : sans mot de passe, avec un faux, trace impossible à écrire, 15 min, autre session, déconnexion, redémarrage, compte supprimé ; aucune écriture par cette porte.
 - [ ] Aucune action ne vise l'administrateur ; un utilisateur ne voit et ne ferme que ses sessions.
 - [ ] Essais contre un compte : pas plus en une heure avec une ruse (connexion à soi, changement de mot de passe, provisoire redonné, noms mêlés) que sans. Relevé : 12 au plus.
 - [ ] Désactiver, supprimer ou redonner pendant une connexion ou un changement de mot de passe, à dix moments : aucune session ne survit.

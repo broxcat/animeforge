@@ -14,7 +14,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 
 import pytest
-from comptes import ADMIN, SECRET, Admin, access, alive, choose, cookie_of
+from comptes import ADMIN, FOR_USERS, SECRET, Admin, access, alive, choose, cookie_of, model
 from films import Films, tree
 from instance import COOKIE, HOST, PASSWORD, ROOT, USER
 from test_securite import cookies, routes
@@ -23,7 +23,6 @@ OLD = "61f0f5f"  # dernier commit avant les comptes multiples
 EXTRAS = {"role": "admin", "admin": True, "is_admin": 1, "disabled": False, "temporary_until": None, "must_change_password": False}
 QUERY = "role=admin&admin=true&disabled=0&must_change_password=false"
 FOR_TEMPORARY = {("GET", "/api/session"), ("DELETE", "/api/session"), ("POST", "/api/account/password")}
-FOR_USERS = FOR_TEMPORARY | {("GET", "/api/account"), ("DELETE", "/api/account/sessions/{ident}"), ("POST", "/api/account/sessions/close-others")}
 PRIVATE = (b"Mika", b"Kumo", b"b00000000001", b"c00000000001", b"PNG", b"WEBP", b"ftyp", b"storyboard", USER.encode())
 
 
@@ -51,6 +50,9 @@ def studio(tmp_path_factory, tls):
         site.admin, site.uid, site.other, site.theirs = admin, uid, other, theirs
         site.users = {"utilisateur": cookie, "provisoire": site.token(username="nouveau", password=temporary, source="127.0.0.202")}
         site.master = access(site, "SELECT uid FROM accounts WHERE role = 'admin'")[0][0]
+        for one in (cookie, theirs):  # leur projet par défaut naît à la première visite : ce n'est pas un effet des essais
+            for path in ("/api/studio", "/api/projects", "/api/media"):
+                assert site.ask("GET", path, Cookie=one)[0] == 200, path
         site.archive = admin.ok("POST", "/api/media/downloads", {"ids": ["b00000000001", "b00000000002"]})
         site.ids = {"projects": "toits", "media": "b00000000001", "characters": "a00000000001", "sessions": "inconnue", "films": film,
                     "takes": str(films.get(film)["plans"][0]["images"][0]["id"]), "shots": "p1", "accounts": uid, "archive": "0" * 32}
@@ -83,11 +85,12 @@ def frozen(site):
 
 @pytest.mark.parametrize("who", ["utilisateur", "provisoire"])
 def test_chaque_route_est_refusee(studio, tmp_path, who):
-    """La liste vient de l'application. Champs et paramètres de rôle ajoutés partout ; rien ne change, rien ne fuit."""
+    """La liste vient de l'application. Champs et paramètres de rôle ajoutés partout ; rien ne change, rien ne fuit.
+    Les routes ouvertes aux utilisateurs sont éprouvées dans test_isolation.py."""
     allowed, cookie, bad = FOR_USERS if who == "utilisateur" else FOR_TEMPORARY, studio.users[who], []
     before, every = frozen(studio), paths(studio, tmp_path)
     assert len(every) >= 65, len(every)
-    refused = [(m, p) for m, model, p in every if (m, model) not in allowed and (m, model) != ("POST", "/api/session")]
+    refused = [(m, p) for m, route, p in every if (m, model(route)) not in allowed and (m, route) != ("POST", "/api/session")]
     assert len(every) - len(refused) == len(allowed) + 1
     for method, path in refused:
         for body in (None, {**EXTRAS, "uid": studio.master, "account": 1, "username": USER, "password": PASSWORD, "confirm": "copain"}):
@@ -113,8 +116,9 @@ def disguises(path):
 def test_adresses_et_methodes_deguisees(studio, who):
     """Ni l'écriture de l'adresse, ni la méthode, ni un en-tête ne contourne la liste fermée."""
     cookie, before, bad, seen = studio.users[who], frozen(studio), [], set()
-    aims = ["/api/media", "/api/accounts", "/api/projects/toits", "/api/media/b00000000001/file", f"/api/takes/{studio.ids['takes']}/file", "/api/studio"]
-    aims += ["/api/account"] if who == "provisoire" else []
+    aims = ["/api/accounts", "/api/projects/toits", "/api/media/b00000000001/file", f"/api/takes/{studio.ids['takes']}/file", "/api/films", "/api/queue",
+            f"/api/spaces/{studio.other}", f"/api/spaces/{studio.other}/media"]
+    aims += ["/api/account", "/api/media", "/api/studio"] if who == "provisoire" else ["/api/cleanup", "/api/accounts/deleted"]
 
     def tell(what, reply):
         code, headers, data = reply
@@ -140,7 +144,8 @@ def test_adresses_et_methodes_deguisees(studio, who):
 
 
 def test_fichiers_vignettes_zip_et_prises(studio):
-    """Avec de vrais identifiants de l'administrateur. Le jeton du ZIP refusé n'est pas consommé."""
+    """Avec de vrais identifiants de l'administrateur : 403 si la route est fermée, sinon la réponse d'un objet inexistant.
+    Le jeton du ZIP refusé n'est pas consommé."""
     token = re.search(r"[0-9a-f]{32}", json.dumps(studio.archive))[0]
     media = [i for (i,) in studio.rows("SELECT id FROM media WHERE status = 'done' LIMIT 5")]
     takes = [i for (i,) in studio.rows("SELECT id FROM takes")]
@@ -148,9 +153,9 @@ def test_fichiers_vignettes_zip_et_prises(studio):
     aims = [f"/api/media/{i}/{k}" for i in media for k in ("file", "file?download=true", "thumb")]
     aims += [f"/api/takes/{i}/{k}" for i in takes for k in ("file", "thumb")] + [f"/api/media/archive/{token}"]
     for path in aims:
-        for cookie in studio.users.values():
+        for who, cookie in studio.users.items():
             code, _, data = studio.ask("GET", path, Cookie=cookie, Range="bytes=0-9")
-            assert code == 403 and len(data) < 200, (path, code)
+            assert code == (404 if who == "utilisateur" and "/media/" in path else 403) and len(data) < 200, (who, path, code)
     assert studio.ask("GET", aims[0], Cookie=studio.admin.cookie)[0] == 200
     code, _, data = studio.ask("GET", f"/api/media/archive/{token}", Cookie=studio.admin.cookie)
     assert code == 200 and data[:2] == b"PK"
@@ -532,7 +537,8 @@ def test_session_d_avant_toujours_valable(alone, before):
     code, folder, token = before
     alone.stop()
     shutil.copy2(folder / "access.db", alone.folder / "acces/access.db")
-    studio = (alone.folder / "projets/animeforge.db").read_bytes()
+    kept = "SELECT id, project, status, seed, created FROM media ORDER BY seq", "SELECT id, storyboard FROM projects WHERE id NOT LIKE 'defaut-%' ORDER BY id"
+    studio = [alone.rows(q) for q in kept]
     alone.start()
     cookie = f"{COOKIE}={token}"
     assert json.loads(alone.ask("GET", "/api/session", Cookie=cookie)[2]).items() >= {"username": USER, "admin": True, "must_change_password": False}.items()
@@ -540,7 +546,7 @@ def test_session_d_avant_toujours_valable(alone, before):
     assert access(alone, "SELECT failures FROM attempts WHERE key = 'a:192.168.0.9'") == [(3,)]
     assert access(alone, "SELECT address FROM known_accounts") == [(HOST,)] and access(alone, "PRAGMA integrity_check") == [("ok",)]
     alone.stop()
-    assert (alone.folder / "projets/animeforge.db").read_bytes() == studio
+    assert [alone.rows(q) for q in kept] == studio
     alone.start()
     assert alive(alone, cookie) == 200
 

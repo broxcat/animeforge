@@ -6,21 +6,21 @@ ANIMEFORGE_E2E_CAPTURES=DOSSIER garde les captures : elles se regardent une par 
 import json
 import os
 import re
+import time
 from pathlib import Path
 
 import pytest
 from captures import Camera
-from comptes import SECRET, Admin, access
+from comptes import SECRET, Admin, access, permitted
 from instance import COOKIE, HOST, PASSWORD, USER
-from playwright.sync_api import expect
-from test_connexion import STORED, fields, leave
+from playwright.sync_api import Error, expect
+from test_connexion import STORED, expire, fields, leave
 from test_films_longs import Eye
 
 WIDTHS = ["1440", "1024", "390"]
 PAGES = ["/", "/generer", "/films", "/films/inconnu", "/ressources", "/canvas", "/connexion", "/compte"]
 # Des mots que seul l'administrateur doit voir : créations, personnages, projets, son nom.
 PRIVATE = ["Mika", "Les toits de Kumo", "PRIVE", "Hanae", "rooftops", "b0000000", USER]
-MINE = {"GET /api/session", "POST /api/session", "DELETE /api/session", "GET /api/account", "POST /api/account/password", "POST /api/account/sessions/close-others"}
 WAIT = re.compile("Réessayer dans")
 
 
@@ -64,7 +64,30 @@ def first(page, temporary, new=SECRET):
     page.get_by_label("Nouveau mot de passe", exact=True).fill(new)
     page.get_by_label("Confirmation", exact=True).fill(new)
     page.get_by_role("button", name="Enregistrer et continuer").click()
-    expect(page.locator(".user-band")).to_be_visible()
+    connected(page)
+
+
+def connected(page, name="copain"):
+    """Cet utilisateur est entré, et sa page a remplacé celle d'avant.
+
+    Ni l'absence de « Se connecter » (le bouton devient « Connexion… » dès l'envoi), ni le lien Ressources (l'administrateur l'a aussi, sous la
+    Connexion) ne le prouvent. Son nom gardé dans le navigateur, le lien Compte que lui seul a dans la barre, et aucune Connexion, si."""
+    script = f"""() => localStorage.getItem('animeforge.account') === {json.dumps(name)} && !document.querySelector('main.login')
+        && [...document.querySelectorAll('nav a')].some(a => a.getAttribute('href') === '/compte')"""
+    for _ in range(300):
+        try:
+            if page.evaluate(script):
+                return
+        except Error as error:  # la page se recharge
+            if "Execution context was destroyed" not in str(error):
+                raise
+        page.wait_for_timeout(100)
+    raise AssertionError(f"{name} n'est jamais entré : {page.url} {page.locator('body').inner_text()[:300]}")
+
+
+def mine(seen):
+    """Rien d'autre que les routes ouvertes à un utilisateur."""
+    return not [what for what, _ in seen if not permitted(*what.split(" ", 1))]
 
 
 def spy(page):
@@ -85,7 +108,7 @@ def menu(page, name, action):
 
 @pytest.mark.parametrize("width", WIDTHS)
 def test_de_la_creation_a_l_usage(alone, open_page, width):
-    """Lucas crée un compte, le donne ; la personne choisit son mot de passe et ne trouve que sa page Compte."""
+    """Lucas crée un compte, le donne ; la personne choisit son mot de passe et trouve un studio vide, sans rien de l'administrateur."""
     c = open_page(alone, width)
     page, eye = c.page, Eye(c.page, width)
     accounts(page)
@@ -104,17 +127,21 @@ def test_de_la_creation_a_l_usage(alone, open_page, width):
     for path in PAGES:
         theirs.goto(alone.url + path)
         expect(theirs.get_by_role("heading", name="Choisis ton mot de passe")).to_be_visible()
-        assert not theirs.locator("nav.sidebar, .user-band").count()
+        assert not theirs.get_by_role("link", name="Ressources").count()
     first(theirs, secret)
     look.look("utilisateur-compte")
     for path in PAGES:
         theirs.goto(alone.url + path)
-        expect(theirs.get_by_role("heading", name="Sessions ouvertes (1)")).to_be_visible()
-        assert theirs.url == alone.url + "/compte" and not theirs.locator("nav.sidebar").count()
-        for word in ("Certificat", "Créer un compte", "Générer", "Films"):
-            assert not theirs.get_by_text(word, exact=True).count(), word
+        connected(theirs)
+        theirs.wait_for_timeout(500)
+        assert theirs.url == alone.url + ("/compte" if path == "/compte" else "/ressources"), (path, theirs.url)
+        for word in ("Certificat", "Créer un compte", "Canvas"):
+            assert not theirs.get_by_text(word, exact=True).count(), (path, word)
+        assert not theirs.locator(".tile").count(), path
         nothing_private(theirs)
-    assert {what for what, _ in seen} <= MINE and not [s for s in seen if s[1] == 403], seen
+    theirs.goto(alone.url + "/compte")
+    expect(theirs.get_by_role("heading", name="Sessions ouvertes (1)")).to_be_visible()
+    assert mine(seen) and not [s for s in seen if s[1] == 403], seen
     menu(page, "copain", "Désactiver")
     boxed(page, "Désactiver copain ?").get_by_role("button", name="Désactiver").click()
     expect(page.get_by_text("Désactivé", exact=False).first).to_be_visible()
@@ -128,7 +155,7 @@ def test_de_la_creation_a_l_usage(alone, open_page, width):
     menu(page, "copain", "Réactiver")
     expect(page.get_by_text("Compte copain réactivé.")).to_be_visible()
     sign(theirs, "copain", SECRET)
-    expect(theirs.locator(".user-band")).to_be_visible()
+    connected(theirs)
     eye.verdict(), look.verdict()
 
 
@@ -164,7 +191,7 @@ def test_changer_de_compte_dans_le_meme_onglet(alone, real):
     nothing_private(page)
     seen = spy(page)
     sign(page, "copain", SECRET)
-    expect(page.locator(".user-band")).to_be_visible()
+    connected(page)
     for back in range(8):
         nothing_private(page)
         page.go_back(wait_until="commit")
@@ -172,15 +199,14 @@ def test_changer_de_compte_dans_le_meme_onglet(alone, real):
         if not page.url.startswith(alone.url) or page.url.endswith(".svg"):  # avant la visite de l'administrateur
             break
         print(page.url, page.evaluate("() => window.kept"), page.locator("body").inner_text()[:50].replace("\n", " "))
-        assert not page.locator("nav.sidebar, .tile, [role=status].spin").count(), page.url
+        assert not page.locator(".tile").count(), page.url
     assert back >= 2, "aucune page de l'administrateur n'a été revue"
     page.goto(alone.url)
-    expect(page.locator(".user-band")).to_be_visible()
+    connected(page)
     nothing_private(page)
-    assert {w for w, _ in seen} <= MINE, seen
+    assert mine(seen), seen
     # Et l'inverse : l'administrateur qui revient retrouve son studio, sans rien de l'utilisateur.
-    page.get_by_role("button", name="Se déconnecter").click()
-    expect(page.get_by_role("button", name="Se connecter")).to_be_visible()
+    leave(page)
     c.sign()
     assert "copain" not in page.evaluate(STORED)
     c.context.close()
@@ -204,13 +230,48 @@ def test_changer_de_compte_dans_un_autre_onglet(alone, open_page, how):
         for page in (one, two):
             expect(page.get_by_role("button", name="Se connecter")).to_be_visible(timeout=15_000)
     sign(two, "copain", SECRET)
-    expect(two.locator(".user-band")).to_be_visible()
+    connected(two)
     one.bring_to_front()
     one.evaluate("() => dispatchEvent(new Event('focus'))")
-    expect(one.locator(".user-band")).to_be_visible(timeout=15_000)
+    connected(one)
     for page in (one, two):
         nothing_private(page)
-        assert not page.locator(".tile, nav.sidebar").count()
+        assert not page.locator(".tile").count()
+
+
+# À chaque image affichée : une tuile atteinte par le regard, donc non couverte par la Connexion. Un utilisateur neuf n'en a aucune.
+WATCH = """() => { const look = () => {
+    const over = document.querySelector('dialog.login-over'), box = over?.getBoundingClientRect(), color = over && getComputedStyle(over).backgroundColor;
+    const covered = over?.open && box.left <= 0 && box.top <= 0 && box.right >= innerWidth && box.bottom >= innerHeight && !/rgba\\(.*, 0?(\\.\\d+)?\\)$/.test(color);
+    const tiles = covered ? 0 : [...document.querySelectorAll('.tile, .project-wall button')].filter(e => e.getClientRects().length).length;
+    const seen = JSON.parse(sessionStorage.getItem('essai') || '{"frames":0,"covered":0,"bad":[]}');
+    seen.frames++; covered && seen.covered++;
+    if (tiles) seen.bad.push([location.pathname, tiles, localStorage.getItem('animeforge.account')]);
+    sessionStorage.setItem('essai', JSON.stringify(seen)); requestAnimationFrame(look); }; requestAnimationFrame(look); }"""
+
+
+def test_rien_ne_transparait_pendant_le_changement(alone, open_page):
+    """Session de l'administrateur finie, réponses lentes : de l'envoi du mot de passe à la page de l'utilisateur, aucune image affichée ne montre une tuile."""
+    Admin(alone).user("copain")
+    c = open_page(alone)
+    page = c.page
+    c.go("/generer", project="toits")
+    page.locator(".tile-open").first.wait_for()
+    page.evaluate(WATCH)
+    page.wait_for_timeout(300)
+    assert json.loads(page.evaluate("() => sessionStorage.getItem('essai')"))["bad"], "témoin : les tuiles visibles sont vues"
+    expire(alone, c)
+    expect(page.locator("dialog.login-over")).to_be_visible(timeout=15_000)
+    page.evaluate("() => sessionStorage.removeItem('essai')")
+    page.add_init_script(f"({WATCH})()")
+    page.route("**/api/session", lambda r: (time.sleep(1.5), r.continue_()))
+    sign(page, "copain", SECRET)
+    expect(page.get_by_role("button", name="Connexion…")).to_be_visible()
+    connected(page)
+    page.wait_for_timeout(500)
+    seen = json.loads(page.evaluate("() => sessionStorage.getItem('essai')"))
+    print(seen["frames"], "images affichées,", seen["covered"], "sous la Connexion")
+    assert seen["covered"] > 30 and seen["frames"] > seen["covered"] and not seen["bad"], seen
 
 
 def test_secret_oublie_par_la_page(alone, open_page):
@@ -355,7 +416,11 @@ def test_tout_au_clavier(alone, open_page):
     assert page.evaluate(at) == "Créer un compte"
     reach("Actions pour copain")
     page.keyboard.press("Enter")
-    page.keyboard.press("Enter")  # premier choix : redonner un mot de passe
+    for _ in range(6):
+        if "Redonner un mot de passe" in page.evaluate("() => document.activeElement.innerText"):
+            break
+        page.keyboard.press("ArrowDown")
+    page.keyboard.press("Enter")
     expect(boxed(page, "Redonner un mot de passe")).to_be_visible()
     page.keyboard.press("Escape")
     expect(page.get_by_role("dialog")).to_have_count(0)
@@ -418,8 +483,7 @@ def test_session_provisoire_perdue(alone, open_page):
     expect(page.get_by_role("button", name="Se connecter")).to_be_visible()
     sign(page, "copain", fresh)
     first(page, fresh)
-    page.get_by_role("button", name="Se déconnecter").click()
-    expect(page.get_by_role("button", name="Se connecter")).to_be_visible()
+    leave(page)
     stored = page.evaluate(STORED)
     assert "copain" not in stored and SECRET not in stored and fresh not in stored
     assert not [k for k in c.context.cookies() if k["name"] == COOKIE]
@@ -442,6 +506,6 @@ def test_ecran_utilisateur_menteur(alone, open_page):
     page.wait_for_timeout(2500)
     nothing_private(page)
     assert not page.locator(".tile").count()
-    outside = [code for what, code in seen if what not in MINE]
+    outside = [code for what, code in seen if not permitted(*what.split(" ", 1))]
     assert outside and set(outside) == {403}, seen
     assert json.loads(alone.ask("GET", "/api/account", Cookie=alone.token())[2])["username"] == USER
