@@ -23,10 +23,11 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
-from animeforge.engines.base import Cancelled, Overheated, TemperatureUnknown
+from animeforge.engines.base import Cancelled, Overheated, PowerUnsafe, TemperatureUnknown
 from animeforge.vram import DEVICE
 
 log = logging.getLogger("animeforge.thermal")
+WATTS = 272  # limite de puissance exigée par Lucas le 27/12/2026
 TICK = 0.1
 BLIND = 3  # secondes sans mesure tolérées
 GAP = 1  # secondes : au-delà entre deux relevés, on ne sait plus si la carte est restée froide
@@ -78,6 +79,17 @@ class Sensors:
                   for key, (name, unit) in FILES.items()}
         values["watts"] = int((self.folder / "power1_average").read_text()) / 1_000_000
         return values
+
+
+def power_cap(folder: Path | None = None) -> float:
+    """Limite de puissance de la carte, en watts. Au-dessus de 272 W, ou illisible : rien ne doit partir."""
+    try:
+        watts = int(((folder or Sensors().folder) / "power1_cap").read_text()) / 1_000_000
+    except (OSError, ValueError) as failure:
+        raise PowerUnsafe(f"Limite de puissance illisible ({failure}) : aucun calcul n'est lancé.") from failure
+    if not 0 < watts <= WATTS:
+        raise PowerUnsafe(f"Carte limitée à {watts:.0f} W, {WATTS} W au plus : aucun calcul n'est lancé.")
+    return watts
 
 
 def now_text() -> str:

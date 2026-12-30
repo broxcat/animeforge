@@ -15,7 +15,7 @@ Tout ce qui a été mesuré sur la carte, avec les commandes et les preuves. Ré
 - **Même graine, même fichier** : vérifié à l'octet pour Anima et AniSora.
 - **Chaleur** : point chaud à 107 °C au plus pendant les 20 plans du banc, sans pause ni coupure.
 - **Qualité** : des défauts restent à chaque étape. Ils sont décrits dans chaque section.
-- **Voix** : composants éprouvés seuls, sur des voix d'essai ([AF-28](#composants-de-la-page-voix-af-28-29122026)).
+- **Voix** : séparation et découpage passent par la file, sur un extrait fabriqué ([AF-42](#séparation-et-découpage-des-voix-af-42-30122026)) ; entraînement et conversion éprouvés seuls ([AF-28](#composants-de-la-page-voix-af-28-29122026)).
 - **Jamais mesurés** : synthèse vocale, bruitages, agrandissement d'une vidéo, et interpolation. Musique : un seul essai, son non jugé.
 
 Conditions communes, sauf mention contraire : RX 7900 XTX, ComfyUI v0.50.0, PyTorch 2.14.1 pour ROCm 7.2, llama.cpp b13708. Limite de puissance de la carte : 303 W, sauf dans les sections qui disent 272 W. Les chemins sous `/srv/projects` désignent les preuves gardées sur la machine, hors du dépôt.
@@ -41,6 +41,7 @@ Conditions communes, sauf mention contraire : RX 7900 XTX, ComfyUI v0.50.0, PyTo
 - [Images en 1080p (AF-32, 27 et 28/12/2026)](#images-en-1080p-af-32-27-et-28122026)
 - [Composants de la page Voix (AF-28, 29/12/2026)](#composants-de-la-page-voix-af-28-29122026)
 - [Moteur voix sous ROCm (AF-42, 30/12/2026)](#moteur-voix-sous-rocm-af-42-30122026)
+- [Séparation et découpage des voix (AF-42, 30/12/2026)](#séparation-et-découpage-des-voix-af-42-30122026)
 
 ## llama-server avec Vulkan (AF-04, 25/12/2026)
 
@@ -931,4 +932,41 @@ Reprise, avec l'accord de Lucas : nouveau plafond de 150 Mo et coupure automatiq
 - uv a ensuite travaillé sans réseau, avec les métadonnées de torch et de triton lues dans l'installation d'AF-28. Les deux environnements reprennent leurs fichiers par liens physiques.
 - Les empreintes de torch, torchaudio, torchvision et triton-rocm viennent de l'index officiel de PyTorch ; celles des autres paquets, de PyPI. Les fichiers de torch repris d'AF-28 ne sont pas comparés à cette empreinte, qui porte sur la roue.
 - Une seconde exécution de `02_setup.py` n'a changé aucun fichier.
-- **À savoir** : `02_setup.py --relock` lancé avec le réseau, sans ces précautions, peut retélécharger torch.
+- **Depuis** : `02_setup.py`, `--relock` compris, refuse de démarrer sous ROCm s'il devait télécharger torch. Il faut `--torch-from`, qui reprend un torch installé, ou l'accord explicite `--telecharger-torch`.
+
+## Séparation et découpage des voix (AF-42, 30/12/2026)
+
+Étapes 05 et 06 de `moteur-voix/`, lancées par `animeforge voice prepare` avec une base jetable et le vrai verrou de la carte. Limite de 272 W relue avant chaque série, ComfyUI au repos. Preuves et outils : `/srv/projects/af42-essai`.
+
+**Extrait** : 108 s fabriquées, vérité connue. Trois personnes de LibriSpeech (deux femmes, un homme), 20 tours de 1,2 à 14 s, musique 6 dB sous la voix en moyenne. Un tour est saturé, un autre réverbéré. Deux versions : stéréo et 5.1. **C'est un cas facile** : lecture calme, micro propre, musique sans chant, personne ne parle en même temps. Aucun extrait d'anime n'a été essayé et aucun son n'a été écouté.
+
+| Mesure | Stéréo | 5.1, canal central |
+|---|---|---|
+| SI-SDR avant, après (tour saturé écarté) | 6,3 puis 22,3 dB | 16,9 puis 24,4 dB |
+| Séparation, chargement compris | 50 s | 49 s |
+| Parole attribuée à la mauvaise personne, 3 personnes annoncées | 2,2 % | 2,2 % |
+| Parole perdue, passages de moins de 3 s | 10,1 % | 10,0 % |
+| Segments de la cible : acceptés, sur ceux qui devaient l'être | 7 sur 7 | 8 sur 8 |
+
+- **Carte** : 3,9 Go au plus haut, sans débordement ; 90 °C au plus, aucune pause, aucune coupure. Besoin annoncé dans le code : 8 Go.
+- **Puissance** : 269 W en moyenne pendant le calcul, mais la moitié des relevés dépasse 272 W et le plus haut atteint 367 W, à 5 relevés par seconde. La limite n'a pas changé.
+- **Découpage** : 20 s sur processeur, empreintes comprises. ECAPA est limité à 8 fils : avec 24, un extrait de 5 s prend 1,85 s au lieu de 0,06 s.
+- **Parole perdue** : les 10 % ne valent que pour cet extrait. Sur 12 autres scènes, le contrôle qualité a mesuré **17 à 49 %** : une pause de plus de 300 ms coupe la phrase, et les morceaux de moins de 3 s sont écartés. Seuils `min_silence_ms` et `min_duration_s` à calibrer sur de vrais extraits, au choix de Lucas.
+- **Erreur d'attribution** : un seul segment, où deux personnes se suivent à 0,35 s d'écart ; le détecteur de parole les a réunies. Pour la cible, un second contrôle par fenêtres de 1,5 s demande alors une écoute. Sur 3 personnes et des segments de 5 s, il voit 7 à 8 fois sur 10 une autre voix qui dure 1 s, et presque toujours à partir de 1,5 s ; aucune fausse alerte sur 60 segments purs. Sans lui, un segment occupé à 30 % par une autre voix était accepté 5 à 8 fois sur 10.
+- **Silence** : le seuil de 30 % est trop serré. Des phrases propres sont mesurées entre 14 et 35 %, et le niveau de l'enregistrement compte. À calibrer.
+- **Coupure et reprise** : le terminal tué net au milieu de la séparation ne laisse aucun processus ; relancée, la demande repart et finit. Ce qui est déjà fait est sauté.
+- **Environnements** d'AnimeForge et de ComfyUI : mêmes paquets et mêmes fichiers avant et après.
+
+### Réverbération estimée
+
+74 phrases de LibriSpeech, réverbération synthétique de durée connue, seuil de 0,5 s :
+
+| Durée vraie | Son direct égal à la réverbération : estimée (médiane), signalée | Son direct 6 dB au-dessus |
+|---|---|---|
+| aucune ajoutée | 0,29 s, 8 % | |
+| 0,3 s | 0,38 s, 7 % | 0,34 s, 3 % |
+| 0,5 s | 0,51 s, 57 % | 0,43 s, 9 % |
+| 0,8 s | 0,67 s, 100 % | 0,52 s, 68 % |
+| 1,2 s | 0,80 s, 100 % | 0,59 s, 95 % |
+
+Elle classe à peu près, mais sa valeur est fausse au-delà de 0,5 s et elle signale à tort une phrase propre sur 12. Elle demande donc une écoute et ne rejette jamais seule.

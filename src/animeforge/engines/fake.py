@@ -224,8 +224,53 @@ class FakeMusic(FakeEngine):
         write_tone(job.out, job.params["seconds"], 110, 0.2)
 
 
+class FakeSeparation(FakeEngine):
+    """Rapport de l'étape 05, sans fichier."""
+
+    def report(self, job, question=None, **result):
+        return Result(text=json.dumps({
+            "status": "question" if question else "ok", "voice": job.params["voice"], "scene": job.params["scene"],
+            "question": question, "error": None, "result": result}, ensure_ascii=False))
+
+    def produce(self, job):
+        return self.report(job, skipped=False, output="data/02_separated/simulation.voix.wav", track="mix",
+                           duration_s=90.0, seconds=0.0)
+
+
+class FakeSpeakers(FakeSeparation):
+    """Rapport de l'étape 06. Pose les deux questions, sauf si `references` : la cible est alors reconnue seule."""
+
+    size, most = 0, 14
+    references = False
+
+    def produce(self, job):
+        count, target = job.params.get("speakers"), job.params.get("target")
+        if count is None:
+            return self.report(job, {"kind": "speakers", "choices": [], "max": self.most,
+                                     "text": "Combien de personnes parlent dans cette scène ?"})
+        if not 1 <= count <= self.most:
+            raise RuntimeError(f"{count} personnes demandées pour {self.most} segment(s) utilisable(s) : "
+                               f"le nombre doit aller de 1 à {self.most}")
+        ids = [f"{k}-{zlib.crc32(f'{job.params["scene"]} {count}'.encode()) & 0xFFFFFF:06x}" for k in range(1, count + 1)]
+        if target is None and not self.references:
+            return self.report(job, {
+                "kind": "target", "text": "Quel groupe est la personne à apprendre ?",
+                "audio": "data/02_separated/simulation.voix.wav",
+                "choices": [{"id": name, "segments": 4, "speech_s": 20.0, "examples": [
+                    {"start_s": 10.0 * k, "end_s": 10.0 * k + 5, "duration_s": 5.0}]} for k, name in enumerate(ids)]
+                + [{"id": "none"}]})
+        if target not in (None, "none", *ids):
+            raise RuntimeError(f"groupe inconnu : {target}")
+        found = target != "none"
+        return self.report(job, skipped=False, segments=self.most, accepted=4 if found else 0, review=1 if found else 0,
+                           rejected=self.most - (5 if found else 0), held_for_test=0, manual=0, speech_s=80.0,
+                           lost_s=8.0, too_short=5, lost_ratio=0.1, accepted_s=20.0 if found else 0.0, speakers=count,
+                           target_group=(target or ids[0]) if found else None, warnings=[])
+
+
 def fake_engines(log: list | None = None, scenario: Scenario | None = None, **llm) -> Engines:
     log, scenario = log if log is not None else [], scenario or Scenario()
     return Engines(llm=FakeLLM(log, scenario=scenario, **llm), voice=FakeVoice(log, scenario),
                    image=FakeImage(log, scenario), video=FakeVideo(log, scenario),
-                   upscale=FakeUpscale(log, scenario), music=FakeMusic(log, scenario))
+                   upscale=FakeUpscale(log, scenario), music=FakeMusic(log, scenario),
+                   separation=FakeSeparation(log, scenario), speakers=FakeSpeakers(log, scenario))

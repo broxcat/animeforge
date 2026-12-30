@@ -171,7 +171,7 @@ def create_app(settings: Settings | None = None, engine: Engine | Engines | None
     zipping: dict[str, asyncio.Lock] = {}  # uid -> une seule fabrication de ZIP à la fois
 
     def gpu_state() -> dict:
-        working = studio.current is not None or studio.task is not None
+        working = studio.current is not None or studio.task is not None or studio.voicing is not None
         state = {"loaded": studio.loaded, "working": working, "external": False, "short": False}
         try:
             vram = read_vram(device)

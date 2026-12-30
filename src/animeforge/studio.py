@@ -1,6 +1,7 @@
 """Bibliothèque de l'interface, et le fil qui calcule la file commune : un calcul à la fois.
 
-La file (filmqueue) mêle les images de la page Générer (table `media`) et les calculs des films (table `tasks`).
+La file (filmqueue) mêle les images de la page Générer (table `media`), les calculs des films (table `tasks`) et les
+étapes des voix (table `voice_requests`).
 Après un arrêt, ce qui était `running` repasse en attente ; sa graine est déjà choisie, le résultat sera donc le même.
 Un seul processus calcule : celui qui tient `file.lock`, le service, ou le terminal quand le service est arrêté.
 """
@@ -8,6 +9,7 @@ Un seul processus calcule : celui qui tient `file.lock`, le service, ou le termi
 import asyncio
 import errno
 import fcntl
+import json
 import logging
 import re
 import secrets
@@ -18,12 +20,12 @@ from contextlib import closing, contextmanager
 
 from starlette.concurrency import run_in_threadpool
 
-from animeforge import catalog, filmqueue, films, owned, pictures, thermal
+from animeforge import catalog, filmqueue, films, owned, pictures, thermal, voicejobs
 from animeforge.comfy import ComfyDown
 from animeforge.config import Settings
 from animeforge.db import Database
 from animeforge.engines.anima import AnimaEngine, need
-from animeforge.engines.base import Cancelled, Engine, Engines, GpuLost, Job, Overheated
+from animeforge.engines.base import Cancelled, Engine, Engines, GpuLost, Job, Overheated, PowerUnsafe
 from animeforge.filmrun import LoadFailed, Runner, TaskFailed
 from animeforge.films import Refused, new_id
 from animeforge.gpu import GpuArbiter, GpuBusy
@@ -161,6 +163,8 @@ def explain(error: Exception, kind: str = "image", resolution: str = "") -> tupl
                 "« Relancer la file »."), True
     if isinstance(error, Overheated):
         return str(error), True  # déjà rédigé pour l'utilisateur
+    if isinstance(error, PowerUnsafe):
+        return f"{error} Rétablis la limite de puissance, puis clique sur « Relancer la file ».", True
     if isinstance(error, GpuLost):
         return "La carte graphique ne répond plus. Redémarre le container, puis clique sur « Relancer la file ».", True
     if disk_full(error):
@@ -190,6 +194,7 @@ class Studio:
         self.stopping = threading.Event()
         self.current: str | None = None  # image de la page Générer en cours
         self.task = None  # calcul de film en cours
+        self.voicing = None  # étape de voix en cours
         self.cancel = threading.Event()
         self.live: dict = {}
         self.resumed: str | None = None
@@ -201,7 +206,7 @@ class Studio:
         self.thread: threading.Thread | None = None
         self.reclaim_left = RECLAIM_TRIES  # zéro : le calcul d'un AnimeForge tué net est repris, ou abandonné
         self.reclaim_at = 0.0
-        self._queue_file = None
+        self._queue_file = self._voice_marker = None
 
     # --- vie du service
 
@@ -228,19 +233,27 @@ class Studio:
             with self.db() as db, db.transaction():
                 db.conn.execute("UPDATE media SET status = 'queued' WHERE status = 'running'")
                 db.conn.execute("UPDATE tasks SET status = 'queued' WHERE status = 'running'")
+                voicejobs.requeue(db)
                 filmqueue.set_state(db, waiting=None)
                 films.forget_orphans(db)
                 filmqueue.sync(db)
         except BaseException:
             file.close()
             raise
-        self._queue_file = file
+        # Dit au terminal que ce processus sait calculer les voix : une version précédente ne le prend pas.
+        marker = open(self.settings.voice_lock, "a")
+        try:
+            fcntl.flock(marker, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:  # impossible tant que le verrou de la file est tenu
+            pass
+        self._queue_file, self._voice_marker = file, marker
         return True
 
     def leave_queue(self):
         if self._queue_file:
+            self._voice_marker.close()
             self._queue_file.close()
-            self._queue_file = None
+            self._queue_file = self._voice_marker = None
 
     def start(self):
         self.prepare()
@@ -552,7 +565,7 @@ class Studio:
         if found is None:
             return False
         kind, row = found
-        (self._work if kind == "images" else self._compute)(row)
+        {"images": self._work, "film": self._compute, "voice": self._voice}[kind](row)
         return True
 
     def _reclaimed(self) -> bool:
@@ -590,13 +603,14 @@ class Studio:
                                   "Vérifie l'espace disque, puis réessaie.")
             with db.transaction():
                 db.conn.execute("UPDATE tasks SET status = 'queued' WHERE status = 'running'")
+                voicejobs.requeue(db)
                 found = filmqueue.pick(db)
                 if found is None:
                     return None
                 kind, row = found
-                table = "media" if kind == "images" else "tasks"
+                table = {"images": "media", "film": "tasks", "voice": "voice_requests"}[kind]
                 db.conn.execute(f"UPDATE {table} SET status = 'running' WHERE id = ?", (row["id"],))
-                if kind != "images":
+                if kind == "film":
                     films.touch(db, row["project"])
                     films.stamp(db)
             self.cancel.clear()
@@ -605,12 +619,14 @@ class Studio:
                          "value": 0, "max": 0, "started": time.monotonic()}
             if kind == "images":
                 self.current = row["id"]
+            elif kind == "voice":
+                self.voicing = row
             else:
                 self.task = row
                 self.live.update(kind=row["kind"], shot=row["shot"], number=None)
         if kind == "images":
             self._changed(row["id"])
-        else:
+        elif kind == "film":
             self._film_live()
         return found
 
@@ -715,6 +731,61 @@ class Studio:
                     self._set_queue(error=stop)
             self._publish_film_live(task["project"], None)
 
+    def _voice(self, row):
+        """Une étape de voix pour une scène. Comme un film : la carte sous le verrou, jamais pendant un rendu."""
+        engine = getattr(self.engines, row["step"])  # une étape porte le nom de son moteur
+        job = Job(row["step"], "", params={"voice": row["voice"], "scene": row["scene"], "speakers": row["speakers"],
+                                           "target": row["target"]},
+                  progress=self._progress, paused=self._paused, cancelled=self._voice_cancelled(row["id"]))
+        outcome, stop = {"status": "queued"}, None
+        try:
+            if engine is None:
+                raise RuntimeError("Le moteur voix n'est pas disponible dans cette installation.")
+            self._use(engine)
+            outcome = voicejobs.outcome(engine.run(job).text)
+            self._set_queue(waiting=None)
+        except Cancelled:
+            pass  # annulation (la demande n'existe plus) ou arrêt : elle reprendra au redémarrage
+        except Exception as error:
+            if waiting := waits(error):  # rien n'a échoué : la phrase suffit, sans trace
+                log.info("voix %s : %s", row["voice"], waiting)
+            else:
+                log.exception("voix %s, étape %s en échec", row["voice"], row["step"])
+            self._release()
+            if waiting:
+                with self.lock:
+                    self._wait(waiting)
+            elif is_general(error):
+                stop = explain(error)[0]
+            else:
+                outcome = voicejobs.failure(str(error))
+        finally:
+            with self.lock:
+                self.voicing, self.live = None, {}
+            try:
+                with self.db() as db, db.transaction():
+                    voicejobs.finish(db, row["id"], **outcome)  # sans effet si la demande a été annulée
+                    filmqueue.sync(db)
+            finally:  # l'arrêt ne s'annonce qu'une fois la demande remise en attente
+                if stop:
+                    self._set_queue(error=stop)
+
+    def _voice_cancelled(self, ident: int):
+        """Annulée : sa ligne a disparu, qu'elle l'ait été par ce processus ou par le terminal."""
+        looked = [0.0]
+
+        def cancelled() -> bool:
+            if self.stopping.is_set() or self.cancel.is_set():
+                return True
+            if time.monotonic() - looked[0] < 0.5:
+                return False
+            looked[0] = time.monotonic()
+            with self.db() as db:
+                if not voicejobs.exists(db, ident):
+                    self.cancel.set()
+            return self.cancel.is_set()
+        return cancelled
+
     def _film_cancelled(self, task):
         """Annulé par une page, ou par la base si c'est le terminal qui calcule."""
         looked = [0.0]
@@ -817,7 +888,7 @@ class Studio:
     def _progress(self, value: int, maximum: int):
         with self.lock:
             if (self.current is None and self.task is None) or self.cancel.is_set():
-                return
+                return  # une étape de voix n'a pas d'avancement à montrer
             step = "Dessin" if self.task is None or self.task["kind"] == "image" else "Calcul"
             self.live.update(step=step if value < maximum else "Finition", value=value, max=maximum)
             ident = self.current

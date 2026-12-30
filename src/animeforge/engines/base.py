@@ -30,13 +30,17 @@ class TemperatureUnknown(Overheated):
     """La température est illisible : aucun calcul à l'aveugle. Le texte peut être montré tel quel."""
 
 
+class PowerUnsafe(Outage):
+    """La limite de puissance de la carte n'est pas celle exigée. Le texte peut être montré tel quel."""
+
+
 class Cancelled(RuntimeError):
     """La demande a été annulée pendant le calcul."""
 
 
 @dataclass
 class Job:
-    step: str  # storyboard, shot, voice, image, qc-image, video, qc-video, upscale, music
+    step: str  # storyboard, shot, voice, image, qc-image, video, qc-video, upscale, music, separate, segment
     prompt: str
     seed: int = 0
     out: Path | None = None  # fichier à écrire
@@ -94,5 +98,8 @@ class Engines:
     video: Engine
     upscale: Engine | None
     music: Engine | None
+    # Étapes du moteur voix, pour une scène ; leur rapport JSON est dans Result.text.
+    separation: Engine | None = None
+    speakers: Engine | None = None
     # Arrête le calcul laissé par un AnimeForge tué net et libère sa VRAM. À appeler avec le verrou du GPU.
     reclaim: Callable[[], None] = field(default=lambda: None, repr=False)

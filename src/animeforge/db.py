@@ -137,6 +137,24 @@ CREATE TABLE IF NOT EXISTS queue_state (
     holder INTEGER,                             -- demande dont l'étape est commencée
     stage TEXT
 );
+-- Voix (AF-42). Table à part : une version précédente l'ignore. AUTOINCREMENT : le numéro d'une demande annulée
+-- ne sert jamais à une autre, pendant qu'un calcul la termine encore.
+CREATE TABLE IF NOT EXISTS voice_requests (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    voice TEXT NOT NULL,                        -- identifiant de la voix, dossier de moteur-voix/voices
+    scene TEXT NOT NULL,                        -- empreinte SHA-256 de la scène
+    name TEXT NOT NULL,                         -- nom du fichier, pour l'affichage
+    step TEXT NOT NULL,                         -- separation (étape 05) ou speakers (étape 06)
+    speakers INTEGER,                           -- nombre de personnes, s'il est connu
+    target TEXT,                                -- groupe choisi comme la voix cherchée
+    status TEXT NOT NULL DEFAULT 'queued',      -- queued, running, question, done, failed
+    question TEXT,                              -- JSON {kind, text, choices}
+    error TEXT,
+    result TEXT,                                -- JSON
+    created REAL NOT NULL,
+    updated REAL NOT NULL,
+    UNIQUE (voice, scene, step)
+);
 CREATE TABLE IF NOT EXISTS storyboards (        -- storyboards remplacés, gardés
     project TEXT NOT NULL, revision INTEGER NOT NULL, text TEXT NOT NULL, PRIMARY KEY (project, revision)
 );

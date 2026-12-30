@@ -2,7 +2,7 @@
 
 Ce qui calcule dans AnimeForge, avec quelle version, quels réglages et quelle licence. Chiffres détaillés : [mesures](mesures.md). Assemblage : [architecture](architecture.md).
 
-## État au 26/12/2026
+## État au 30/12/2026
 
 | Rôle | Modèle | État |
 |---|---|---|
@@ -11,6 +11,8 @@ Ce qui calcule dans AnimeForge, avec quelle version, quels réglages et quelle l
 | Vidéo | AniSora V3.2 | **ligne de commande** : scripts de mesure ; moteur prêt pour la chaîne du film |
 | Contrôle des images et des vidéos | Qwen4, avec son module d'image | module téléchargé, **jamais exécuté** (AF-12) |
 | Voix | Qwen3-TTS 1.7B | téléchargé, **jamais exécuté** (AF-11) |
+| Voix imitées : séparation | BS-RoFormer ep 317 | **ligne de commande** : `animeforge voice`, étape 05 (AF-42) |
+| Voix imitées : découpage et locuteurs | silero-vad, ECAPA, sur processeur | **ligne de commande** : `animeforge voice`, étape 06 (AF-42) |
 | Musique | ACE-Step 1.5 Turbo | un seul essai (AF-28), son non jugé (AF-13) |
 | Agrandissement | SeedVR2 3B | téléchargé, essayé par un script **sur des images seulement**, non retenu pour elles (AF-32) ; vidéo jamais essayée (AF-13) |
 | Images intermédiaires | RIFE v4.26 | téléchargé, **jamais exécuté** (AF-13) |
@@ -18,6 +20,8 @@ Ce qui calcule dans AnimeForge, avec quelle version, quels réglages et quelle l
 | Retouche d'image | Qwen-Image-Edit-2511 | téléchargé, **essayé par des scripts seulement** (AF-15), **non retenu** pour ajouter les personnages ; aucun moteur dans l'application |
 
 `engines/real.py` réunit Qwen4, Anima et AniSora pour un film muet : ni voix, ni agrandissement, ni musique. Leur enchaînement est [mesuré](mesures.md#enchaînement-des-vrais-moteurs-af-10-26122026) sur un plan.
+
+`engines/voice.py` lance les étapes de `moteur-voix/` dans leur propre environnement, une scène à la fois, sous le verrou de la carte. Pause thermique : l'étape est figée. Coupure à 109 °C : elle est arrêtée et n'est pas relancée. L'étape 06 pose une question au lieu de deviner le nombre de personnes ou, sans références, la personne cible.
 
 ## VRAM
 
@@ -27,6 +31,7 @@ La carte a 25,75 Go. Un seul gros modèle y tient à la fois.
 |---|---|---|
 | Anima, jusqu'à 1248x720 | 12,4 Go | 13,0 Go |
 | Anima, 1080p | 14,4 à 24,5 Go selon le format | 15 à 24,3 Go, avant chaque image |
+| Séparation de la voix, 108 s | 3,9 Go | 8 Go |
 | Qwen4, contexte de 16384 tokens | 21,3 Go | 20,8 Go |
 | AniSora, 832x480, 65 images | 19,5 Go | 21,0 Go |
 | AniSora, 832x480, 81 images (5 s) | 20,2 Go | 21,0 Go |

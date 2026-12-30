@@ -22,6 +22,8 @@ class Settings:
     # Les deux seuls noms sous lesquels l'interface répond, et pour lesquels l'autorité peut signer.
     address: str = field(default_factory=lambda: os.environ.get("ANIMEFORGE_ADDRESS", "192.168.0.128"))
     name: str = "animeforge.local"
+    # Moteur voix isolé (AF-42) : ses scripts, ses voix et ses environnements.
+    voice_dir: Path = _env_path("ANIMEFORGE_VOICE_DIR", str(Path(__file__).resolve().parents[2] / "moteur-voix"))
     llama_port: int = 8190
     comfy_url: str = "http://127.0.0.1:8188"
     https_port: int = 8443
@@ -60,6 +62,11 @@ class Settings:
     def queue_lock(self) -> Path:
         """Tenu par le seul processus qui calcule la file : le service, ou le terminal s'il est arrêté."""
         return self.projects_dir / "file.lock"
+
+    @property
+    def voice_lock(self) -> Path:
+        """Tenu avec `queue_lock` par une version qui sait calculer les voix."""
+        return self.projects_dir / "voix.lock"
 
     @property
     def media_dir(self) -> Path:

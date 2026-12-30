@@ -8,7 +8,7 @@ import time
 import warnings
 from contextlib import closing
 
-from animeforge import films, owned, terminal
+from animeforge import films, owned, terminal, voicecli
 from animeforge.config import Settings
 from animeforge.db import Database
 from animeforge.engines.fake import Scenario, fake_engines
@@ -79,6 +79,7 @@ def build_parser() -> argparse.ArgumentParser:
     actions = cleanup.add_subparsers(dest="action", required=True)
     shown = actions.add_parser("preview", help="ce qui serait supprimé ; ne change rien")
     shown.add_argument("--days", type=int, choices=(7, 30, 90), help="durée à essayer, sinon celle du réglage")
+    voicecli.add_parser(commands)
     commands.add_parser("password", help="remplacée par « account »")
     return parser
 
@@ -496,6 +497,8 @@ def main(argv: list[str] | None = None) -> int:
         return manage_certificates(settings, args.action)
     if args.command == "cleanup":
         return show_cleanup(settings, args.days)
+    if args.command == "voice":
+        return voicecli.run(settings, args)
     if args.command == "password":
         from animeforge.accounts import COMMAND
 

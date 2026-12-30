@@ -168,6 +168,17 @@ Code de sortie 78 : compte ou certificat manquant ou illisible. systemd ne relan
 | « projet inconnu : … », « plan inconnu : … » | identifiant faux | `animeforge status` |
 | « Interrompu. Ce qui était terminé est gardé… » | Ctrl+C | `resume` |
 
+## Voix (terminal)
+
+| Message | Cause | Solution |
+|---|---|---|
+| « Le service en cours est d'une version qui ne traite pas les voix… » | le site n'a pas été réinstallé depuis AF-42 | `scripts/install-web.sh`, ou arrêter le service, `animeforge voice run`, puis le relancer |
+| « La voix … n'existe pas » ou « n'a aucune scène analysée » | bibliothèque vide | la commande `voice.py` indiquée dans le message |
+| « question » dans `voice status` | nombre de personnes ou voix cherchée inconnus | la commande `voice answer` affichée sous la question |
+| « attend la séparation, qui a échoué » | la scène n'a pas été séparée | lire l'erreur de la séparation, puis `animeforge voice prepare ID` |
+| « L'étape voix s'est arrêtée sans rapport… Journal : … » | le script a planté | lire le journal indiqué, dans `moteur-voix/logs/` |
+| « ComfyUI calcule déjà… », « Carte limitée à … W » ou « La carte graphique a atteint la température de coupure… » | panne générale, file arrêtée | corriger la cause, puis « Relancer la file » dans le site |
+
 ## Installation de l'interface (`scripts/install-web.sh`)
 
 | Message | Cause | Solution |

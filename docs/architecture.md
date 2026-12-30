@@ -5,7 +5,9 @@
 - **L'interface web** crée de vraies images avec Anima.
 - **La chaîne du film** (AF-10) va d'une idée à une scène muette avec Qwen4, Anima et AniSora, depuis le site ou le terminal. La chaîne complète, avec voix, contrôle, agrandissement et musique, n'existe qu'en simulé (`demo`).
 
-Les modèles de voix, de musique et de finition sont téléchargés, mais n'ont jamais été exécutés. Celui de retouche (Qwen-Image-Edit-2511) est téléchargé et essayé (AF-15), mais pas encore branché dans l'application. Celui de bruitages (MMAudio) est choisi, mais pas téléchargé. Versions, réglages et licences : [moteurs.md](moteurs.md).
+Le moteur voix (AF-42) est un composant isolé, `moteur-voix/`, avec ses propres environnements : il sépare et trie les voix de scènes existantes, par la file commune. Il ne joue encore aucune réplique d'un film.
+
+Le modèle de synthèse vocale et ceux de finition sont téléchargés, mais pas branchés. Celui de retouche (Qwen-Image-Edit-2511) est téléchargé et essayé (AF-15), mais pas encore branché dans l'application. Celui de bruitages (MMAudio) est choisi, mais pas téléchargé. Versions, réglages et licences : [moteurs.md](moteurs.md).
 
 ## But
 

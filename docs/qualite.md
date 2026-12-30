@@ -234,6 +234,15 @@ Aussi, propres aux films :
 - [ ] Suppression automatique : un film en file, en attente, annulé ou en échec garde toutes ses prises, pendant qu'une création témoin part (`test_films_base.py`).
 - [ ] Base d'AF-31 (`tests/e2e/base-af31.sql`, figée) : migrée sans perte, rouverte, et encore utilisable par la version précédente.
 
+## 10. Voix (AF-42)
+
+- [ ] Vraie étape 06, sur une copie jetable de `moteur-voix/` et un faux ComfyUI : tuée net et par SIGTERM à plusieurs moments, manifeste identique après reprise, aucun processus ni fichier `.tmp` restant.
+- [ ] Verrou de la carte tenu pendant 06 ; aucun processus voix pendant un rendu.
+- [ ] Sans N, sans références, N absurde, réponse périmée ou d'une autre scène : une question ou un refus, jamais un choix.
+- [ ] Réplique de test : 1 ms de recouvrement, scène renommée ou remplacée, copie renommée, ligne ajoutée après coup. `09_train.py` est lancé pour de vrai, avec et sans `--dataset`. Aussi : ancien manifeste sans empreinte, fichier substitué avant leur ajout, `--resume` après une réplique réservée, note absente ou modifiée.
+- [ ] Regroupement et parole perdue mesurés sur d'autres personnes que celles de l'essai, avec 2, 3 et 4 personnes.
+- [ ] Base ouverte par la version précédente, puis de nouveau par la nouvelle : images calculées, demandes de voix intactes.
+
 ## Notes
 
 De 1 à 5, avec une phrase de justification. **En dessous de 4 sur un point, le lot est refusé.**

@@ -2,6 +2,15 @@
 
 Une entrée par carte Trello, la plus récente en haut. Le détail est dans les commits (`git log --grep AF-09`), les chiffres dans [docs/mesures.md](docs/mesures.md).
 
+## AF-42 · Moteur voix isolé (30/12/2026)
+
+- ML-Anime-Voice vit dans `moteur-voix/`, avec ses propres environnements Python. Il tourne sous ROCm ; le chemin CUDA n'a pas changé.
+- **Séparation** (BS-RoFormer) puis **découpage** : parole détectée, empreinte de voix, regroupement par personne, contrôle qualité. Commande : `animeforge voice`.
+- Sans le nombre de personnes, ou sans extraits de référence, l'étape pose une question au lieu de deviner.
+- Les voix passent par la file commune : jamais pendant un rendu, reprise après une coupure. Après une coupure thermique, rien n'est relancé.
+- L'entraînement n'accepte que des segments validés, reconnus à leur contenu. Les répliques de `test/` en sont exclues, reprise comprise.
+- Limites : éprouvé sur un extrait fabriqué et facile, aucun son écouté. Selon les scènes, 10 à 49 % de la parole est écartée : seuils à régler. Une voix en file ne s'annule qu'au terminal.
+
 ## AF-37 · Chaque utilisateur ne voit que ses créations (29/12/2026)
 
 - Chaque projet et chaque personnage appartient à un compte ; images, films et prises suivent leur projet. La création d'un autre répond comme si elle n'existait pas.

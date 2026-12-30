@@ -336,6 +336,37 @@ Une seule file pour les films et les images de la page Générer, pour le site e
 - Service arrêté : le terminal fait tourner la même file lui-même, dans son ordre, jusqu'à ce que sa demande s'arrête. Un seul processus à la fois (verrou).
 - `demo` reste la chaîne complète simulée (voix et musique comprises), hors file.
 
+## Voix (AF-42)
+
+**Aucune route nouvelle, aucune interface** : les voix se préparent au terminal et passent par la [file commune](#file-commune).
+
+### Dans la file
+
+- `GET /api/queue` et l'événement `queue` (administrateur seul, comme le reste de la file) : une entrée `{id, kind: "voice", film: null, batch: null, name: "Voix ID", running, paused: false, estimate: 0, starts_in, mine: true}`, une par voix qui a quelque chose à calculer. `estimate` vaut 0 : aucune durée n'a été mesurée par scène. `holding` ne désigne jamais une voix. `PUT /api/queue/order` la déplace comme les autres ; `PATCH` (pause, reprise) vaut aussi pour elle. Aucune route ne l'annule : `animeforge voice cancel ID`.
+- Une étape tient le verrou de la carte, découpage sur processeur compris : **jamais une voix pendant un rendu**. Toutes les séparations d'une voix, puis ses découpages ; le découpage d'une scène attend sa séparation.
+- Une question sort la demande de la file sans retenir les autres ; la réponse l'y remet, à la fin.
+- Arrêt du service, carte prise, panne générale : mêmes règles que les films. Une étape faite n'est jamais redemandée, et les scripts sautent ce qui est déjà écrit. Une scène en échec n'arrête pas les autres. Après une coupure thermique, la file s'arrête : rien n'est relancé sans ton accord.
+
+### Table `voice_requests`
+
+`id, voice, scene (SHA-256), name (fichier), step (separation|speakers), speakers, target, status (queued|running|question|done|failed), question (JSON), error, result (JSON), created, updated`. Unique par `(voice, scene, step)`. Table ajoutée, aucune autre modifiée : une version précédente du service l'ignore.
+
+### Terminal
+
+| Commande | Effet |
+|---|---|
+| `animeforge voice prepare ID [--speakers N]` | met en file la séparation et le découpage des scènes analysées par `voice.py add` ; relance les échecs ; ne refait rien de fini |
+| `animeforge voice status [ID]` | état de chaque scène, questions, commande pour y répondre |
+| `animeforge voice answer ID [--scene NOM] --speakers N` | nombre de personnes ; sans `--scene`, toutes les scènes qui le demandent |
+| `animeforge voice answer ID --scene NOM --target GROUPE` | le groupe qui est la voix cherchée, ou `none` |
+| `animeforge voice run` | calcule la file depuis le terminal, service arrêté |
+| `animeforge voice cancel ID` | retire les demandes de la voix, calcul en cours compris ; les fichiers faits restent |
+
+- Le nombre de personnes n'est jamais deviné : sans lui, le découpage pose la question. S'il change, le groupe déjà choisi est oublié.
+- Service en marche : la commande dépose la demande et suit son avancement. Service d'une version qui ne connaît pas les voix : elle le dit et s'arrête ; la demande attend la réinstallation. Service arrêté : le terminal calcule lui-même.
+- `--simulate` (`prepare`, `answer`, `run`) : moteurs simulés, refusé quand le service tourne.
+- `ANIMEFORGE_VOICE_DIR` change le dossier du moteur voix (par défaut `moteur-voix/` du dépôt).
+
 ## File d'attente
 
 **Depuis AF-10**, les images entrent dans la [file commune](#file-commune) : ordre modifiable, pause, carte prise = attente, et une panne générale arrête la file sans rien mettre en échec : les demandes restent en attente.

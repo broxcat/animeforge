@@ -1,11 +1,11 @@
-"""File commune aux films et aux images de la page Générer : un ordre, une pause, un calcul à la fois.
+"""File commune aux films, aux images de la page Générer et aux voix : un ordre, une pause, un calcul à la fois.
 
-Les entrées se déduisent des demandes (`tasks` et `media`) ; seul leur ordre est propre à la file. La demande
+Les entrées se déduisent des demandes (`tasks`, `media` et `voice_requests`) ; seul leur ordre est propre à la file. La demande
 commencée finit son étape (`holder`, `stage`) avant qu'une autre prenne son tour. Fonctions appelées dans une
 transaction.
 """
 
-from animeforge import catalog, films, owned
+from animeforge import catalog, films, owned, voicejobs
 from animeforge.db import Database
 
 
@@ -17,6 +17,7 @@ def sync(db: Database):
     wanted += [("images", r["batch"]) for r in db.conn.execute(
         "SELECT batch, MIN(created), MIN(seq) FROM media WHERE status IN ('queued', 'running') GROUP BY batch "
         "ORDER BY 2, 3")]
+    wanted += [("voice", voice) for voice in voicejobs.waiting(db)]
     present = {(r["kind"], r["ref"]): r["id"] for r in db.conn.execute("SELECT * FROM queue")}
     for key, ident in present.items():
         if key not in wanted:
@@ -54,6 +55,9 @@ def item(db: Database, entry, stage: str | None = None):
         found = db.conn.execute("SELECT * FROM media WHERE batch = ? AND status = 'queued' ORDER BY created, seq DESC "
                                 "LIMIT 1", (entry["ref"],)).fetchone()
         return ("images", found) if found else None
+    if entry["kind"] == "voice":
+        found = voicejobs.pending(db, entry["ref"], stage)
+        return (found["step"], found) if found else None
     board = films.board_of(db, entry["ref"])
     order = [s.id for s in board.shots] if board else []
     waiting = [t for t in films.tasks_of(db, entry["ref"])
@@ -108,6 +112,13 @@ def _public(db: Database, summary, viewer: str | None) -> dict:
             seconds = (film["estimate"] or {}).get("next_stop", 0)
             shown = {"film": film["id"], "batch": None, "name": film["name"], "paused": film["paused"],
                      "running": film["state"] == "running"}
+        elif entry["kind"] == "voice":
+            rows = voicejobs.open_requests(db, entry["ref"])
+            if not rows:
+                continue
+            seconds = 0  # durée jamais mesurée par scène : aucune estimation
+            shown = {"film": None, "batch": None, "name": f"Voix {entry['ref']}", "paused": False,
+                     "running": any(r["status"] == "running" for r in rows)}
         else:
             rows = db.conn.execute("SELECT * FROM media WHERE batch = ? AND status IN ('queued', 'running')",
                                    (entry["ref"],)).fetchall()
@@ -117,14 +128,17 @@ def _public(db: Database, summary, viewer: str | None) -> dict:
             shown = {"film": None, "batch": entry["ref"], "name": rows[0]["prompt"][:80], "paused": False,
                      "running": any(r["status"] == "running" for r in rows)}
         shown = {"id": str(entry["id"]), "kind": entry["kind"], **shown, "estimate": seconds, "starts_in": before}
-        project = entry["ref"] if entry["kind"] == "film" else rows[0]["project"]
-        shown["mine"] = viewer is None or owned.project_owner(db, project) == viewer
+        if entry["kind"] == "voice":  # sans compte : la file n'est montrée qu'à l'administrateur
+            shown["mine"] = True
+        else:
+            project = entry["ref"] if entry["kind"] == "film" else rows[0]["project"]
+            shown["mine"] = viewer is None or owned.project_owner(db, project) == viewer
         if not shown["mine"]:
             shown.update(film=None, batch=None, name="")
         if not (shown["paused"] or now["paused"]):
             before += seconds
         found.append(shown)
-        if entry["id"] == now["holder"] and not shown["paused"]:
+        if entry["id"] == now["holder"] and not shown["paused"] and entry["kind"] != "voice":
             left = [t for t in films.tasks_of(db, entry["ref"]) if t["kind"] == now["stage"] and t["status"] != "failed"
                     ] if entry["kind"] == "film" else rows
             if left:

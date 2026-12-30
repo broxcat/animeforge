@@ -11,6 +11,7 @@ from animeforge.pipeline import Pipeline
 def settings(tmp_path):
     return Settings(projects_dir=tmp_path / "projects", gpu_lock=tmp_path / "gpu.lock",
                     config_dir=tmp_path / "config", backup_dir=tmp_path / "sauvegardes", address="192.168.0.128",
+                    voice_dir=tmp_path / "moteur-voix",
                     width=208, height=120, image_width=208, image_height=120, final_width=320, final_height=180)
 
 
@@ -27,7 +28,7 @@ def throwaway_folders(tmp_path, monkeypatch):
     """Une commande lancée par un test lit et prépare la base et les comptes : jamais les vrais, même si les
     variables ne sont pas dans le terminal qui lance pytest. Mêmes dossiers que `settings`."""
     for name, folder in (("CONFIG_DIR", "config"), ("PROJECTS", "projects"), ("GPU_LOCK", "gpu.lock"),
-                         ("BACKUPS", "sauvegardes")):
+                         ("BACKUPS", "sauvegardes"), ("VOICE_DIR", "moteur-voix")):
         monkeypatch.setenv(f"ANIMEFORGE_{name}", str(tmp_path / folder))
 
 

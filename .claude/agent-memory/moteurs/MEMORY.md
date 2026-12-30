@@ -8,3 +8,4 @@
 - [AF-15 étape 2, méthode a](af15-etape2-methode-a.md) — ajout de personnages refusé (0/15, puis 1/15 avec rectangle) ; second angle de pièce bon ; bord fondu piégeux
 - [Page Voix, AF-28](af28-page-voix.md) — composants prouvés le 29/12 ; ECAPA sur processeur ; pic de VRAM bref ; reprise d'Applio à vérifier
 - [uv télécharge torch, AF-42](af42-uv-torch-telechargement.md) — calcul de versions = 1 Go reçu ; recette sans réseau qui marche, coupure automatique sur les octets
+- [Étapes 05 et 06, AF-42](af42-etapes-05-06.md) — prouvées sur extrait fabriqué ; seuils à recalibrer sur un vrai anime ; ECAPA à 8 fils

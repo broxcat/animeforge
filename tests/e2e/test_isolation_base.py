@@ -145,8 +145,10 @@ def test_dans_l_application(real, tmp_path, tls):
             media = admin.all_media()
             assert len(media) == len(set(media)) == TRUTH["media"] and len(admin.ok("GET", "/api/films")) == TRUTH["films"]
             for ident in media:
-                for kind in ("file", "thumb"):
-                    assert admin.raw("GET", f"/api/media/{ident}/{kind}")[0] == 200, (ident, kind)
+                for kind, name in (("file", f"{ident}.png"), ("thumb", f"{ident}.thumb.webp")):
+                    # Image supprimée du vrai site depuis la copie de la base : son fichier manque, 404 attendu.
+                    wanted = 200 if (FILES / "media" / name).is_file() else 404
+                    assert admin.raw("GET", f"/api/media/{ident}/{kind}")[0] == wanted, (ident, kind)
             for (take, project, path) in site.rows("SELECT id, project, path FROM takes"):
                 wanted = 200 if (folder / "projets" / project / path).is_file() else 404
                 assert admin.raw("GET", f"/api/takes/{take}/file", Range="bytes=0-9")[0] in ((200, 206) if wanted == 200 else (404,)), take
