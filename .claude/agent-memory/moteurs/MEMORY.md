@@ -7,3 +7,4 @@
 - [Images 1080p, AF-32](af32-images-1080p.md) — Anima direct retenu ; essayer sur la carte petite puis grande image ; SeedVR2 efface les détails
 - [AF-15 étape 2, méthode a](af15-etape2-methode-a.md) — ajout de personnages refusé (0/15, puis 1/15 avec rectangle) ; second angle de pièce bon ; bord fondu piégeux
 - [Page Voix, AF-28](af28-page-voix.md) — composants prouvés le 29/12 ; ECAPA sur processeur ; pic de VRAM bref ; reprise d'Applio à vérifier
+- [uv télécharge torch, AF-42](af42-uv-torch-telechargement.md) — calcul de versions = 1 Go reçu ; recette sans réseau qui marche, coupure automatique sur les octets

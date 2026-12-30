@@ -1,0 +1,98 @@
+# Configuration de la pipeline.
+# Tous les chemins sont relatifs à la racine du projet.
+# Les seuils marqués [à calibrer] sont des points de départ : à ajuster en
+# écoutant un échantillon accepté et un échantillon rejeté.
+
+paths:
+  voices: voices                      # bibliothèque : une voix par personnage et par langue
+  sources: data/00_sources            # originaux, jamais modifiés
+  extracted: data/01_extracted        # WAV extraits, un sous-dossier par voix
+  separated: data/02_separated        # voix isolées
+  segments: data/03_segments          # segments découpés par le VAD
+  speaker: data/04_speaker            # segments attribués au locuteur cible
+  dataset: data/05_dataset            # dataset final validé
+  reference: data/reference           # extraits de référence du locuteur cible
+  inference_input: data/inference/input
+  inference_output: data/inference/output
+  models: models                      # poids téléchargés et modèles entraînés
+  external: external                  # outils tiers (Applio)
+  reports: reports                    # rapports JSON et Markdown
+  logs: logs                          # journaux d'exécution
+
+audio:
+  # Extraction : WAV PCM 24 bits, fréquence et canaux d'origine, sans filtre ni normalisation.
+  # En 5.1, le canal central et un mixage stéréo sont extraits tous les deux.
+  languages:                          # langues acceptées par voice.py et étiquettes de piste équivalentes
+    jpn: [jpn, ja, jp]
+    fra: [fra, fre, fr]
+  dataset_sample_rate: 40000          # Hz ; valeur par défaut d'Applio (choix : 32000, 40000, 48000)
+  dataset_channels: 1                 # RVC s'entraîne en mono
+
+separation:
+  # Modèle BS-RoFormer listé dans la documentation d'audio-separator.
+  model: model_bs_roformer_ep_317_sdr_12.9755.ckpt
+  stem: Vocals                        # seule la voix est conservée
+  output_format: WAV                  # pas de compression avec perte
+  batch_size: 1                       # minimum : adapté à 6 Go de VRAM
+
+segments:
+  min_duration_s: 3.0                 # plus court : empreinte vocale peu fiable
+  max_duration_s: 10.0                # plus long : risque de mélanger des locuteurs
+  # En mode "Skip", Applio 3.7.2 écarte sans avertir les segments de plus de
+  # 6,75 s environ. Conserver cut_preprocess: Automatic, ou baisser le maximum à 6.5.
+  padding_ms: 100                     # marge avant et après la parole, évite de couper les attaques
+  min_silence_ms: 300                 # silence minimal qui sépare deux segments
+  vad_threshold: 0.5                  # probabilité de parole Silero ; plus haut = plus strict
+
+thresholds:
+  silence_dbfs: -42.0                 # sous ce niveau : silence (même valeur que le découpeur d'Applio)
+  max_silence_ratio: 0.3              # part maximale de silence dans un segment [à calibrer]
+  clipping_peak: 0.99                 # amplitude (0 à 1) à partir de laquelle un échantillon est saturé
+  max_clipping_ratio: 0.0005          # part maximale d'échantillons saturés, soit 0,05 % [à calibrer]
+  max_reverb_rt60_s: 0.5              # réverbération estimée maximale, en secondes [à calibrer]
+  speaker_similarity_accept: 0.60     # similarité cosinus : accepté à partir de ce score [à calibrer]
+  speaker_similarity_review: 0.45     # entre ce score et "accept" : écoute manuelle ; dessous : rejeté [à calibrer]
+
+speaker_id:
+  model: speechbrain/spkrec-ecapa-voxceleb  # empreinte vocale ECAPA-TDNN
+  sample_rate: 16000                  # Hz ; fréquence attendue par ce modèle
+  min_reference_clips: 5              # extraits de référence propres, avec des émotions variées
+
+voices:
+  # Objectifs affichés par voice.py status. Points de départ, à ajuster à l'écoute.
+  target_minutes: 15                  # voix propre et validée visée pour une bonne version
+  emotion_minutes:                    # minutes visées par émotion ; ces noms sont ceux de la page de validation
+    neutre: 5
+    colère: 2
+    cri: 1.5
+    chuchotement: 1
+    rire: 1
+    joie: 1
+    tristesse: 1
+  pitch_bands_hz:                     # hauteur médiane d'un segment, [minimum, maximum[
+    grave: [50, 130]
+    moyenne: [130, 220]
+    aiguë: [220, 350]
+    très aiguë: [350, 1100]
+
+training:
+  sample_rate: 40000                  # Hz ; provisoire, à confirmer d'après les sources (40000 ou 48000)
+  vocoder: HiFi-GAN                   # valeur par défaut d'Applio, compatible avec tous les clients RVC
+  embedder: contentvec                # encodeur de contenu proposé par Applio
+  f0_method: rmvpe                    # extraction de hauteur
+  cut_preprocess: Automatic           # Applio redécoupe lui-même en tranches de 3 s
+  chunk_length_s: 3.0                 # durée des tranches, utilisée seulement par le mode Simple
+  chunk_overlap_s: 0.3                # recouvrement des tranches, utilisé seulement par le mode Simple
+  process_effects: false              # filtre passe-haut 48 Hz d'Applio ; inutile sur des voix déjà nettoyées
+  normalization: post                 # normalise chaque tranche (valeur par défaut de l'interface d'Applio)
+  include_mutes: 2                    # extraits silencieux ajoutés pour apprendre le silence
+  max_speech_loss: 0.05               # alerte si plus de 5 % de la parole (VAD) disparaît au prétraitement
+  batch_size: 4                       # point de départ pour 6 Go de VRAM
+  batch_size_fallback: 2              # utilisé seulement si la mémoire manque
+  vram_margin_mib: 400                # VRAM laissée au système ; le reste de la VRAM libre est la limite stricte
+  gradient_checkpointing: true        # réduit la VRAM, entraînement plus lent
+  cache_dataset_in_gpu: false         # garder la VRAM pour le modèle
+  total_epochs: 200                   # valeur par défaut d'Applio ; choisir ensuite à l'écoute
+  save_every_epoch: 10                # fréquence des sauvegardes, en epochs
+  save_only_latest: true              # un seul point de reprise ; sinon environ 1,3 Go par sauvegarde
+  save_every_weights: true            # garder un petit modèle à chaque sauvegarde, pour comparer à l'écoute

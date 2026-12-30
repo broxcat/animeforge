@@ -40,6 +40,7 @@ Conditions communes, sauf mention contraire : RX 7900 XTX, ComfyUI v0.50.0, PyTo
 - [Pièce, personnages ajoutés et début figé (AF-15 étape 2, 28/12/2026)](#pièce-personnages-ajoutés-et-début-figé-af-15-étape-2-28122026)
 - [Images en 1080p (AF-32, 27 et 28/12/2026)](#images-en-1080p-af-32-27-et-28122026)
 - [Composants de la page Voix (AF-28, 29/12/2026)](#composants-de-la-page-voix-af-28-29122026)
+- [Moteur voix sous ROCm (AF-42, 30/12/2026)](#moteur-voix-sous-rocm-af-42-30122026)
 
 ## llama-server avec Vulkan (AF-04, 25/12/2026)
 
@@ -894,3 +895,40 @@ Aucun débordement en RAM, aucune pause pour chaleur.
 
 - **Coupure thermique** : seuil abaissé en plein entraînement, les 7 processus d'Applio sont morts en 0,53 s, puis la tranche a été refaite. Le gardien n'accepte qu'un processus par relevé : le script les lui désigne l'un après l'autre.
 - **Non essayé** : fp16, 40 kHz, voix japonaise ou française, extrait d'anime.
+
+## Moteur voix sous ROCm (AF-42, 30/12/2026)
+
+Installation de `moteur-voix/` et test technique `03_smoke_test.py`, deux passages à la suite. Limite de 272 W, ComfyUI au repos, 25,1 Go de VRAM libres avant chaque passage, aucun réseau extérieur pour les programmes. Lancement : `.venv/bin/python scripts/check-voice-engine.py --vram 24 --nom smoke -- python3 scripts/03_smoke_test.py`. Les deux passages ont en plus été lancés sans réseau, à travers un script `isole.sh` placé dans `/tmp` et disparu au redémarrage : cette commande seule ne coupe pas le réseau. Preuves : `/srv/projects/af42-essai` (`smoke-1`, `smoke-2`, `repli-cpu`, `journaux`).
+
+**Résultat : séparation, entraînement et inférence passent, deux fois sur deux.** Le code de sortie est 0. Le signal de test est synthétique : cela prouve que les calculs marchent sur la carte, pas que les voix sont bonnes. Aucun son n'a été écouté.
+
+| Test | Résultat | Temps, passages 1 et 2 | VRAM de la carte au plus haut | Point chaud | Puissance |
+|---|---|---|---|---|---|
+| Calcul GPU, préparation | réussi | non isolé ; 2,3 s | 974 Mio | 51 °C | 12 W |
+| Calcul GPU, Applio | réussi | non isolé ; 1,8 s | 974 Mio | 53 °C | 31 W |
+| ONNX Runtime, préparation | **non testable** | non isolé ; 1,9 s | 776 Mio | 52 °C | 31 W |
+| ONNX Runtime, Applio | **non testable** | non isolé ; 1,6 s | 602 Mio | 52 °C | 12 W |
+| Rétropropagation conv1d | réussi | 30 s ; 13 s | 1202 Mio | 83 °C | 194 W |
+| Séparation de 12 s | réussi, SI-SDR de 7,6 à 34,0 dB | 10 s ; 8 s | 4062 Mio | 83 °C | 300 W |
+| Chargement d'Applio | réussi | 18 s ; 10 s | 1979 Mio | 67 °C | 125 W |
+| Entraînement, 1 époque de 9 pas, bf16 | réussi | 77 s ; 62 s | 6273 Mio | 88 °C | 263 W |
+| Inférence, 12 s converties | réussi | 19 s ; 17 s | 6424 Mio | 74 °C | 223 W |
+
+VRAM, point chaud et puissance : maximum des deux passages, sauf pour les quatre premiers tests, où chaleur et puissance viennent du second. Relevé une fois par seconde : un test de 2 s n'a que deux ou trois points. Pour l'inférence, le relevé interne du moteur a manqué le pic (3618 Mio au passage 1, 5672 au passage 2) : 6424 Mio vient du relevé du lanceur, au passage 1. Passages entiers : 178 s, puis 122 s ; le premier compile les noyaux de la carte.
+
+- **Relevé** : aucun trou, 1 s au plus entre deux lignes. Aucun débordement en RAM, aucune pause, aucune coupure.
+- **Puissance** : trois relevés dépassent la limite de 272 W (300, 279 et 275 W), pendant la séparation. La limite n'a pas changé ; mêmes pointes que dans AF-28.
+- **ONNX Runtime** calcule sur le processeur sous ROCm. Ces deux tests ne sont ni réussis ni ratés ; la séparation et la conversion utilisent PyTorch.
+- **Repli sur le processeur** : avec la carte cachée (`HIP_VISIBLE_DEVICES=-1`), les cinq tests lancés échouent et le code de sortie est 1. Ce cas couvre une carte absente, pas un repli partiel au milieu d'un calcul.
+- **Entraînement très court** : le détecteur n'entend que 1,3 s de parole dans les 80 s de signal synthétique. La VRAM d'un vrai entraînement sera plus haute : AF-28 a mesuré 23,6 Go.
+
+### Téléchargements
+
+**Incident** : un premier calcul des versions par uv a téléchargé la roue de torch pour ROCm, déjà sur la machine. Reçu : 1 059 Mo, pour un plafond de 150 Mo. L'index de PyTorch ne donne pas de métadonnées séparées pour torch, et uv prend alors la roue entière. Rien n'avait été installé.
+
+Reprise, avec l'accord de Lucas : nouveau plafond de 150 Mo et coupure automatique à 120 Mo, éprouvée d'abord sur un faux compteur. Reçu : **78,7 Mo** (78 741 057 octets), tous trafics compris, dont 55,4 Mo pour 24 paquets et 19,2 Mo pour Applio 3.7.2. La coupure n'a pas servi.
+
+- uv a ensuite travaillé sans réseau, avec les métadonnées de torch et de triton lues dans l'installation d'AF-28. Les deux environnements reprennent leurs fichiers par liens physiques.
+- Les empreintes de torch, torchaudio, torchvision et triton-rocm viennent de l'index officiel de PyTorch ; celles des autres paquets, de PyPI. Les fichiers de torch repris d'AF-28 ne sont pas comparés à cette empreinte, qui porte sur la roue.
+- Une seconde exécution de `02_setup.py` n'a changé aucun fichier.
+- **À savoir** : `02_setup.py --relock` lancé avec le réseau, sans ces précautions, peut retélécharger torch.

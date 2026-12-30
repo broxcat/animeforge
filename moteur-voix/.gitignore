@@ -1,0 +1,53 @@
+# Données, modèles et outils tiers : strictement locaux
+/data/
+/voices/
+/models/
+/external/
+/logs/
+
+# Environnements Python
+.venv*/
+venv*/
+env/
+__pycache__/
+*.py[cod]
+
+# Modèles et index
+*.pth
+*.pt
+*.index
+*.ckpt
+*.onnx
+*.safetensors
+
+# Audio
+*.wav
+*.flac
+*.mp3
+*.m4a
+*.aac
+*.ac3
+*.eac3
+*.dts
+*.ogg
+*.opus
+*.wma
+*.aif
+*.aiff
+*.mka
+
+# Vidéo
+*.mkv
+*.mp4
+*.m4v
+*.mov
+*.avi
+*.webm
+*.ts
+*.m2ts
+*.mts
+*.wmv
+*.flv
+*.mpg
+*.mpeg
+*.ogm

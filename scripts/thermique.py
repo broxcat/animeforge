@@ -32,10 +32,12 @@ class Record:
     dans le fil qui écrit et dans l'ordre du relevé.
 
     `failed` dit pourquoi le relevé ne s'écrit plus : un banc sans relevé doit s'arrêter.
+    `columns` ajoute des colonnes, dont le banc met les dernières valeurs dans `extra` : le gardien ne les lit pas.
     """
 
-    def __init__(self, path: Path, note=lambda line: None, watch: Guard | None = None):
+    def __init__(self, path: Path, note=lambda line: None, watch: Guard | None = None, columns=()):
         self.path, self.note, self.guard = path, note, watch or guard()
+        self.columns, self.extra = columns, {}
         self.plan = self.phase = self.interrupted = ""
         self.failed: str | None = None
         self.waiting: queue.SimpleQueue = queue.SimpleQueue()  # (fonction, valeur) à traiter hors du fil du gardien
@@ -46,7 +48,7 @@ class Record:
         self.file = open(self.path, "a", newline="")
         if cut:
             self.file.write("\n")
-        self.writer = csv.DictWriter(self.file, FIELDS)
+        self.writer = csv.DictWriter(self.file, [*FIELDS, *self.columns])
         if new:
             self.writer.writeheader()
         self.thread = threading.Thread(target=self.empty, name="relevé", daemon=True)
@@ -75,7 +77,8 @@ class Record:
     def write(self, values: dict, highest: float):
         """Appelé par le gardien : aucun disque ici, l'heure est celle de la mesure."""
         self.waiting.put((self.save, {key: round(value, 1) for key, value in values.items()}
-                          | {"heure": stamp(), "plan": self.plan, "phase": self.phase, "junction_max": highest}))
+                          | {"heure": stamp(), "plan": self.plan, "phase": self.phase, "junction_max": highest}
+                          | self.extra))
 
     def empty(self):
         while (item := self.waiting.get()) is not None:

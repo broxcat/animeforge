@@ -66,3 +66,6 @@ credentials.json
 
 # Réglages personnels de Claude Code
 .claude/settings.local.json
+
+# Rapports générés par le moteur voix
+moteur-voix/reports/*.json

@@ -24,6 +24,7 @@ https://trello.com/b/vvrYqm4N/animeforge : Backlog, Ready, In Progress, In Revie
 - LLM : Qwen4-35B-A3B IQ4_XS, llama.cpp (Vulkan). Images : Anima. Retouche : Qwen-Image-Edit-2511.
 - Vidéo : AniSora V3.2, 8 étapes, 832x480, 5 s au plus par plan. Shift 5, score de mouvement 3, descriptions longues au canevas fixe (`describe`).
 - Voix : Qwen3-TTS. Musique : ACE-Step 1.5. Bruitages : MMAudio. Finition : SeedVR2, RIFE.
+- Moteur voix (AF-42) : ML-Anime-Voice, copié dans `moteur-voix/`, composant isolé avec ses propres environnements Python. Ne jamais mêler ses paquets à ceux d'AnimeForge ou de ComfyUI. Ne pas lancer `02_setup.py --relock` avec le réseau : uv retélécharge torch.
 - Changer un choix demande une mesure et une proposition.
 
 ## Invariants
@@ -60,7 +61,7 @@ https://trello.com/b/vvrYqm4N/animeforge : Backlog, Ready, In Progress, In Revie
 | Rôle | Possède |
 |---|---|
 | designer | `web/`, `docs/design.md`, `docs/utilisation.md`, `docs/captures/` |
-| backend | le reste de `src/animeforge/` et de `tests/`, `scripts/install-web.sh`, `pyproject.toml`, `docs/api.md`, `docs/securite.md`, `docs/sauvegarde.md`, `docs/depannage.md` |
+| backend | le reste de `src/animeforge/` et de `tests/`, `moteur-voix/`, `scripts/install-web.sh`, `pyproject.toml`, `docs/api.md`, `docs/securite.md`, `docs/sauvegarde.md`, `docs/depannage.md` |
 | moteurs | `engines/`, `workflows/`, `comfy.py`, `gpu.py`, `llama.py`, `thermal.py`, `vram.py` et leurs tests ; `scripts/` sauf `install-web.sh` ; `docs/installation.md`, `docs/moteurs.md`, `docs/mesures.md` |
 | qualite | `tests/e2e/`, `docs/qualite.md` |
 | chef | `CLAUDE.md`, `README.md`, `CHANGELOG.md`, `docs/architecture.md`, `.gitignore`, `.claude/` (chaque agent écrit sa propre mémoire) |
@@ -95,6 +96,7 @@ scripts/download-models.py start                             # télécharger les
 .venv/bin/python scripts/check-anisora.py DOSSIER [PLAN]      # animer les images d'AF-06 et mesurer
 .venv/bin/python scripts/make-keyframes.py SOURCE DOSSIER NOM=PROJET # images clés d'un storyboard et planche, sans vidéo
 .venv/bin/python scripts/check-thermal.py DOSSIER             # éprouver la coupure thermique, seuil abaissé
+.venv/bin/python scripts/check-voice-engine.py --vram 24 -- python3 scripts/03_smoke_test.py # test technique du moteur voix, protégé
 systemctl status comfyui ; journalctl -u comfyui             # état et journal de ComfyUI
 systemctl status animeforge-web ; journalctl -u animeforge-web # état et journal de l'interface
 ```
