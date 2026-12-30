@@ -294,7 +294,8 @@ def test_a_correction_says_what_it_discards_before_doing_it(client, log, setting
     change = {"revision": revision, "action": "the girl sits down on the roof ridge"}
     reply = client.patch(f"/api/films/{ident}/shots/p1", json=change)
     assert reply.status_code == 409
-    assert reply.json()["affected"] == {"plans": [{"id": "p1", "images": 3, "videos": 1}], "film": True}
+    assert reply.json()["affected"] == {"plans": [{"id": "p1", "images": 3, "videos": 1}], "film": True,
+                                           "cost": 0}
     assert film(client, ident)["revision"] == revision
     found = client.patch(f"/api/films/{ident}/shots/p1", json={**change, "confirm": True}).json()
     assert (found["stage"], found["state"], found["stale"]) == ("storyboard", "waiting", True)

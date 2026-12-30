@@ -18,11 +18,11 @@ from typing import Annotated, Literal
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
 
-from animeforge import catalog, cleanup, filmapi, films, owned, pictures
+from animeforge import catalog, cleanup, credits, filmapi, films, owned, pictures
 from animeforge.accounts import (REMEMBER_SECONDS, AccountError, Accounts, SessionLost, Taken, TooMany,
                                  UnknownAccount, WrongPassword)
 from animeforge.auth import COOKIE, Guard, cookie_token, full_rights
@@ -43,7 +43,7 @@ CLEANUP_EVERY = 60
 ANNOUNCE_EVERY = 0.3
 ZIP_KEPT_SECONDS = 600  # un ZIP préparé et jamais demandé
 GRANT_SECONDS = 15 * 60  # regarder l'espace d'un autre compte
-USER_EVENTS = {"hello", "media", "removed", "projects", "characters"}
+USER_EVENTS = {"hello", "media", "removed", "projects", "characters", "credits"}
 # Les seuls fichiers que le ménage efface : le ZIP prêt, et celui que mkstemp est en train d'écrire.
 ARCHIVE_NAME = re.compile(r"zip-[0-9a-f]{32}\.zip|zip-[a-z0-9_]{8}\.zip\.part")
 
@@ -64,10 +64,12 @@ class Creation(BaseModel):
     ratio: str = "16:9"
     count: int = Field(1, ge=1, le=catalog.MAX_COUNT)
     seed: int | None = Field(None, ge=0, lt=2**32)
+    cost: int | None = Field(None, ge=0)  # prix montré et accepté
 
 
 class Redo(BaseModel):
     same_seed: bool
+    cost: int | None = Field(None, ge=0)
 
 
 class MediaChange(BaseModel):
@@ -95,6 +97,26 @@ class Keep(BaseModel):
     keep: bool
     ids: list[Ident] = Field([], max_length=200)
     projects: list[Ident] = Field([], max_length=200)
+
+
+Amount = Annotated[int, Field(strict=True, ge=0, le=credits.MAX_AMOUNT)]
+
+
+class CreditChange(BaseModel):
+    action: Literal["set", "add", "unlimited", "limited"]
+    amount: Amount | None = None
+    request: str | None = Field(None, pattern=r"^[0-9a-z-]{8,40}$")
+
+
+class Prices(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    image: Amount | None = None
+    writing: Amount | None = None
+    video: Amount | None = None
+    upscale: Amount | None = None
+    film_short: Amount | None = None
+    film_normal: Amount | None = None
 
 
 class Character(BaseModel):
@@ -367,7 +389,30 @@ def create_app(settings: Settings | None = None, engine: Engine | Engines | None
 
     @app.get("/api/accounts")
     def users():
-        return accounts.users()
+        found = accounts.users()
+        with database() as db:
+            for user in found:
+                known = credits.account(db.conn, user["uid"])
+                user["credits"] = {"balance": known[0], "unlimited": known[1]} if known else None
+        return found
+
+    @app.put("/api/accounts/{uid}/credits")
+    def change_credits(uid: Ident, body: CreditChange, request: Request):
+        if uid not in {user["uid"] for user in accounts.users()}:  # l'administrateur n'y est pas
+            raise UnknownAccount()
+        if body.action in ("set", "add") and body.amount is None:
+            raise Refused("Indique un nombre de crédits.")
+        if body.action == "add" and body.request is None:
+            raise Refused("Recharge la page, puis recommence la recharge.")
+        author = request.scope["animeforge.session"]["uid"]
+        with database() as db, db.transaction():
+            return credits.settle(db.conn, uid, body.action, author, body.amount or 0, body.request)
+
+    @app.put("/api/credits/prices")
+    def change_prices(body: Prices, request: Request):
+        author = request.scope["animeforge.session"]["uid"]
+        with database() as db, db.transaction():
+            return credits.set_prices(db.conn, body.model_dump(exclude_none=True), author)
 
     @app.post("/api/accounts", status_code=201)
     async def create_user(request: Request):
@@ -397,15 +442,18 @@ def create_app(settings: Settings | None = None, engine: Engine | Engines | None
 
     # --- état général
 
-    def space_of(request: Request) -> Space:
-        return Space.of(request.scope["animeforge.session"])
+    def space_of(request: Request, cost: int | None = None) -> Space:
+        space = Space.of(request.scope["animeforge.session"])
+        space.accepted = cost
+        return space
 
     @app.get("/api/studio")
     def studio_state(request: Request):
         space = space_of(request)
         with database() as db:
             used = space.used_bytes(db, settings.media_dir)
-        found = {**catalog.public(), "import_bytes": settings.import_bytes, "film": films.options(),
+            mine = {"credits": credits.shown(db.conn, space.uid, space.admin), "prices": credits.prices(db.conn)}
+        found = {**catalog.public(), **mine, "import_bytes": settings.import_bytes, "film": films.options(),
                  "can_render": space.renders,
                  "space": {"used_bytes": used, "quota_bytes": None if space.admin else settings.quota_bytes}}
         if space.admin:  # la carte dit ce que font les autres
@@ -543,7 +591,7 @@ def create_app(settings: Settings | None = None, engine: Engine | Engines | None
 
     @app.post("/api/creations", status_code=201)
     def create(body: Creation, request: Request):
-        return {"items": studio.request(space_of(request), **body.model_dump())}
+        return {"items": studio.request(space_of(request, body.cost), **body.model_dump(exclude={"cost"}))}
 
     imports = ImportGate()
 
@@ -663,11 +711,11 @@ def create_app(settings: Settings | None = None, engine: Engine | Engines | None
 
     @app.post("/api/media/{ident}/redo", status_code=201)
     def redo(ident: Ident, body: Redo, request: Request):
-        return {"items": studio.redo(space_of(request), ident, body.same_seed)}
+        return {"items": studio.redo(space_of(request, body.cost), ident, body.same_seed)}
 
     @app.post("/api/media/{ident}/retry")
-    def retry(ident: Ident, request: Request):
-        return studio.retry(space_of(request), ident)
+    def retry(ident: Ident, request: Request, cost: int | None = Query(None, ge=0)):
+        return studio.retry(space_of(request, cost), ident)
 
     @app.post("/api/media/{ident}/cancel")
     def cancel(ident: Ident, request: Request):

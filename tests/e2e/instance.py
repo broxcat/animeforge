@@ -31,6 +31,9 @@ DOSSIER/mort : le prochain démarrage se tue (SIGKILL) à cette étape d'une sup
     journal (avant l'enregistrement)   ligne (ligne partie, fichiers là)   fichier (un sur deux)   fin (fichiers partis)
 DOSSIER/maison : le HOME du serveur, où vont les sauvegardes faites avant une migration.
 ANIMEFORGE_E2E_OUVERT : les routes de calcul sont ouvertes aux utilisateurs, pour éprouver le second verrou.
+ANIMEFORGE_E2E_LOT1 : les deux verrous de calcul sont ouverts aux utilisateurs, pour éprouver les débits avant l'activation (AF-38, lot 2).
+ANIMEFORGE_E2E_COUPE=1 : DOSSIER/coupe, « avant débit » ou « apres remboursement », tue le serveur (SIGKILL) juste avant ou juste
+    après la validation de la première transaction qui écrit cette sorte de mouvement de crédits, une seule fois.
 ANIMEFORGE_E2E_DECODE : secondes d'attente d'un import quand deux images se décodent déjà, 30 en vrai.
 ANIMEFORGE_E2E_CLEANUP : secondes entre deux passages de la suppression automatique, 60 en vrai.
 DOSSIER/device imite les compteurs de VRAM : la vraie carte n'est jamais lue.
@@ -230,6 +233,66 @@ def open_routes():
     from animeforge import auth
     auth.USER_ROUTES = (*auth.USER_ROUTES, ("POST", "/api/creations"), ("POST", "/api/films"), ("POST", "/api/films/.*"),
                         ("POST", "/api/media/[0-9a-z-]+/redo"), ("POST", "/api/media/[0-9a-z-]+/retry"), ("POST", "/api/takes/.*"))
+
+
+def open_computing():
+    """ANIMEFORGE_E2E_LOT1 : tout compte au mot de passe définitif peut calculer. Rien d'autre ne change : ni file, ni réglages."""
+    from animeforge import auth, owned
+    auth.USER_ROUTES = (*auth.USER_ROUTES, *auth.COMPUTING, ("GET", "/api/queue"))
+    owned.may_render = lambda session: session["temporary_until"] is None
+
+
+def die_on_money(folder: Path):
+    """Coupure nette autour de la validation (COMMIT) d'une transaction qui écrit dans le registre des crédits.
+
+    Lu dans le SQL vraiment exécuté : l'essai ne dépend pas de la fonction du produit qui débite."""
+    real = sqlite3.connect
+
+    def cut(moment, kinds):
+        try:
+            when, kind = (folder / "coupe").read_text().split()
+        except (OSError, ValueError):
+            return
+        if when == moment and kind in kinds:
+            (folder / "coupe").unlink()
+            die()
+
+    class Cut(sqlite3.Connection):
+        kinds = frozenset()
+
+        def traced(self, sql):
+            if sql.startswith("BEGIN"):
+                self.kinds = frozenset()
+            elif "INSERT INTO credit_moves" in sql:
+                self.kinds |= {k for k in ("débit", "remboursement", "recharge", "fixé") if f"'{k}'" in sql}
+            elif sql.startswith("COMMIT") and self.kinds:
+                cut("avant", self.kinds)
+
+        def committed(self):
+            kinds, self.kinds = self.kinds, frozenset()
+            kinds and not self.in_transaction and cut("apres", kinds)
+
+        def __exit__(self, *error):
+            found = super().__exit__(*error)
+            error[0] is None and self.committed()
+            return found
+
+        def commit(self):
+            super().commit()
+            self.committed()
+
+        def execute(self, sql, *args):
+            found = super().execute(sql, *args)
+            sql.strip().upper().startswith("COMMIT") and self.committed()
+            return found
+
+    def connect(path, *args, **options):
+        if Path(str(path)).name != "animeforge.db":
+            return real(path, *args, **options)
+        conn = real(path, *args, **{"factory": Cut, **options})
+        conn.set_trace_callback(conn.traced)
+        return conn
+    sqlite3.connect = connect
 
 
 @contextmanager
@@ -630,6 +693,11 @@ class Instance:
         (self.folder / "tue.part").write_text(" ".join(moment))
         (self.folder / "tue.part").rename(self.folder / "tue")
 
+    def cut(self, moment: str, kind: str):
+        """Arme une coupure autour d'une validation : cut("avant", "débit"). Demande ANIMEFORGE_E2E_COUPE."""
+        (self.folder / "coupe.part").write_text(f"{moment} {kind}")
+        (self.folder / "coupe.part").rename(self.folder / "coupe")
+
     def occupy(self, size: int):
         """Un programme extérieur prend `size` octets sur la carte simulée ; 0 les rend."""
         try:
@@ -667,7 +735,7 @@ class Instance:
         return [line for line in path.read_text().splitlines() if text in line] if path.exists() else []
 
     def rows(self, query: str, *args):
-        with closing(sqlite3.connect(self.folder / "projets/animeforge.db")) as db:
+        with closing(sqlite3.connect(self.folder / "projets/animeforge.db", timeout=20)) as db:
             return db.execute(query, args).fetchall()
 
     __enter__ = start
@@ -741,6 +809,10 @@ def main():
         api.STATIC = args.static.resolve()
     if os.environ.get("ANIMEFORGE_E2E_OUVERT"):
         open_routes()
+    if os.environ.get("ANIMEFORGE_E2E_LOT1"):
+        open_computing()
+    if os.environ.get("ANIMEFORGE_E2E_COUPE"):
+        die_on_money(folder)
     raise SystemExit(serve(config, engines(folder), folder / "device", args.port))
 
 

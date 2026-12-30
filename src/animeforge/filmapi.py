@@ -10,7 +10,7 @@ from fastapi import FastAPI, Query, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from animeforge import filmqueue, films, owned
+from animeforge import credits, filmqueue, films, owned
 from animeforge.config import Settings
 from animeforge.db import Database
 from animeforge.films import Refused
@@ -24,6 +24,7 @@ Words = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, ma
 Label = Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)]
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
 Length = Literal["short", "normal"]
+Cost = Annotated[int | None, Field(ge=0)]  # prix montré et accepté (docs/api.md, « Crédits »)
 TYPES = {".png": "image/png", ".mp4": "video/mp4", ".wav": "audio/wav"}
 
 
@@ -36,27 +37,32 @@ class NewFilm(Body):
     name: str = Field("", max_length=80)
     length: Length = "normal"
     auto: bool = False
+    cost: Cost = None
 
 
 class FilmChange(Body):
     name: Name | None = None
     auto: bool | None = None
     paused: bool | None = None
+    cost: Cost = None
 
 
 class Approval(Body):
     stage: Literal["storyboard", "images"]
     revision: int
+    cost: Cost = None
 
 
 class MoreTakes(Body):
     kind: Literal["image", "video"]
     count: int = Field(1, ge=1, le=4)
+    cost: Cost = None
 
 
 class Correction(Body):
     revision: int
     confirm: bool = False
+    cost: Cost = None
 
 
 class Line(Body):
@@ -127,7 +133,7 @@ class Announcer:
         self.read: dict = {}  # film -> (date de modification, résumé, plans) : seul un film modifié est relu
 
     def snapshot(self) -> dict:
-        found = {"film": {}, "shot": {}, "storyboard": {}}
+        found = {"film": {}, "shot": {}, "storyboard": {}, "credits": {}}
         with closing(Database(self.settings.db_path)) as db:
             read = {}
             for ident, updated in films.versions(db).items():
@@ -143,6 +149,9 @@ class Announcer:
                     found["shot"][ident, plan["id"]] = plan
             self.read = read
             found["owner"] = owned.project_owners(db)
+            found["prices"] = credits.prices(db.conn)
+            for account in db.conn.execute("SELECT uid FROM credit_accounts").fetchall():
+                found["credits"][account["uid"]] = credits.shown(db.conn, account["uid"])
             found["queue"] = filmqueue.public(db, lambda db, ident: read[ident][1] if ident in read
                                               else films.summary(db, ident), self.admin())
         return found
@@ -174,6 +183,11 @@ class Announcer:
         for (ident, shot), plan in found["shot"].items():
             if old["shot"].get((ident, shot)) != plan:
                 self.publish("shot", {"film": ident, "plan": plan}, found["owner"].get(ident))
+        for uid, mine in found["credits"].items():
+            if old["credits"].get(uid) != mine or old["prices"] != found["prices"]:
+                self.publish("credits", {**mine, "prices": found["prices"]}, uid)
+        if old["prices"] != found["prices"]:
+            self.publish("credits", {"balance": None, "unlimited": True, "prices": found["prices"]}, ADMIN)
         if old["queue"] != found["queue"]:
             self.publish("queue", found["queue"], ADMIN)
 
@@ -189,8 +203,10 @@ def add_routes(app: FastAPI, settings: Settings, studio, publish):
     def database():
         return closing(Database(settings.db_path))
 
-    def space_of(request: Request) -> Space:
-        return Space.of(request.scope["animeforge.session"])
+    def space_of(request: Request, cost: int | None = None) -> Space:
+        space = Space.of(request.scope["animeforge.session"])
+        space.accepted = cost
+        return space
 
     def write(space: Space, change, film: str | None = None):
         """Une modification et la file qui en découle, ensemble ; puis le fil de calcul est réveillé.
@@ -218,24 +234,25 @@ def add_routes(app: FastAPI, settings: Settings, studio, publish):
         with database() as db:
             return shown(space.detail(db, ident))
 
-    def apply(request: Request, ident: str, change) -> dict:
-        space = space_of(request)
+    def apply(request: Request, ident: str, change, space: Space | None = None) -> dict:
+        space = space or space_of(request)
         write(space, change, ident)
         return read_summary(space, ident)
 
     def corrected(request: Request, ident: str, body: Correction, build) -> dict:
-        space = space_of(request)
-        warnings = write(space, lambda db: films.correct(db, ident, body.revision, body.confirm, build), ident)
+        space = space_of(request, body.cost)
+        warnings = write(space, lambda db: films.correct(db, ident, body.revision, body.confirm, build, space),
+                         ident)
         return {**read_detail(space, ident), "warnings": warnings}
 
     def given(body: Body) -> dict:
-        return body.model_dump(exclude_none=True, exclude={"revision", "confirm"})
+        return body.model_dump(exclude_none=True, exclude={"revision", "confirm", "cost"})
 
     # --- films
 
     @app.post("/api/films", status_code=201)
     def create(body: NewFilm, request: Request):
-        space = space_of(request)
+        space = space_of(request, body.cost)
         ident = write(space, lambda db: space.create_film(db, body.idea, body.length, body.auto, body.name.strip()))
         publish("projects", {}, space.uid)
         return read_summary(space, ident)
@@ -252,14 +269,17 @@ def add_routes(app: FastAPI, settings: Settings, studio, publish):
 
     @app.patch("/api/films/{ident}")
     def change(ident: FilmId, body: FilmChange, request: Request):
-        found = apply(request, ident, lambda db: films.change(db, ident, body.name, body.auto, body.paused))
+        space = space_of(request, body.cost)
+        found = apply(request, ident, lambda db: films.change(db, ident, body.name, body.auto, body.paused, space),
+                      space)
         if body.name is not None:
             publish("projects", {}, space_of(request).uid)
         return found
 
     @app.post("/api/films/{ident}/approve")
     def approve(ident: FilmId, body: Approval, request: Request):
-        return apply(request, ident, lambda db: films.approve(db, ident, body.stage, body.revision))
+        space = space_of(request, body.cost)
+        return apply(request, ident, lambda db: films.approve(db, ident, body.stage, body.revision, space), space)
 
     @app.post("/api/films/{ident}/cancel")
     def cancel(ident: FilmId, request: Request):
@@ -282,21 +302,24 @@ def add_routes(app: FastAPI, settings: Settings, studio, publish):
 
     @app.post("/api/films/{ident}/shots/{shot}/takes")
     def more_takes(ident: FilmId, shot: EntryId, body: MoreTakes, request: Request):
-        return apply(request, ident, lambda db: films.more_takes(db, ident, shot, body.kind, body.count))
+        space = space_of(request, body.cost)
+        return apply(request, ident, lambda db: films.more_takes(db, ident, shot, body.kind, body.count, space), space)
 
     @app.patch("/api/films/{ident}/shots/{shot}")
     def change_shot(ident: FilmId, shot: EntryId, body: ShotChange, request: Request):
         return corrected(request, ident, body, films.edit_shot(shot, given(body)))
 
     @app.delete("/api/films/{ident}/shots/{shot}")
-    def delete_shot(ident: FilmId, shot: EntryId, request: Request, revision: int = Query(), confirm: bool = False):
-        return corrected(request, ident, Correction(revision=revision, confirm=confirm), films.delete_shot(shot))
+    def delete_shot(ident: FilmId, shot: EntryId, request: Request, revision: int = Query(), confirm: bool = False,
+                    cost: int | None = Query(None, ge=0)):
+        return corrected(request, ident, Correction(revision=revision, confirm=confirm, cost=cost),
+                         films.delete_shot(shot))
 
     @app.post("/api/films/{ident}/shots/{shot}/rewrite")
     def rewrite_shot(ident: FilmId, shot: EntryId, body: ShotRewrite, request: Request):
-        space = space_of(request)
-        write(space, lambda db: films.ask_shot_rewrite(db, ident, shot, body.revision, body.confirm, body.instruction),
-              ident)
+        space = space_of(request, body.cost)
+        write(space, lambda db: films.ask_shot_rewrite(db, ident, shot, body.revision, body.confirm, body.instruction,
+                                                       space), ident)
         return {**read_detail(space, ident), "warnings": []}
 
     @app.put("/api/films/{ident}/characters/{entry}")
@@ -313,17 +336,18 @@ def add_routes(app: FastAPI, settings: Settings, studio, publish):
 
     @app.post("/api/films/{ident}/storyboard/rewrite")
     def rewrite(ident: FilmId, body: Rewrite, request: Request):
-        space = space_of(request)
-        write(space, lambda db: films.ask_rewrite(db, ident, body.revision, body.confirm, body.idea, body.length), ident)
+        space = space_of(request, body.cost)
+        write(space, lambda db: films.ask_rewrite(db, ident, body.revision, body.confirm, body.idea, body.length,
+                                                  space), ident)
         return {**read_detail(space, ident), "warnings": []}
 
     @app.post("/api/takes/{take}/choose")
-    def choose(take: TakeId, request: Request):
-        space = space_of(request)
+    def choose(take: TakeId, request: Request, cost: int | None = Query(None, ge=0)):
+        space = space_of(request, cost)
 
         def change(db):
             space.take(db, int(take))
-            return films.choose(db, int(take))
+            return films.choose(db, int(take), space)
         ident, shot = write(space, change)
         with database() as db:
             return space.plan(db, ident, shot)

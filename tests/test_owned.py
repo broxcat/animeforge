@@ -208,7 +208,8 @@ CASES = {
 ELSEWHERE = {("DELETE", "/api/account/sessions/{ident}"), ("POST", "/api/accounts/{uid}/password"),
              ("POST", "/api/accounts/{uid}/disable"), ("POST", "/api/accounts/{uid}/enable"),
              ("DELETE", "/api/accounts/{uid}"), ("POST", "/api/accounts/{uid}/space"),
-             ("DELETE", "/api/accounts/{uid}/space")}
+             ("DELETE", "/api/accounts/{uid}/space"),
+             ("PUT", "/api/accounts/{uid}/credits")}  # administrateur seul (test_credits.py)
 # Sans identifiant d'objet : rien à viser. Ce qu'elles rendent est vérifié plus bas.
 WITHOUT = {("POST", "/api/session"), ("GET", "/api/session"), ("DELETE", "/api/session"), ("GET", "/api/account"),
            ("POST", "/api/account/password"), ("POST", "/api/account/sessions/close-others"),
@@ -217,6 +218,7 @@ WITHOUT = {("POST", "/api/session"), ("GET", "/api/session"), ("DELETE", "/api/s
            ("GET", "/api/characters"), ("GET", "/api/films"), ("POST", "/api/films"), ("GET", "/api/queue"),
            ("PATCH", "/api/queue"), ("PUT", "/api/queue/order"), ("GET", "/api/cleanup"), ("PUT", "/api/cleanup"),
            ("GET", "/api/cleanup/preview"), ("POST", "/api/cleanup/confirm"), ("GET", "/api/cleanup/log"),
+           ("PUT", "/api/credits/prices"),
            *((m, "/api/{path:path}") for m in ("GET", "POST", "PUT", "PATCH", "DELETE"))}
 
 

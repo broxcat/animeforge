@@ -18,3 +18,5 @@
 - [Mesures de voix, AF-28](controle-voix-af28.md) — refus puis accord : gardien aveugle pendant les sauvegardes ; ablation de voix sur processeur
 - [Moteur voix, AF-42](controle-moteur-voix-af42.md) — phase 1 acceptée ; /tmp vidé au redémarrage, pics de VRAM et chaleur hérités du test précédent
 - [Voix dans la file, AF-42 phase 2](controle-voix-phase2-af42.md) — refus puis accord ; assertion avalée par la file, témoin obligatoire, --resume à éprouver
+- [Préparation des crédits, AF-38](preparation-credits-af38.md) — essais prêts, pas de verdict ; routes sans corps, fautes en cascade, prix changé avant accord
+- [Contrôle des crédits, AF-38](controle-credits-af38.md) — lot 1 refusé puis accepté ; journal des moteurs contre registre, vérifier que « figé » l'est

@@ -18,7 +18,7 @@ import time
 from contextlib import closing
 from pathlib import Path
 
-from animeforge import films
+from animeforge import credits, films
 from animeforge.accounts import COMMAND, AccountError, Accounts, Unmigratable
 from animeforge.auth import full_rights
 from animeforge.config import Settings
@@ -237,6 +237,7 @@ class Space:
 
     def __init__(self, uid: str | None, renders: bool = False, admin: bool = False):
         self.uid, self.renders, self.admin = uid, renders, admin
+        self.accepted: int | None = None  # `cost` de la demande en cours (credits.charge)
 
     @classmethod
     def of(cls, session: dict) -> "Space":
@@ -435,6 +436,9 @@ class Space:
     def create_film(self, db: Database, idea: str, length: str, auto: bool, name: str = "") -> str:
         ident = films.create(db, idea, length, auto, name)
         self.claim(db, ident)
+        job = credits.new_job()
+        credits.charge(db.conn, self, [(job, f"film_{length}", films.film_price(db, length))])
+        db.conn.execute("UPDATE films SET job = ? WHERE project = ?", (job, ident))
         return ident
 
     def claim(self, db: Database, project: str):

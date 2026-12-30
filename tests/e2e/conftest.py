@@ -83,3 +83,36 @@ def open_page(browser):
     for camera in cameras:
         camera.context.close()
     assert not bad
+
+
+# --- crédits (AF-38)
+
+@pytest.fixture(scope="module")
+def shared_bank(tmp_path_factory, tls):
+    """Un site vide, moteurs rapides : un seul pour tout le fichier d'essais."""
+    from caisse import Bank
+    from instance import set_mode
+    folder = tmp_path_factory.mktemp("caisse")
+    set_mode(folder, "flash")
+    with start(folder, PORT, tls, empty=True) as site:
+        yield Bank(site)
+
+
+@pytest.fixture
+def bank(shared_bank):
+    """Remis au départ avant chaque essai ; les invariants des crédits sont relus après."""
+    shared_bank.site.mode("flash")
+    shared_bank.prices()
+    shared_bank.pause(False)
+    shared_bank.quiet()  # ce que l'essai précédent a laissé en attente finit d'abord
+    yield shared_bank
+    shared_bank.check()
+
+
+@pytest.fixture
+def own_bank(bare):
+    """Pour un seul essai : le serveur y est tué ou relancé."""
+    from caisse import Bank
+    found = Bank(bare)
+    yield found
+    found.check()

@@ -20,7 +20,7 @@ from contextlib import closing, contextmanager
 
 from starlette.concurrency import run_in_threadpool
 
-from animeforge import catalog, filmqueue, films, owned, pictures, thermal, voicejobs
+from animeforge import catalog, credits, filmqueue, films, owned, pictures, thermal, voicejobs
 from animeforge.comfy import ComfyDown
 from animeforge.config import Settings
 from animeforge.db import Database
@@ -360,14 +360,19 @@ class Studio:
         batch, now = new_id(), time.time()
         rows = [{**values, "id": new_id(), "origin": "creation", "status": "queued", "batch": batch, "created": now}
                 for values in wanted]
-        self._insert(space, rows[::-1])  # la première demandée sera aussi la première affichée
-        self._sync_queue()
+
+        def pay(db):  # débit, demandes et file : une seule transaction
+            price = credits.prices(db.conn)["image"]
+            credits.charge(db.conn, space, [(row["id"], "image", price) for row in rows])
+
+        # La première demandée sera aussi la première affichée.
+        self._insert(space, rows[::-1], pay, filmqueue.sync)
         items = self.public_all([self.get(row["id"]) for row in rows])
         self.publish("media", {"items": items}, space.uid)
         self.wake.set()
         return items
 
-    def _insert(self, space: Space, rows: list[dict], check=lambda db: None):
+    def _insert(self, space: Space, rows: list[dict], check=lambda db: None, then=lambda db: None):
         with self.db() as db:
             db.conn.execute("BEGIN IMMEDIATE")
             with db.conn:
@@ -376,6 +381,7 @@ class Studio:
                 for row in rows:
                     db.conn.execute(f"INSERT INTO media ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})",
                                     [*row.values()])
+                then(db)
 
     def add_import(self, space: Space, project: str | None, name: str, data: bytes) -> dict:
         quota = None if space.admin else self.settings.quota_bytes
@@ -415,11 +421,13 @@ class Studio:
 
     def retry(self, space: Space, ident: str) -> dict:
         space.require_render()
-        with self.lock, self.db() as db:
-            if self.get(ident, space)["status"] != "failed":
+        with self.lock, self.db() as db, db.transaction():
+            if space.media(db, ident)["status"] != "failed":
                 raise Refused("Cette création n'est pas en échec.", 409)
+            if not credits.paid(db.conn, ident):  # d'avant AF-38 : jamais payée
+                credits.charge(db.conn, space, [(ident, "image", credits.prices(db.conn)["image"])])
             db.conn.execute("UPDATE media SET status = 'queued', error = NULL WHERE id = ?", (ident,))
-        self._sync_queue()
+            filmqueue.sync(db)
         self._changed(ident)
         self.wake.set()
         return self.public(self.get(ident))
@@ -479,6 +487,10 @@ class Studio:
             db.conn.execute("BEGIN IMMEDIATE")
             with db.conn:
                 marks = ", ".join("?" * len(idents))
+                # Lu dans la transaction qui efface : remboursé si le calcul n'a pas eu lieu (`running` : commencé).
+                for row in db.conn.execute(f"SELECT id FROM media WHERE id IN ({marks}) "
+                                           "AND status IN ('queued', 'failed')", idents).fetchall():
+                    credits.refund(db.conn, row["id"])
                 db.conn.execute(f"DELETE FROM media WHERE id IN ({marks})", idents)
                 db.conn.execute(f"UPDATE characters SET portrait = NULL WHERE portrait IN ({marks})", idents)
 
@@ -688,12 +700,13 @@ class Studio:
         runner = Runner(self.settings, self.engines, self._use, self._release,
                         {"progress": self._progress, "paused": self._paused, "cancelled": self._film_cancelled(task)},
                         self._begin)
-        status, error_text, stop = None, None, None
+        status, error_text, stop, cut = None, None, None, False
         try:
             runner.run(task)
             self._set_queue(waiting=None)
         except Cancelled:
             status = "queued"  # annulation ou arrêt : la demande reste, elle reprendra à l'identique
+            cut = self.cancel.is_set()  # annulé par son propriétaire : ce calcul ne sera plus remboursé
         except TaskFailed as error:
             log.error("film %s, %s %s en échec", task["project"], task["kind"], task["shot"], exc_info=error)
             self._release()
@@ -723,7 +736,10 @@ class Studio:
                     if error_text:
                         films.fail_task(db, task["project"], task["id"], error_text)
                     elif status:
-                        db.conn.execute("UPDATE tasks SET status = 'queued' WHERE id = ?", (task["id"],))
+                        db.conn.execute("UPDATE tasks SET status = 'queued', spent = MAX(spent, ?) WHERE id = ?",
+                                        (int(cut), task["id"]))
+                        if cut:  # ni son forfait
+                            db.conn.execute("UPDATE films SET spent = 1 WHERE project = ?", (task["project"],))
                         films.touch(db, task["project"])
                     filmqueue.sync(db)
             finally:  # l'arrêt ne s'annonce qu'une fois le calcul remis en attente

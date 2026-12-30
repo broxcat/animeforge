@@ -135,6 +135,83 @@ Pour un utilisateur, la réponse **n'a pas de champ `gpu`**.
 - Le terminal crée pour l'administrateur et ne lit que ses projets.
 - `animeforge account adopt` liste les propriétaires qui n'ont plus de compte ; `account adopt UID` rattache leurs créations à l'administrateur ([dépannage](depannage.md)).
 
+## Crédits (AF-38)
+
+Sauf mention « **lot 2** », tout ce qui suit est le lot 1. Au lot 1 les utilisateurs ne peuvent encore rien calculer (403, voir « Rôles »).
+
+### Prix
+
+Entiers de 0 à 1 000 000, réglables par l'administrateur. Une image coûte pareil en 480p, 720p et 1080p.
+
+| Clé | Défaut | Ce qui la paie |
+|---|---|---|
+| `image` | 1 | une image (page Générer, ou prise d'image d'un plan) |
+| `writing` | 1 | une réécriture par Qwen4 (plan ou storyboard) |
+| `video` | 5 | une vidéo d'un plan |
+| `upscale` | 5 | agrandissement : **pas encore dans l'app**, à afficher « À venir » |
+| `film_short` | 20 | un film court |
+| `film_normal` | 40 | un film normal |
+
+L'administrateur est toujours illimité, le terminal agit pour lui. Un compte illimité ne paie rien : tous les coûts annoncés pour lui valent 0, et son solde est gardé.
+
+### Ce qui se paie
+
+| Action | Coût |
+|---|---|
+| `POST /api/creations`, `.../redo` | `image` par image ; le lot passe en entier ou pas du tout |
+| `POST /api/films` | `film_short` ou `film_normal` : storyboard, 3 images et 1 vidéo par plan, montage |
+| `.../shots/{shot}/takes` | `image` ou `video` par prise demandée ; remplacer une prise en échec (ou déjà payée par une correction) est gratuit : voir `free` sur le plan |
+| Corriger un plan, personnage, décor, objet | ce qui est écarté et sera recalculé (3 images au plus et 1 vidéo par plan), au plus le prix du film ; rien d'écarté : 0 |
+| `DELETE .../shots/{shot}` | 0 |
+| `.../shots/{shot}/rewrite` | `writing` + ce qui est écarté (au plus le prix du film) ; si la réécriture ne change finalement rien, la part « écarté » est rendue |
+| `.../storyboard/rewrite` | `writing`, plus le prix du film (de la durée demandée) si des prises ont déjà été calculées. Sinon, pour passer de « court » à « normal » : plus la différence des deux forfaits (prix du jour, jamais négative), une seule fois par film ; rien n'est rendu de « normal » à « court » |
+| Changer l'image d'un plan qui a une vidéo | `video` : à `approve` des images, ou dès `choose` si le film est « sans arrêt » (aussi au passage de `auto` à vrai) ; rien si l'image choisie a déjà sa vidéo. Une réécriture encore attendue n'y change rien : si elle écarte ensuite cette image, la vidéo payée en trop est rendue. Reprendre l'image qui a déjà sa vidéo rend ce qui était payé pour l'autre, mais seulement une fois la réécriture du plan faite ou retirée (son prix a compté ce droit) |
+| `retry` d'une image, `resume`, `assemble` | 0 (une image d'avant AF-38, jamais payée, est débitée à son `retry`) |
+
+Remboursements, automatiques, à celui qui a payé, du montant payé : image ou prise payée retirée avant son calcul (annulation, suppression, correction) ; image ou prise en échec supprimée ; réécriture en échec retirée (`writing` et la part « écarté ») ; film supprimé avant que quoi que ce soit n'ait été calculé, coupé par une panne ou un arrêt du service compris. Pas de remboursement d'un calcul interrompu par son propriétaire, ni d'un film annulé puis repris. La différence « court » vers « normal » ne revient qu'avec le forfait.
+
+Un calcul coupé par son propriétaire puis repris garde son droit : une réécriture ne le retire pas de la file ; s'il échoue, il se remplace sans repayer et se rembourse s'il est retiré. Si une correction ou un changement d'image le retire avant qu'il soit refait, rien n'est rendu et son remplacement se paie.
+
+### Refus : **402**
+
+Toute route du tableau ci-dessus peut rendre `402 {detail, cost, balance}`, et rien n'est alors fait ni mis en file. `detail` : « Il te faut 4 crédits, il t'en reste 2. Demande une recharge à l'administrateur. »
+
+### Annoncer avant
+
+**`cost`** est le prix que la page a montré et que la personne a accepté : un entier >= 0, dans le corps de la demande, ou en paramètre (`?cost=n`) pour `retry`, `choose` et `DELETE` d'un plan. Rien n'est fait ni débité quand la réponse est 409. `confirm` sert seulement à accepter d'écarter des prises.
+
+| Routes | `cost` absent | `cost` plus bas que le prix |
+|---|---|---|
+| Corrections (`PATCH` d'un plan, `PUT` d'un personnage, décor, objet, `DELETE` d'un plan) et réécritures (plan, storyboard) | **409** si un prix est dû (une réécriture coûte au moins `writing`) | **409** |
+| `POST /api/creations`, `redo`, `retry`, `POST /api/films`, `PATCH /api/films/{id}` (`auto`), `approve`, `takes`, `choose` | la demande passe, au prix du jour | **409** `{detail, cost}` : « Le prix a changé : 5 crédits au lieu de 0. Rien n'a été lancé. » |
+
+- Pour les corrections et réécritures, la réponse **409** est `{detail, affected: {plans, film, cost}, revision}` : `affected.cost` est ce que ce compte paiera en renvoyant la demande avec `cost`, et `confirm: true` si `plans` n'est pas vide. `detail` : « Cette correction écarte des prises. Confirme pour continuer. », ou, les prises déjà acceptées, « Cette demande coûte 4 crédits. Confirme ce prix pour continuer. »
+- Un compte illimité ne reçoit jamais ce 409 pour un prix.
+- **Film** (résumé, détail, événement `film`) gagne `approval_cost` : ce que coûtera « approuver » les images (vidéos à refaire après un changement d'image), 0 le plus souvent. Il ne tient pas compte de l'illimité : ne pas l'afficher à un compte illimité.
+- **Plan** gagne `free` : `{images, videos}`, les prises que `.../takes` donnera sans les faire payer.
+
+### Routes et champs
+
+| Méthode et adresse | Demande | Réponse |
+|---|---|---|
+| `PUT /api/accounts/{uid}/credits` (administrateur) | `action` : `set` (fixer), `add` (recharger), `unlimited`, `limited` ; `amount` (0 à 1 000 000) pour `set` et `add` ; `request` (`^[0-9a-z-]{8,40}$`, tiré par la page) pour `add` | 200 `{uid, balance, unlimited}` ; 404 « Ce compte n'existe plus. » (inconnu ou administrateur) ; 409 si `request` a déjà servi à une autre recharge ; 422 `amount` ou `request` manquant |
+| `PUT /api/credits/prices` (administrateur) | une ou plusieurs clés de prix | 200, tous les prix |
+
+- Recharge rejouée (même `request`, même compte, même montant) : comptée une fois, 200.
+- `GET /api/accounts` : chaque compte gagne `credits`, `{balance, unlimited}`, ou `null` si ses crédits n'ont jamais été réglés.
+- `GET /api/studio` gagne `credits` `{balance, unlimited}` (les siens ; administrateur : `balance` vaut `null`) et `prices` (les six clés).
+- Événement SSE `credits` : `{balance, unlimited, prices}`, au seul compte concerné, à chaque changement de son solde, de son état ou des prix (administrateur : aux changements de prix). L'administrateur relit `GET /api/accounts` pour voir les soldes bouger.
+
+### Lot 2 : activation, file commune, comptes désactivés (**pas encore fait**)
+
+- **Activation** : un compte peut créer dès que ses crédits ont été réglés une première fois (`credits` non `null` chez l'administrateur), même à 0. Avant : `can_render` faux et **403** « La création arrive bientôt pour ton compte. » Après : `POST /api/creations`, `redo`, `retry`, `cancel`, toutes les routes `/api/films…` et `/api/takes…` et `GET /api/queue` lui sont ouvertes, sur ses seules créations. Activer un compte coupe son flux SSE : la page se reconnecte et relit `GET /api/studio`.
+- **Toujours réservés à l'administrateur** : `PATCH /api/queue`, `PUT /api/queue/order`, les routes de crédits, les comptes. `resume` d'un utilisateur ne relance pas une file arrêtée par une panne.
+- **File vue par un utilisateur** (`GET /api/queue`, événement `queue`) : `{paused, waiting, error, holding: null, entries}`. `entries` : les **siennes** seulement, mêmes champs que pour l'administrateur (sans `mine` faux), plus `ahead` (nombre de demandes devant elle, tous comptes) ; `starts_in` est l'attente estimée en secondes. Rien sur les autres. `waiting` et `error` valent `null` ou « La file attend : préviens l'administrateur. » / « La file est arrêtée : préviens l'administrateur. »
+- Les erreurs de ses images, plans et films liées à la carte ou à une panne disent aussi de prévenir l'administrateur, sans commande ni mémoire graphique.
+- **Événements** : `film`, `film_live`, `shot`, `storyboard`, `film_removed`, `queue` partent à leur seul propriétaire ; un utilisateur ne reçoit jamais `gpu`, `certificate`, `cleanup`.
+- **Quota** : `POST /api/creations` et `redo` d'un utilisateur dont l'espace est plein : **413** `{detail, quota: true}`, comme un import. Les films sont hors quota.
+- **Compte désactivé ou supprimé** : ses images en attente sont retirées et remboursées, ses films annulés (à reprendre à la main après réactivation), le calcul en cours finit. Rattrapé au démarrage après une coupure.
+
 ## Objets
 
 **Modèle** (dans `GET /api/studio`) : `id`, `name`, `kind`, `available` ; pour un modèle disponible, aussi `references`, `languages`, `seconds` et `load_seconds`. `sizes` donne `[largeur, hauteur]` par résolution (`480p`, `720p`, `1080p`) et par format (voir [Résolutions](#résolutions-des-images)). `seconds` a la même forme, `{résolution: {format: secondes}}` : le temps mesuré d'une image, modèle chargé. `load_seconds` s'ajoute au premier calcul.
@@ -291,7 +368,7 @@ La suppression d'un film passe par `DELETE /api/projects/{id}` : 409 tant qu'un 
 
 Toutes demandent `revision` (dans le corps, ou en paramètre pour `DELETE`) et rendent le film détaillé, avec `warnings` (phrases, par exemple des répliques trop longues pour 5 s).
 
-- **Dire avant d'écarter** : si la correction écarte des prises, la première réponse est **409** `{detail, affected: {plans: [{id, images, videos}], film}, revision}` et rien ne change. Renvoyer la même demande avec `confirm: true`. Pour une réécriture par Qwen4, `affected` annonce le maximum ; seules les prises dont le texte envoyé au modèle change vraiment sont écartées.
+- **Dire avant d'écarter** : si la correction écarte des prises, la première réponse est **409** `{detail, affected: {plans: [{id, images, videos}], film, cost}, revision}` et rien ne change. Renvoyer la même demande avec `confirm: true` et `cost` (voir [Crédits](#annoncer-avant)). Pour une réécriture par Qwen4, `affected` annonce le maximum ; seules les prises dont le texte envoyé au modèle change vraiment sont écartées.
 - **Ce qui dépend de quoi** : le texte de l'image (cadrage, action, fiches, objets, décor) écarte images et vidéos ; mouvements, caméra, « ce qui ne change pas » et durée écartent les vidéos seules ; résumé, nom, rôle, voix : rien.
 - **Après une correction qui écarte**, le film revient à l'étape correspondante (`storyboard` si des images manquent, `images` si seules des vidéos manquent) et s'arrête : approuver ne calcule que ce qui manque. En « sans arrêt », le recalcul part tout seul.
 - **409** aussi si `revision` est périmée (« Le storyboard a changé ailleurs. Recharge la page. »), ou si le calcul en cours porte sur un plan touché (mettre en pause ou attendre).

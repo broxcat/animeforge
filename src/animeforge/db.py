@@ -155,6 +155,43 @@ CREATE TABLE IF NOT EXISTS voice_requests (
     updated REAL NOT NULL,
     UNIQUE (voice, scene, step)
 );
+-- Crédits (AF-38). Tables à part, et colonnes ajoutées avec une valeur par défaut : une version précédente les ignore.
+CREATE TABLE IF NOT EXISTS credit_accounts (    -- la ligne existe dès que l'administrateur a réglé ce compte
+    uid TEXT PRIMARY KEY,
+    balance INTEGER NOT NULL DEFAULT 0 CHECK (balance >= 0),
+    unlimited INTEGER NOT NULL DEFAULT 0 CHECK (unlimited IN (0, 1))
+);
+CREATE TABLE IF NOT EXISTS credit_moves (       -- registre : on ajoute, rien ne change ni ne part
+    id INTEGER PRIMARY KEY,
+    at REAL NOT NULL,
+    uid TEXT NOT NULL,                          -- compte concerné ; vide pour un prix
+    kind TEXT NOT NULL,                         -- débit, remboursement, fixé, recharge, illimité, limité, prix
+    amount INTEGER NOT NULL,                    -- signé : solde = somme des montants du compte
+    balance INTEGER NOT NULL,                   -- solde après
+    request TEXT,                               -- demande payée ; au plus un débit et un remboursement
+    render TEXT NOT NULL DEFAULT '',            -- clé du prix
+    author TEXT NOT NULL,
+    UNIQUE (request, kind)
+);
+CREATE TRIGGER IF NOT EXISTS credit_moves_kept BEFORE UPDATE ON credit_moves
+BEGIN SELECT RAISE(ABORT, 'le registre des crédits ne se modifie pas'); END;
+CREATE TRIGGER IF NOT EXISTS credit_moves_stay BEFORE DELETE ON credit_moves
+BEGIN SELECT RAISE(ABORT, 'le registre des crédits ne s''efface pas'); END;
+CREATE TABLE IF NOT EXISTS credit_prices (name TEXT PRIMARY KEY, price INTEGER NOT NULL CHECK (price >= 0));
+CREATE TABLE IF NOT EXISTS credit_held (        -- payé d'avance : sa demande (`tasks`) n'est pas encore créée
+    job TEXT PRIMARY KEY,
+    project TEXT NOT NULL,
+    kind TEXT NOT NULL,                         -- image, video, ou film (forfait d'une réécriture)
+    shot TEXT NOT NULL DEFAULT '',
+    by TEXT                                     -- NULL : attend sa tâche ; sinon la réécriture qui l'a demandé
+);
+CREATE TABLE IF NOT EXISTS credit_used (        -- droits du forfait consommés, par plan
+    project TEXT NOT NULL,
+    shot TEXT NOT NULL,
+    kind TEXT NOT NULL,                         -- image ou video
+    used INTEGER NOT NULL,
+    PRIMARY KEY (project, shot, kind)
+);
 CREATE TABLE IF NOT EXISTS storyboards (        -- storyboards remplacés, gardés
     project TEXT NOT NULL, revision INTEGER NOT NULL, text TEXT NOT NULL, PRIMARY KEY (project, revision)
 );
@@ -180,6 +217,14 @@ BEGIN DELETE FROM announcements WHERE kind = 'takes' AND item = NEW.id; END;
 """
 
 
+class Refused(ValueError):
+    """Demande impossible ; le texte est montré tel quel dans l'interface. `extra` complète la réponse."""
+
+    def __init__(self, text: str, code: int = 422, **extra):
+        super().__init__(text)
+        self.code, self.extra = code, extra
+
+
 class Database:
     def __init__(self, path: Path):
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -192,7 +237,12 @@ class Database:
                                   ("projects", "name", "TEXT"), ("media", "keep", "INTEGER NOT NULL DEFAULT 0"),
                                   ("projects", "keep", "INTEGER NOT NULL DEFAULT 0"),
                                   ("takes", "settings", "TEXT"), ("takes", "duration", "REAL"),
-                                  ("takes", "chosen", "TEXT"), ("takes", "discarded", "TEXT")):
+                                  ("takes", "chosen", "TEXT"), ("takes", "discarded", "TEXT"),
+                                  # AF-38 : débit d'une tâche ou d'un forfait ; `spent` : calcul coupé par son
+                                  # propriétaire, plus de remboursement.
+                                  ("tasks", "job", "TEXT"), ("tasks", "spent", "INTEGER NOT NULL DEFAULT 0"),
+                                  ("films", "job", "TEXT"), ("films", "spent", "INTEGER NOT NULL DEFAULT 0"),
+                                  ("films", "upgrade", "TEXT")):  # débit du passage de « court » à « normal »
             if name not in {row["name"] for row in self.conn.execute(f"PRAGMA table_info({table})")}:
                 self.conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {kind}")
         self.conn.executescript(TRIGGERS)

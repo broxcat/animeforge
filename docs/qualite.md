@@ -41,7 +41,7 @@ unshare -rn .venv/bin/python tests/e2e/hors_reseau.py                    # adres
 .venv/bin/python tests/e2e/lancer.py DOSSIER_JETABLE [--parts 6] [--port 8800] [--static DOSSIER] [fichier...]
 ```
 
-Les gros fichiers sont découpés ; le total réussi est comparé au total collecté, et un test oublié ou sauté compte comme un échec. Le journal de chaque part est dans `DOSSIER_JETABLE/PART.log`. Une part prend trois ports HTTPS, et trois ports HTTP 363 plus bas.
+Les gros fichiers sont découpés ; le total réussi est comparé au total collecté, et un test oublié ou sauté compte comme un échec. Le dossier de chaque part est effacé dès sa fin, même après un échec, Ctrl+C ou SIGTERM (`menage.py`) : seuls restent `PART.log` et, en cas d'échec, `PART-journaux/`. Sous 10 Go libres, rien n'est lancé. Une part prend trois ports HTTPS, et trois ports HTTP 363 plus bas.
 
 La suite rapide, en 30 s au lieu de plus de 2 min :
 
@@ -67,7 +67,9 @@ ls tests/test_*.py | xargs -P 6 -I{} sh -c 'n=$(basename {} .py); nice .venv/bin
 - `tests/e2e/monde.py` : trois comptes remplis (images, film, prises, personnage), et l'inventaire de ce que chacun possède, base et fichiers.
 - `tests/e2e/demarrage.py` : tout ce que `serve` fait avant d'écouter, migration comprise, puis s'arrête. Le HOME de chaque serveur d'essai est `DOSSIER/maison` : ses sauvegardes n'iront jamais dans le vrai `~/sauvegardes`.
 - `ANIMEFORGE_E2E_VRAIE=DOSSIER` : copie de la vraie base à lire (celle du 29/12/2026 par défaut). Absente, `test_isolation_base.py` échoue. Il lit aussi les fichiers de `/srv/projects`, sans rien y écrire.
-- Code en cours d'écriture par les autres : copier `src`, `tests`, `docs` et `web/public` dans un dossier jetable, et lancer de là avec `PYTHONPATH=COPIE/src`.
+- « Code figé » : relever les empreintes (`sha256sum`) avant, et les comparer après. Un code changé pendant le contrôle le rend nul.
+- Code en cours d'écriture par les autres : copier **`src/` seul** (3 Mo) dans un dossier jetable, et lancer depuis le dépôt avec `PYTHONPATH=COPIE/src`. Jamais le dépôt, `moteur-voix/`, `.venv` ni `web/node_modules` : ces copies ont rempli le disque le 30/12/2026.
+- Avant toute série : `df -BG /`. Moins de 10 Go libres : ne rien lancer, prévenir le chef. Tout dossier d'essai s'efface à la fin, échec compris : `trap 'rm -rf DOSSIER' EXIT`.
 - `tests/e2e/comptes.py` : administrateur et utilisateurs d'essai par l'API. Un utilisateur agit depuis une autre adresse (`127.0.0.x`), sinon ses échecs se mêlent à ceux de l'administrateur.
 - Bouton « Précédent » : seul le Chromium complet (`channel="chromium"`) garde les pages quittées en mémoire. La version allégée, celle des autres essais, ne le fait jamais.
 - `DOSSIER_JETABLE/mode` provoque les pannes : `fast`, `slow`, `hold`, `sourd` (comme `hold`, mais l'annulation n'est vue qu'au changement de mode), `comfy`, `vram`, `vram-ours` (place tenue par nos moteurs), `oom` (mémoire épuisée pendant le calcul), `lost`, `error`, `burn` (111 °C à chaque calcul).
@@ -84,6 +86,13 @@ ls tests/test_*.py | xargs -P 6 -I{} sh -c 'n=$(basename {} .py); nice .venv/bin
 - `--static DOSSIER` ou `ANIMEFORGE_E2E_STATIC` : contrôler une autre version compilée de l'interface.
 - `ANIMEFORGE_E2E_IDLE=5` : modèle déchargé après 5 s sans demande, au lieu de 5 min.
 - `DOSSIER_JETABLE/requetes.txt` note ce que le serveur a reçu sous `/api`. C'est la seule preuve du nombre de téléchargements : ni Playwright ni CDP n'annoncent la demande d'un lien `download` (vérifié avec un lien témoin sans cet attribut).
+- **Crédits (AF-38)**, `test_credits_*.py`. `caisse.py` : `Bank` (comptes et crédits), `salvo` (demandes déjà dans le serveur, sauf leur dernier octet, puis lâchées ensemble), `second` (deuxième processus sur les mêmes bases) et `audit`, le vérificateur d'invariants, passé après chaque essai. `test_credits_outils.py` prouve qu'il trouve chaque faute.
+- `ANIMEFORGE_E2E_LOT1=1` ouvre les calculs aux utilisateurs avant l'activation du lot 2. Une fois le lot 2 livré : ne plus l'employer. `test_credits_isolation.py` le refuse toujours.
+- `Studio.accept` (`caisse.py`) fait comme la page : lire le coût du 409, puis confirmer en le renvoyant. Un `confirm` envoyé sans `cost` reçoit un 409, et un essai qui tolère les 409 passe alors pour rien.
+- `ANIMEFORGE_E2E_GRAINES=20-39` : d'autres suites au hasard pour `test_credits_gratuits.py`.
+- `ANIMEFORGE_E2E_COUPE=1` et `DOSSIER_JETABLE/coupe` (« avant débit », « apres remboursement », « avant recharge ») : le serveur se tue juste avant ou juste après la validation de la transaction qui écrit ce mouvement.
+- `.venv/bin/python tests/e2e/mutations_credits.py DOSSIER_JETABLE [--src COPIE/src] [--lot1] [--plus]` : code abîmé dans une copie, et qui le trouve. Environ 3 min. Copies effacées à la fin, journaux gardés. Une mutation sans effet, un témoin qui échoue ou une faute que personne ne trouve font échouer le script.
+- `cancel`, `retry` et `DELETE` ne lisent pas de corps : une demande dont seul le corps est retenu part avant le signal. `salvo` retient alors la fin des en-têtes.
 - `ANIMEFORGE_E2E_CLEANUP=0.3` : un passage de la suppression automatique toutes les 0,3 s, au lieu de 60. `DOSSIER_JETABLE/mort` tue le serveur à l'étape écrite (`journal`, `ligne`, `fichier`, `fin`).
 - Pour voir une suppression : vieillir `media.created`, ajouter 7 jours à `cleanup.counter`, et redonner un seul lien physique aux images d'exemple. Rien ne part tant que le modèle est chargé : raccourcir aussi `ANIMEFORGE_E2E_IDLE` après une création.
 - Chaque partie prend aussi trois ports HTTP, 363 plus bas. « address already in use » : un autre essai les occupe, changer `ANIMEFORGE_E2E_PORT`.
@@ -113,6 +122,7 @@ ls tests/test_*.py | xargs -P 6 -I{} sh -c 'n=$(basename {} .py); nice .venv/bin
 - [ ] Projets : créer, renommer, déplacer une image, supprimer.
 - [ ] Ressources : chaque onglet, recherche, filtres, sélection multiple, import.
 - [ ] Personnages : créer, citer avec @, modifier, supprimer.
+- [ ] Crédits : solde et coût visibles avant de lancer, égaux au débit réel ; refus 402 lisible ; réglages de l'administrateur ; activation en direct ; au clavier et aux trois largeurs (lot 3, essais d'écran à écrire).
 - [ ] Les parcours ajoutés par le lot.
 
 ## 3. Pannes
@@ -140,6 +150,17 @@ ls tests/test_*.py | xargs -P 6 -I{} sh -c 'n=$(basename {} .py); nice .venv/bin
 - [ ] Accès croisé (`test_isolation.py`), utilisateur vers utilisateur, vers l'administrateur et l'inverse : chaque route à identifiant répond, octet pour octet, comme pour un objet inexistant ; une route oubliée fait échouer l'essai. Listes mélangées, projet de destination, curseur, portrait, personnage cité, prises qui se suivent, jeton de ZIP, HEAD, `Range`, `If-None-Match`. Base et fichiers des victimes identiques après.
 - [ ] Imports en masse (`test_imports_en_masse_ne_figent_pas_le_site`) : cent envois à la fois d'un compte, et les autres lisent, se connectent, importent ; l'administrateur le désactive ; chaque réponse en moins de 5 s (0,1 s mesurée le 29/12/2026, plus de 15 s avant la correction). Corps goutte à goutte, client parti, refus : places rendues, rien sur le disque (`test_imports_lents_ou_abandonnes`). Un lot par l'interface, dans deux onglets, ne rencontre jamais le 429 (`test_lot_importe_par_l_interface`).
 - [ ] Partage de la machine entre comptes (`test_isolation.py`) : douze grandes images à la fois, 201 ou 429 avec sa phrase, rien en trop sur le disque ; un seul ZIP prêt par utilisateur, même après huit demandes simultanées (essai à répéter six fois : la course est intermittente).
+- [ ] Crédits, courses (`test_credits_courses.py`) sur un puis deux processus : vingt lancements de quoi en payer un, deux comptes, recharge, prix changé, annulation contre début du calcul (les deux issues doivent être vues), double Réessayer, double annulation, recharge rejouée.
+- [ ] Crédits, coupures (`test_credits_coupures.py`, `test_credits_coupures_calcul.py`) : tué avant et après la validation d'un débit, d'un remboursement et d'une recharge ; pendant un calcul ; relève par un autre processus ; base occupée.
+- [ ] Crédits, prix et remboursements (`test_credits_prix.py`, `test_credits_corrections.py`, `test_credits_remboursements.py`) : chaque ligne des deux tableaux du cahier, annonce égale au débit, et chaque refus laisse base, file et films identiques.
+- [ ] Crédits, calculs gratuits (`test_credits_gratuits.py`) : ce que les moteurs ont fini, comparé à ce qui est payé ; ruses connues, suites d'actions au hasard (graines neuves à chaque contrôle), suppression en route, calcul coupé puis réécrit, en échec ou supprimé, image changée pendant une réécriture.
+- [ ] Crédits, coupures sans résultat, terminal, suppression automatique, agrandissement, coût accepté (`test_credits_coupes.py`).
+- [ ] Crédits, retour arrière (`test_credits_base.py`) : base d'essai remplie par ab52043, ouverte par cette version, par ab52043, puis de nouveau par cette version.
+- Limite acceptée pour AF-38 (30/12/2026) : les numéros de prises (`/api/takes/N`) sont communs à tous les comptes, depuis AF-37 ; un utilisateur peut en déduire l'activité des autres. Les changer est un travail à part.
+- `test_isolation_base.py` lit une sauvegarde de la vraie base et `/srv/projects` : écarté de la suite pour AF-38, à écrire dans le rendu.
+- [ ] Crédits, droits (`test_credits_droits.py`) : ses crédits, ceux d'un autre, prix, pause et ordre de la file, adresses et méthodes déguisées, champs ajoutés aux corps.
+- [ ] Crédits, isolation (`test_credits_isolation.py`) : activation compte par compte, file et événements sans rien des autres, pannes sans commande système, quota, compte désactivé ou supprimé, coupure entre les deux bases.
+- [ ] Crédits, mutations (`mutations_credits.py`) : (a), (b) et (c) trouvées chez backend et chez qualite, témoin vert.
 - [ ] Durée des réponses (`durees_objets.py`) : aucun « ÉCART » entre l'objet d'un autre et un objet inexistant, quinze routes. Exception acceptée par Lucas le 29/12/2026 : environ 0,01 ms sur 4 routes (`GET .../file`, `PATCH /api/media/{id}`, `POST /api/media/downloads`, `GET /api/projects/{id}`), trop peu pour s'en servir.
 - [ ] Changement de compte (`test_comptes_ecran.py`) : à chaque image affichée, aucune tuile de l'ancien compte hors de la Connexion.
 - [ ] Trois flux ouverts à la fois : aucun signe de l'activité d'un autre, pas même un événement vide. File : les demandes des autres sans nom, texte ni film.

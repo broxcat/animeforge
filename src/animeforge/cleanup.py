@@ -23,6 +23,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
+from animeforge import credits
 from animeforge.config import Settings
 from animeforge.db import Database
 from animeforge.gpu import GpuArbiter, GpuBusy
@@ -655,6 +656,8 @@ class Cleaner:
                 item = found[0]
                 entry = self._write_journal(db, item, state["days"], "pending")
                 if kind == "media":
+                    if db.execute("SELECT 1 FROM media WHERE id = ? AND status != 'done'", (ident,)).fetchone():
+                        credits.refund(db, ident)  # un échec supprimé est remboursé
                     db.execute("DELETE FROM media WHERE id = ?", (ident,))
                 else:
                     db.execute("UPDATE takes SET source = NULL WHERE project = ?", (ident,))

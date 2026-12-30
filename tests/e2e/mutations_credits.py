@@ -1,0 +1,137 @@
+"""Prouve que les essais de crédits trouvent de vraies fautes : le code est abîmé dans une COPIE jetable, jamais dans le dépôt.
+
+    python tests/e2e/mutations_credits.py DOSSIER_JETABLE [--src DOSSIER_SRC] [--port 9100] [--plus] [--seulement a,b] [--lot1]
+
+Cahier d'AF-38, paragraphe 9, point 7 : (a) sans le CHECK du solde, (b) sans la condition `balance >= ?` du débit, (c) sans les deux.
+`--plus` ajoute d'autres fautes. Pour chacune : les essais de backend et de qualite qui échouent, avec leur message.
+Un témoin sans mutation doit d'abord tout réussir. Une mutation qui ne change pas le fichier attendu, ou que personne ne trouve, fait échouer
+le script ; une collecte ratée ou un essai jamais lancé aussi : ce n'est pas une faute trouvée.
+Copies et dossiers d'essai sont effacés à la fin, même en cas d'échec : seuls restent les journaux."""
+
+import argparse
+import os
+import re
+import shutil
+import subprocess
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from xml.etree import ElementTree
+
+from menage import enough, run as launch, tidy, wipe
+
+ROOT = Path(__file__).parents[2]
+CHECK = ("db.py", r"(balance INTEGER NOT NULL DEFAULT 0) CHECK \(balance >= 0\)", r"\1")
+ENOUGH = ("credits.py", r"AND balance >= \?", "AND ? >= 0")  # même nombre de paramètres : seule la condition disparaît
+MUTATIONS = {
+    "temoin": ("aucune mutation", []),
+    "a": ("sans le CHECK du solde", [CHECK]),
+    "b": ("sans la condition « balance >= ? » du débit", [ENOUGH]),
+    "c": ("sans le CHECK ni la condition", [CHECK, ENOUGH]),
+}
+MORE = {
+    "d": ("sans UNIQUE (demande, sorte)", [("db.py", r"(author TEXT NOT NULL),\s*UNIQUE \(request, kind\)", r"\1")]),
+    "e": ("registre modifiable", [("db.py", r"SELECT RAISE\(ABORT, 'le registre des crédits ne se modifie pas'\)", "SELECT 1")]),
+    "f": ("image annulée pendant son calcul remboursée", [("studio.py", r"AND status IN \('queued', 'failed'\)\", idents", "AND status IN ('queued', 'failed', 'running')\", idents")]),
+    "g": ("aucun remboursement", [("credits.py", r"(\n    if found is None:\n        return)\n    uid, amount, render", r"\n    if True:\n        return\n    uid, amount, render")]),
+}
+# Ce que chaque mutation peut casser : l'outillage (base seule), les courses, les coupures, les remboursements.
+OURS = ["test_credits_outils.py", "test_credits_courses.py", "test_credits_remboursements.py"]
+
+
+def mutate(src: Path, changes):
+    for name, pattern, new in changes:
+        path = src / "animeforge" / name
+        old = path.read_text()
+        text, count = re.subn(pattern, new, old)
+        if count != 1 or text == old:
+            raise SystemExit(f"MUTATION SANS EFFET : « {pattern} » trouvé {count} fois dans {name}, 1 attendue. Le code a changé : revoir le script.")
+        path.write_text(text)
+        compile(text, str(path), "exec")
+
+
+def run(folder: Path, src: Path, name: str, files, port=None):
+    """Lance pytest sur la copie. Rend {essai: message} pour les échecs, et le nombre d'essais lancés."""
+    env = {**os.environ, "PYTHONPATH": str(src), "PYTHONDONTWRITEBYTECODE": "1"}
+    if port:
+        env |= {"ANIMEFORGE_E2E": "1", "ANIMEFORGE_E2E_PORT": str(port)}
+    loaded = subprocess.run([sys.executable, "-c", "import animeforge.credits as c; print(c.__file__)"], env=env, cwd=ROOT, capture_output=True, text=True).stdout.strip()
+    if not Path(loaded).is_relative_to(src):
+        raise SystemExit(f"Le code chargé n'est pas la copie : {loaded}")
+    if tidy.stopped:
+        raise SystemExit("Interrompu.")
+    enough(folder)
+    report = folder / f"{name}.xml"
+    done = launch(["nice", "-n", "19", sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", f"--basetemp={folder / name}", f"--junitxml={report}", *map(str, files)],
+                          env=env, cwd=ROOT)
+    (folder.parent / f"{folder.name}-{name}.log").write_text(done.stdout + done.stderr)
+    wipe(folder / name)
+    if done.returncode not in (0, 1):
+        raise SystemExit(f"{name} : pytest n'a pas pu lancer les essais (code {done.returncode}), voir {folder.parent / f'{folder.name}-{name}.log'}")
+    failed, names = {}, set()
+    for case in ElementTree.parse(report).iter("testcase"):  # un essai qui échoue deux fois (essai, puis vérification) y est deux fois
+        title = f"{case.get('classname').rsplit('.', 1)[-1]}::{case.get('name')}"
+        names.add(title)
+        problem = next((case.find(k) for k in ("failure", "error") if case.find(k) is not None), None)
+        if problem is not None:
+            failed.setdefault(title, " ".join((problem.get("message") or "").split())[:220])
+    return failed, len(names)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("folder", type=Path)
+    parser.add_argument("--src", type=Path, default=ROOT / "src")
+    parser.add_argument("--port", type=int, default=9100)
+    parser.add_argument("--plus", action="store_true")
+    parser.add_argument("--seulement", default="")
+    parser.add_argument("--lot1", action="store_true", help="ouvre les calculs aux utilisateurs : avant l'activation du lot 2")
+    args = parser.parse_args()
+    folder = args.folder.resolve()
+    if folder.is_relative_to(ROOT):
+        raise SystemExit("Dossier refusé : la copie mutée ne se fait jamais dans le dépôt.")
+    if args.lot1:
+        os.environ["ANIMEFORGE_E2E_LOT1"] = "1"
+    theirs = sorted((ROOT / "tests").glob("test_credits*.py"))
+    known = MUTATIONS | (MORE if args.plus else {})
+    known = {k: v for k, v in known.items() if not args.seulement or k in ("temoin", *args.seulement.split(","))}
+    if unknown := set(filter(None, args.seulement.split(","))) - known.keys():
+        raise SystemExit(f"Mutation inconnue : {', '.join(sorted(unknown))}")
+    enough(folder)
+    with tidy([folder / key for key in known]):
+        judge(args, folder, known, theirs)
+
+
+def judge(args, folder, known, theirs):
+    before = {p: p.read_bytes() for p in (args.src / "animeforge").glob("*.py")}
+    jobs = []
+    for number, (key, (_, changes)) in enumerate(known.items()):
+        src = folder / key / "src"
+        shutil.rmtree(folder / key, ignore_errors=True)
+        shutil.copytree(args.src, src, ignore=shutil.ignore_patterns("__pycache__", "*.egg-info"))
+        mutate(src, changes)
+        jobs.append((key, "backend", folder / key, src, theirs, None))
+        jobs += [(key, "qualite", folder / key, src, [ROOT / "tests/e2e" / name], args.port + 10 * (3 * number + n)) for n, name in enumerate(OURS)]
+    with ThreadPoolExecutor(5) as pool:
+        done = list(pool.map(lambda j: (j[0], j[1], *(run(j[2], j[3], f"{j[1]}-{Path(j[4][0]).stem}", j[4], j[5]) if j[4] else ({}, 0))), jobs))
+    wrong = []
+    for key, (what, _) in known.items():
+        print(f"\n({key}) {what}")
+        found = False
+        for who in ("backend", "qualite"):
+            parts = [(failed, count) for k, w, failed, count in done if (k, w) == (key, who)]
+            failed, count = {k: v for f, _ in parts for k, v in f.items()}, sum(c for _, c in parts)
+            print(f"  {who} : {len(failed)} échec(s) sur {count} essai(s)" + ("" if count else " : AUCUN ESSAI, rien n'est prouvé de ce côté"))
+            for name, message in failed.items():
+                print(f"    {name}\n        {message}")
+            found |= bool(failed)
+        if found == (key == "temoin"):
+            wrong.append("le témoin échoue : les autres résultats ne prouvent rien" if key == "temoin" else f"({key}) n'est trouvée par personne")
+    if {p: p.read_bytes() for p in before} != before:
+        wrong.append("le code de départ a changé pendant l'essai (quelqu'un l'écrit ?) : recommencer sur une copie figée, avec --src")
+    print("\n" + ("ÉCHEC : " + " ; ".join(wrong) if wrong else "Chaque mutation est trouvée, et le témoin réussit."))
+    sys.exit(bool(wrong))
+
+
+if __name__ == "__main__":
+    main()

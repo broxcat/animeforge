@@ -13,14 +13,15 @@ from datetime import datetime, timezone
 
 from pydantic import ValidationError
 
-from animeforge import catalog
+from animeforge import catalog, credits
 from animeforge.config import Settings
-from animeforge.db import Database
+from animeforge.db import Database, Refused
 from animeforge.storyboard import (CAMERAS, FPS, LENGTHS, MAX_SECONDS, VOICE_MARGIN, DraftCharacter, Framing,
                                    Storyboard, build_prompt, describe, shot_frames, shot_seconds, speech_seconds,
                                    video_prompt)
 
 TAKES_PER_IMAGE = 3
+QUOTA = {"image": TAKES_PER_IMAGE, "video": 1}  # droits du forfait, par plan
 MAX_MOVEMENTS = 3
 FRAMINGS = Framing.__args__
 KIND_ORDER = {"storyboard": 0, "shot": 1, "image": 2, "video": 3, "film": 4}
@@ -28,14 +29,6 @@ KIND_NAMES = {"storyboard": "storyboard", "shot": "réécriture", "image": "imag
 STAGE_NAMES = ("storyboard", "images", "videos", "film")
 ASSUMED = {"short": 5, "normal": 8}  # nombre de plans supposé tant que le storyboard n'est pas écrit
 SHEET = ("name", "role", "voice", "kind", "species", "age", "hair", "eyes", "outfit", "mark", "extra")
-
-
-class Refused(ValueError):
-    """Demande impossible ; le texte est montré tel quel dans l'interface. `extra` complète la réponse."""
-
-    def __init__(self, text: str, code: int = 422, **extra):
-        super().__init__(text)
-        self.code, self.extra = code, extra
 
 
 def new_id() -> str:
@@ -173,19 +166,142 @@ def cover_of(board, takes) -> int | None:
     return found and found["id"]
 
 
-def add_task(db: Database, ident: str, kind: str, shot: str = "", **params):
-    db.conn.execute("INSERT INTO tasks (project, kind, shot, params) VALUES (?, ?, ?, ?)",
-                    (ident, kind, shot, json.dumps(params, ensure_ascii=False)))
+# --- droits de calcul (AF-38)
+#
+# Toute image ou vidéo se calcule avec un droit : l'un des droits du forfait (tâche sans `job`), ou un débit pris dans
+# l'action de l'utilisateur (tâche avec `job`, ou `credit_held` tant que la tâche n'existe pas). Le droit reste à la
+# tâche tant qu'elle attend, échec et panne compris. Il est consommé quand la prise est enregistrée, ou quand un
+# calcul coupé par son propriétaire (`spent`) est abandonné. Sans droit, aucune tâche n'est créée.
+
+def consume(db: Database, ident: str, shot: str, kind: str):
+    db.conn.execute("INSERT INTO credit_used VALUES (?, ?, ?, 1) "
+                    "ON CONFLICT (project, shot, kind) DO UPDATE SET used = used + 1", (ident, shot, kind))
 
 
-def drop_tasks(db: Database, ident: str, kinds, shot: str | None = None, failed_only=False):
-    query = f"DELETE FROM tasks WHERE project = ? AND kind IN ({', '.join('?' * len(kinds))}) AND status != 'running'"
+def forfait_left(db: Database, ident: str, shot: str, kind: str) -> int:
+    taken = db.conn.execute(
+        "SELECT (SELECT COALESCE(SUM(used), 0) FROM credit_used WHERE project = ? AND shot = ? AND kind = ?) "
+        "+ (SELECT COUNT(*) FROM tasks WHERE project = ? AND shot = ? AND kind = ? AND job IS NULL)",
+        (ident, shot, kind) * 2).fetchone()[0]
+    return max(0, QUOTA[kind] - taken)
+
+
+def lacking(db: Database, ident: str, needs: dict) -> list[tuple[str, str]]:
+    """Ce qui manque de droits pour calculer `needs` : {(plan, sorte): nombre}."""
+    return [(shot, kind) for (shot, kind), number in needs.items()
+            for _ in range(number - len(credits.held(db.conn, ident, kind, shot)) - forfait_left(db, ident, shot, kind))]
+
+
+def quote(db: Database, lines: list, cap: int | None = None) -> list[tuple[str, str, int]]:
+    """(plan, sorte, montant) au prix du jour, au plus `cap` en tout."""
+    prices, found = credits.prices(db.conn), []
+    for shot, kind in lines:
+        amount = prices[kind] if cap is None else min(prices[kind], cap)
+        cap = None if cap is None else cap - amount
+        found.append((shot, kind, amount))
+    return found
+
+
+def buy(db: Database, ident: str, payer, priced: list, by: str | None = None, also=()):
+    """Paie ces droits (et `also`, des lignes de `credits.charge`) en une fois."""
+    lines = [(credits.new_job(), shot, kind, amount) for shot, kind, amount in priced]
+    credits.charge(db.conn, payer, [*also, *((job, kind, amount) for job, _, kind, amount in lines)])
+    for job, shot, kind, _ in lines:
+        credits.hold(db.conn, job, ident, kind, shot, by)
+
+
+def add_task(db: Database, ident: str, kind: str, shot: str = "", job: str | None = None, **params) -> bool:
+    if kind in QUOTA and not job:
+        job = credits.use(db.conn, ident, kind, shot)
+        if not job and not forfait_left(db, ident, shot, kind):
+            return False  # aucun droit : rien ne se calcule sans avoir été payé
+    db.conn.execute("INSERT INTO tasks (project, kind, shot, params, job) VALUES (?, ?, ?, ?, ?)",
+                    (ident, kind, shot, json.dumps(params, ensure_ascii=False), job))
+    return True
+
+
+def drop_tasks(db: Database, ident: str, kinds, shot: str | None = None, failed_only=False, keep=False,
+               spare_cut=False):
+    """Retire des calculs. Leur droit revient : ce qui avait été payé est remboursé, ou gardé avec `keep` pour les
+    calculs qui les remplaceront. `spare_cut` laisse ceux qui ont été coupés par leur propriétaire."""
+    query = f"FROM tasks WHERE project = ? AND kind IN ({', '.join('?' * len(kinds))}) AND status != 'running'"
     args = [ident, *kinds]
     if shot is not None:
         query, args = query + " AND shot = ?", [*args, shot]
     if failed_only:
         query += " AND status = 'failed'"
-    db.conn.execute(query, args)
+    if spare_cut:
+        query += " AND NOT spent"
+    for task in db.conn.execute(f"SELECT kind, shot, job, spent {query}", args).fetchall():
+        if task["kind"] in QUOTA:
+            if task["job"] and not task["spent"]:
+                if keep:
+                    credits.hold(db.conn, task["job"], ident, task["kind"], task["shot"])
+                else:
+                    credits.refund(db.conn, task["job"])
+            elif not task["job"] and task["spent"]:
+                consume(db, ident, task["shot"], task["kind"])
+        elif task["job"]:
+            if not task["spent"]:
+                credits.refund(db.conn, task["job"])
+            credits.release(db.conn, "by = ?", (task["job"],))  # la part payée pour ce qu'elle écarterait
+    db.conn.execute(f"DELETE {query}", args)
+    if {"shot", "storyboard"} & set(kinds) and (board := board_of(db, ident)):  # une réécriture de moins
+        for entry in board.shots:
+            release_videos(db, ident, entry.id)
+
+
+def suspend(db: Database, ident: str, shots) -> list:
+    """Une réécriture est demandée : les prises en attente de ces plans ne se calculent pas pour être écartées. Rend
+    de quoi les redemander (`restore`) ; leurs droits les attendent. Un calcul coupé puis repris reste en file : le
+    retirer consommerait son droit, même si la réécriture ne change rien."""
+    found = [[t["kind"], t["shot"], json.loads(t["params"])] for t in tasks_of(db, ident)
+             if t["kind"] in QUOTA and t["shot"] in shots and t["status"] == "queued" and not t["spent"]]
+    for shot in shots:
+        drop_tasks(db, ident, list(QUOTA), shot, keep=True, spare_cut=True)
+    return found
+
+
+def restore(db: Database, ident: str, dropped: list):
+    board, takes = board_of(db, ident), takes_of(db, ident)
+    for kind, shot, params in dropped:
+        if not board or not board.shot(shot):
+            continue
+        image = picked(takes, "image", shot)
+        if kind == "video" and (not image or image["id"] != params.get("source")):
+            continue  # l'image a changé entre-temps : le droit attend la vidéo de la nouvelle
+        add_task(db, ident, kind, shot, **params)
+
+
+def pending(tasks, *kinds) -> bool:
+    return any(t["kind"] in kinds and t["status"] != "failed" for t in tasks)
+
+
+def rewritten(tasks) -> set[str]:
+    """Les plans que Qwen4 doit réécrire : rien d'autre ne s'y calcule d'ici là."""
+    return {t["shot"] for t in tasks if t["kind"] == "shot" and t["status"] != "failed"}
+
+
+def due_videos(db: Database, ident: str, shots=None) -> dict:
+    """Les vidéos qu'`advance` demandera sans autre action : l'image retenue n'en a ni n'en attend. Une réécriture
+    attendue n'en dispense pas, car elle peut ne rien changer ; sinon, ce qui aura été payé en trop sera rendu."""
+    board, takes, tasks = board_of(db, ident), takes_of(db, ident), tasks_of(db, ident)
+    if board is None:
+        return {}
+    found = {}
+    for shot in board.shots:
+        image = picked(takes, "image", shot.id)
+        if (shots is None or shot.id in shots) and image \
+                and not any(v["source"] == image["id"] for v in current(takes, "video", shot.id)) \
+                and not any(t["kind"] == "video" and t["shot"] == shot.id
+                            and json.loads(t["params"]).get("source") == image["id"] for t in tasks):
+            found[shot.id, "video"] = 1
+    return found
+
+
+def bill_videos(db: Database, ident: str, payer, shots=None):
+    """Paie, dans l'action de l'utilisateur, les vidéos dues au-delà du forfait."""
+    buy(db, ident, payer, quote(db, lacking(db, ident, due_videos(db, ident, shots))))
 
 
 def choose_take(db: Database, take, by: str | None):
@@ -208,16 +324,18 @@ def advance(db: Database, ident: str):
             return
         takes, tasks = takes_of(db, ident), tasks_of(db, ident)
         asked = {(t["kind"], t["shot"]) for t in tasks}
+        rewriting = rewritten(tasks)
         if film["approved"] == 0:
             if not film["auto"] or any(t["kind"] == "storyboard" for t in tasks):
                 return
             touch(db, ident, approved=1)
+        elif pending(tasks, "storyboard"):
+            return
         elif film["approved"] == 1:
-            missing = [s.id for s in board.shots if not current(takes, "image", s.id) and ("image", s.id) not in asked]
-            for shot in missing:
-                for _ in range(TAKES_PER_IMAGE):
-                    add_task(db, ident, "image", shot)
-            if missing or not film["auto"] or any(t["kind"] == "image" and t["status"] != "failed" for t in tasks):
+            missing = [s.id for s in board.shots if not current(takes, "image", s.id) and ("image", s.id) not in asked
+                       and s.id not in rewriting]
+            added = [add_task(db, ident, "image", shot) for shot in missing for _ in range(TAKES_PER_IMAGE)]
+            if any(added) or not film["auto"] or rewriting or pending(tasks, "image"):
                 return
             for shot in board.shots:
                 found = current(takes, "image", shot.id)
@@ -227,7 +345,7 @@ def advance(db: Database, ident: str):
         else:
             for shot in board.shots:
                 image = picked(takes, "image", shot.id)
-                if not image:
+                if not image or shot.id in rewriting:
                     continue
                 found = [t for t in current(takes, "video", shot.id) if t["source"] == image["id"]]
                 if not found and ("video", shot.id) not in asked:
@@ -235,8 +353,8 @@ def advance(db: Database, ident: str):
                 elif found and not picked_video(takes, shot.id):
                     choose_take(db, found[0], "auto")
             takes, tasks = takes_of(db, ident), tasks_of(db, ident)
-            if any(t["kind"] in ("video", "film") for t in tasks) or not all(picked_video(takes, s.id)
-                                                                            for s in board.shots):
+            if rewriting or any(t["kind"] in ("video", "film") for t in tasks) \
+                    or not all(picked_video(takes, s.id) for s in board.shots):
                 return
             if latest_film(takes) is None or film["rebuild"] and is_stale(board, takes):
                 add_task(db, ident, "film")
@@ -275,7 +393,7 @@ def check_revision(film, revision: int):
         raise Refused("Le storyboard a changé ailleurs. Recharge la page.", 409, revision=film["revision"])
 
 
-def approve(db: Database, ident: str, stage: str, revision: int):
+def approve(db: Database, ident: str, stage: str, revision: int, payer=None):
     film, board = row(db, ident), board_of(db, ident)
     check_revision(film, revision)
     takes, tasks = takes_of(db, ident), tasks_of(db, ident)
@@ -283,6 +401,8 @@ def approve(db: Database, ident: str, stage: str, revision: int):
         raise Refused("Ce film est annulé : reprends-le d'abord.", 409)
     if stage_of(film, board, takes, tasks) != stage or board is None:
         raise Refused("Le film n'en est plus à cette étape. Recharge la page.", 409)
+    # Le film avance sans une réécriture en échec : elle devient caduque, et elle est remboursée.
+    drop_tasks(db, ident, ["storyboard", "shot"], failed_only=True)
     if stage == "storyboard":
         if any(t["kind"] in ("storyboard", "shot") and t["status"] != "failed" for t in tasks):
             raise Refused("Qwen4 écrit encore. Attends la fin, puis valide.", 409)
@@ -296,6 +416,7 @@ def approve(db: Database, ident: str, stage: str, revision: int):
             raise Refused(f"Choisis une image pour : {', '.join(missing)}.", 409, missing=missing)
         if not any(picked(takes, "image", s.id) for s in board.shots):
             raise Refused("Aucune image choisie : refais les prises d'abord.", 409)
+        bill_videos(db, ident, payer)
         to_videos(db, ident, takes)
     advance(db, ident)
 
@@ -313,6 +434,9 @@ def resume(db: Database, ident: str, auto: bool | None = None):
     for task in tasks_of(db, ident):
         if task["status"] == "failed":  # `round` : d'autres graines que celles qui ont échoué
             params = json.loads(task["params"])
+            if task["kind"] in ("storyboard", "shot") and (board := board_of(db, ident)):
+                shots = [task["shot"]] if task["kind"] == "shot" else [s.id for s in board.shots]
+                params["restore"] = suspend(db, ident, shots)
             db.conn.execute("UPDATE tasks SET status = 'queued', error = NULL, params = ? WHERE id = ?",
                             (json.dumps({**params, "round": params.get("round", 0) + 1}, ensure_ascii=False),
                              task["id"]))
@@ -320,16 +444,20 @@ def resume(db: Database, ident: str, auto: bool | None = None):
     board = board_of(db, ident)
     if board is None and not tasks_of(db, ident):
         add_task(db, ident, "storyboard", idea=film["idea"], length=film["length"])
+    if auto:  # le terminal, pour l'administrateur
+        bill_videos(db, ident, None)
     advance(db, ident)
 
 
-def change(db: Database, ident: str, name: str | None = None, auto: bool | None = None, paused: bool | None = None):
+def change(db: Database, ident: str, name: str | None = None, auto: bool | None = None, paused: bool | None = None,
+           payer=None):
     row(db, ident)
     if name is not None:
         db.conn.execute("UPDATE projects SET name = ? WHERE id = ?", (name, ident))
     values = {key: int(value) for key, value in (("auto", auto), ("paused", paused)) if value is not None}
     touch(db, ident, **values)
     if auto:
+        bill_videos(db, ident, payer)
         advance(db, ident)
 
 
@@ -342,25 +470,41 @@ def _board_and_shot(db: Database, ident: str, shot: str):
     return board
 
 
-def more_takes(db: Database, ident: str, shot: str, kind: str, count: int):
+def more_takes(db: Database, ident: str, shot: str, kind: str, count: int, payer=None):
     film, _ = row(db, ident), _board_and_shot(db, ident, shot)
     if film["cancelled"]:
         raise Refused("Ce film est annulé : reprends-le d'abord.", 409)
     if film["approved"] == 0:
         raise Refused("Valide d'abord le storyboard.", 409)
-    takes = takes_of(db, ident)
-    drop_tasks(db, ident, [kind], shot, failed_only=True)
-    if kind == "image":
-        for _ in range(count):
-            add_task(db, ident, "image", shot)
-    else:
-        image = picked(takes, "image", shot)
+    tasks = tasks_of(db, ident)
+    if pending(tasks, "storyboard") or shot in rewritten(tasks):
+        raise Refused("Qwen4 doit encore réécrire : attends sa fin.", 409)
+    source = {}
+    if kind == "video":
+        image = picked(takes_of(db, ident), "image", shot)
         if not image:
             raise Refused("Choisis d'abord une image pour ce plan.", 409)
         if count != 1:
             raise Refused("Une vidéo à la fois.")
-        add_task(db, ident, "video", shot, source=image["id"])
+        source = {"source": image["id"]}
+    drop_tasks(db, ident, ["shot"], shot, failed_only=True)
+    before = set(credits.held(db.conn, ident, kind, shot))
+    drop_tasks(db, ident, [kind], shot, failed_only=True, keep=True)  # une prise en échec remplacée n'est pas repayée
+    back = set(credits.held(db.conn, ident, kind, shot)) - before
+    buy(db, ident, payer, quote(db, lacking(db, ident, {(shot, kind): count})))
+    for _ in range(count):
+        add_task(db, ident, kind, shot, **source)
+    for job in back & set(credits.held(db.conn, ident, kind, shot)):  # plus d'échecs que de prises demandées
+        credits.release(db.conn, "job = ?", (job,))
     touch(db, ident)
+
+
+def release_videos(db: Database, ident: str, shot: str):
+    """Le plan a la vidéo de son image retenue : ce qui était payé d'avance pour une autre est remboursé. Pas tant
+    qu'une réécriture, même en échec, reste à faire : son prix a compté ce droit."""
+    rewrite = any(t["kind"] == "storyboard" or t["kind"] == "shot" and t["shot"] == shot for t in tasks_of(db, ident))
+    if not rewrite and picked_video(takes_of(db, ident), shot):
+        credits.release(db.conn, "project = ? AND kind = 'video' AND shot = ? AND by IS NULL", (ident, shot))
 
 
 def take_row(db: Database, take_id: int):
@@ -370,7 +514,7 @@ def take_row(db: Database, take_id: int):
     return found
 
 
-def choose(db: Database, take_id: int) -> tuple[str, str]:
+def choose(db: Database, take_id: int, payer=None) -> tuple[str, str]:
     """Rend (film, plan). Choisir une vidéo choisit son image ; changer d'image peut demander une vidéo."""
     take = take_row(db, take_id)
     ident, shot = take["project"], take["shot"]
@@ -385,9 +529,10 @@ def choose(db: Database, take_id: int) -> tuple[str, str]:
             raise Refused("L'image de cette vidéo ne correspond plus au plan.", 409)
         choose_take(db, image, "user")
         choose_take(db, take, "user")
+        release_videos(db, ident, shot)
     else:
         choose_take(db, take, "user")
-        drop_tasks(db, ident, ["video"], shot)
+        drop_tasks(db, ident, ["video"], shot, keep=True)
         takes = takes_of(db, ident)
         if not picked_video(takes, shot):
             found = [t for t in current(takes, "video", shot) if t["source"] == take["id"]]
@@ -398,6 +543,9 @@ def choose(db: Database, take_id: int) -> tuple[str, str]:
                     choose_take(db, video, None)
                 if film["approved"] == 2:
                     touch(db, ident, approved=1)
+        release_videos(db, ident, shot)
+        if film["auto"] and not picked_video(takes_of(db, ident), shot):
+            bill_videos(db, ident, payer, {shot})
     touch(db, ident)
     advance(db, ident)
     return ident, shot
@@ -443,10 +591,37 @@ def affected(db: Database, ident: str, stale: dict[str, str]) -> list[dict]:
     return found
 
 
-def confirm_needed(db: Database, ident: str, lost: list[dict], film: bool, confirm: bool):
-    if lost and not confirm:
-        raise Refused("Cette correction écarte des prises. Confirme pour continuer.", 409,
-                      affected={"plans": lost, "film": film}, revision=row(db, ident)["revision"])
+def confirm_needed(db: Database, ident: str, lost: list[dict], film: bool, confirm: bool, cost: int, payer):
+    """`confirm` accepte d'écarter des prises ; `cost`, le prix (credits.accepted). Rien n'est changé sans eux."""
+    agreed = credits.accepted(payer)
+    if lost and not confirm or cost and (agreed is None or cost > agreed):
+        text = "Cette correction écarte des prises. Confirme pour continuer." if lost and not confirm else \
+            f"Cette demande coûte {credits.plural(cost)}. Confirme ce prix pour continuer."
+        raise Refused(text, 409, affected={"plans": lost, "film": film, "cost": cost},
+                      revision=row(db, ident)["revision"])
+
+
+def film_price(db: Database, length: str) -> int:
+    return credits.prices(db.conn)[f"film_{length}"]
+
+
+def upgrade_price(db: Database, film, length: str) -> int:
+    """Ce qui manque au forfait déjà payé pour la durée demandée, aux prix du jour. Rien n'est rendu dans l'autre
+    sens : un « normal » une fois payé le reste."""
+    found = db.conn.execute("SELECT render FROM credit_moves WHERE request = ? AND kind = 'débit'",
+                            (film["job"],)).fetchone()
+    paid = "normal" if film["upgrade"] else found["render"].removeprefix("film_") if found else film["length"]
+    return max(0, film_price(db, length) - film_price(db, paid))
+
+
+def needs_of(lost, image_changed) -> dict:
+    """Ce qu'il faudra recalculer dans les plans dont des prises sont écartées."""
+    return {(entry["id"], kind): QUOTA[kind] for entry in lost
+            for kind in (["image", "video"] if image_changed(entry["id"]) else ["video"])}
+
+
+def cost_of(db: Database, payer, *amounts: int) -> int:
+    return 0 if credits.free_of_charge(db.conn, payer) else sum(amounts)
 
 
 def check_free(db: Database, ident: str, shots) -> None:
@@ -462,19 +637,44 @@ def check_free(db: Database, ident: str, shots) -> None:
             raise Refused(f"Le plan {task['shot']} est en cours de calcul. Mets le film en pause ou attends.", 409)
 
 
-def save_board(db: Database, ident: str, board: Storyboard, stale: dict[str, str]):
-    """Enregistre le nouveau storyboard, écarte ce qui en dépendait et revient à l'étape correspondante."""
+def save_board(db: Database, ident: str, board: Storyboard, stale: dict[str, str], payer=None,
+               rewrite: str | None = None, confirm: bool = False, dropped: list = ()):
+    """Enregistre le nouveau storyboard, écarte ce qui en dépendait et revient à l'étape correspondante.
+
+    Correction à la main : confirmée et payée ici. `rewrite` : réécriture d'un plan, payée à sa demande ; `dropped` :
+    les prises qu'elle avait mises de côté.
+    """
     film = row(db, ident)
     if old := db.project(ident)["storyboard"]:
         db.conn.execute("INSERT OR REPLACE INTO storyboards VALUES (?, ?, ?)", (ident, film["revision"], old))
     lost = {entry["id"]: entry for entry in affected(db, ident, stale)}
+    made = latest_film(takes_of(db, ident)) is not None
+    needs = needs_of([e for shot, e in lost.items() if board.shot(shot)], lambda shot: stale[shot] == "image")
     for shot, what in stale.items():
         why = "Le plan a été supprimé." if board.shot(shot) is None else "Le plan a été corrigé depuis."
         if what == "image":
             discard(db, ident, "image", shot, why)
         discard(db, ident, "video", shot, why)
-        if shot in lost or board.shot(shot) is None:
-            drop_tasks(db, ident, ["image", "video"] if what == "image" else ["video"], shot)
+        kinds = ["image", "video"] if what == "image" else ["video"]
+        if board.shot(shot) is None:
+            drop_tasks(db, ident, kinds, shot)
+            credits.release(db.conn, "project = ? AND shot = ?", (ident, shot))
+        elif shot in lost:
+            for kind in kinds:
+                if rewrite:
+                    db.conn.execute("UPDATE credit_held SET by = NULL WHERE by = ? AND kind = ? AND shot = ?",
+                                    (rewrite, kind, shot))
+                drop_tasks(db, ident, [kind], shot, keep=True)
+    if rewrite:
+        credits.release(db.conn, "by = ?", (rewrite,))  # ce que la réécriture n'écarte finalement pas
+    for (shot, kind), number in needs.items():  # un droit par calcul à refaire : le payé en trop est rendu
+        for job in credits.held(db.conn, ident, kind, shot)[max(0, number - forfait_left(db, ident, shot, kind)):]:
+            credits.release(db.conn, "job = ?", (job,))
+    if not rewrite:
+        priced = quote(db, lacking(db, ident, needs), film_price(db, film["length"]))
+        cost = cost_of(db, payer, *(amount for _, _, amount in priced))
+        confirm_needed(db, ident, list(lost.values()), made, confirm, cost, payer)
+        buy(db, ident, payer, priced)
     drop_tasks(db, ident, ["film"])
     db.set_storyboard(ident, board.model_dump_json())
     approved = film["approved"]
@@ -482,10 +682,13 @@ def save_board(db: Database, ident: str, board: Storyboard, stale: dict[str, str
         if board.shot(shot) is not None:
             approved = min(approved, 0 if entry["images"] else 1)
     touch(db, ident, revision=film["revision"] + 1, approved=approved)
+    # Les prises mises de côté dont le texte ne change pas reviennent telles quelles.
+    restore(db, ident, [d for d in dropped if stale.get(d[1]) != "image"
+                        and not (stale.get(d[1]) == "video" and d[0] == "video")])
     advance(db, ident)
 
 
-def correct(db: Database, ident: str, revision: int, confirm: bool, build) -> list[str]:
+def correct(db: Database, ident: str, revision: int, confirm: bool, build, payer=None) -> list[str]:
     """`build(storyboard)` rend le storyboard corrigé. Rend les avertissements."""
     film, old = row(db, ident), board_of(db, ident)
     check_revision(film, revision)
@@ -499,10 +702,11 @@ def correct(db: Database, ident: str, revision: int, confirm: bool, build) -> li
     stale = {s.id: what for s in old.shots if (what := depends(old, new, s.id))}
     changed = {s.id for s in old.shots if new.shot(s.id) != s} | set(stale)
     check_free(db, ident, changed)
-    confirm_needed(db, ident, affected(db, ident, stale), latest_film(takes_of(db, ident)) is not None, confirm)
     if new == old:
         return []
-    save_board(db, ident, new, stale)
+    for shot in changed:  # une réécriture en échec ne vaut plus pour un plan corrigé
+        drop_tasks(db, ident, ["shot"], shot, failed_only=True)
+    save_board(db, ident, new, stale, payer, confirm=confirm)
     return warnings_of(new)
 
 
@@ -572,20 +776,29 @@ def edit_entry(field: str, ident: str, description: str):
     return build
 
 
-def ask_shot_rewrite(db: Database, ident: str, shot: str, revision: int, confirm: bool, instruction: str):
+def ask_shot_rewrite(db: Database, ident: str, shot: str, revision: int, confirm: bool, instruction: str,
+                     payer=None):
     check_revision(row(db, ident), revision)
     _board_and_shot(db, ident, shot)
-    if row(db, ident)["cancelled"]:
+    film = row(db, ident)
+    if film["cancelled"]:
         raise Refused("Ce film est annulé : reprends-le d'abord.", 409)
     check_free(db, ident, {shot})
-    confirm_needed(db, ident, affected(db, ident, {shot: "image"}), latest_film(takes_of(db, ident)) is not None,
-                   confirm)
-    drop_tasks(db, ident, ["shot"], shot)
-    add_task(db, ident, "shot", shot, instruction=instruction.strip())
+    drop_tasks(db, ident, ["shot"], shot)  # une demande en échec remplacée est d'abord remboursée
+    dropped = suspend(db, ident, [shot])
+    lost = affected(db, ident, {shot: "image"})
+    writing = credits.prices(db.conn)["writing"]
+    priced = quote(db, lacking(db, ident, needs_of(lost, lambda _: True)), film_price(db, film["length"]))
+    cost = cost_of(db, payer, writing, *(amount for _, _, amount in priced))
+    confirm_needed(db, ident, lost, latest_film(takes_of(db, ident)) is not None, confirm, cost, payer)
+    job = credits.new_job()
+    buy(db, ident, payer, priced, by=job, also=[(job, "writing", writing)])
+    add_task(db, ident, "shot", shot, job, instruction=instruction.strip(), restore=dropped)
     touch(db, ident)
 
 
-def ask_rewrite(db: Database, ident: str, revision: int, confirm: bool, idea: str | None, length: str | None):
+def ask_rewrite(db: Database, ident: str, revision: int, confirm: bool, idea: str | None, length: str | None,
+                payer=None):
     film, board = row(db, ident), board_of(db, ident)
     check_revision(film, revision)
     if film["cancelled"]:
@@ -593,18 +806,49 @@ def ask_rewrite(db: Database, ident: str, revision: int, confirm: bool, idea: st
     if any(t["status"] == "running" for t in tasks_of(db, ident)):
         raise Refused("Un calcul de ce film est en cours. Mets-le en pause ou attends.", 409)
     shots = {s.id: "image" for s in board.shots} if board else {}
-    confirm_needed(db, ident, affected(db, ident, shots), latest_film(takes_of(db, ident)) is not None, confirm)
     idea, length = (idea or "").strip() or film["idea"], length or film["length"]
-    db.conn.execute("UPDATE projects SET idea = ? WHERE id = ?", (idea, ident))
+    lost, takes = affected(db, ident, shots), takes_of(db, ident)
+    dropped = [d for t in tasks_of(db, ident) if t["kind"] in ("storyboard", "shot") and t["status"] != "failed"
+               for d in json.loads(t["params"]).get("restore", [])]
     drop_tasks(db, ident, ["storyboard", "shot"])
-    add_task(db, ident, "storyboard", idea=idea, length=length)
+    dropped += suspend(db, ident, list(shots))
+    writing = credits.prices(db.conn)["writing"]
+    # Des prises ont déjà été calculées, écartées ou non : tout refaire coûte un nouveau film.
+    computed = any(t["step"] in ("image", "video") for t in takes)
+    whole = film_price(db, length) if computed else 0
+    # Forfait encore entier : seule la différence manque à un film devenu plus long.
+    longer = not computed and length == "normal" and film["length"] == "short"
+    extra = upgrade_price(db, film, length) if longer else 0
+    confirm_needed(db, ident, lost, latest_film(takes) is not None, confirm,
+                   cost_of(db, payer, writing, whole, extra), payer)
+    job, again = credits.new_job(), credits.new_job()
+    credits.charge(db.conn, payer, [(job, "writing", writing),
+                                    *([(again, f"film_{length}", whole + extra)] if whole + extra else [])])
+    if whole:
+        credits.hold(db.conn, again, ident, "film", by=job)
+    elif extra:  # suit le forfait : rendu avec lui, et avec lui seulement
+        db.conn.execute("UPDATE films SET upgrade = ? WHERE project = ?", (again, ident))
+    db.conn.execute("UPDATE projects SET idea = ? WHERE id = ?", (idea, ident))
+    add_task(db, ident, "storyboard", job=job, idea=idea, length=length, restore=dropped)
     touch(db, ident, idea=idea, length=length)
 
 
 # --- fin d'un calcul
 
-def finish_storyboard(db: Database, ident: str, task_id: int, board: Storyboard):
+def take_task(db: Database, task_id: int):
+    """Retire une tâche finie et la rend : son débit reste acquis, ou son droit du forfait est consommé."""
+    found = db.conn.execute("SELECT project, kind, shot, job, params FROM tasks WHERE id = ?", (task_id,)).fetchone()
     db.conn.execute("DELETE FROM tasks WHERE id = ?", (task_id,))
+    if found and found["kind"] in QUOTA and not found["job"]:
+        consume(db, found["project"], found["shot"], found["kind"])
+    return found
+
+
+def finish_storyboard(db: Database, ident: str, task_id: int, board: Storyboard):
+    job = take_task(db, task_id)["job"]
+    # Un film repayé par sa réécriture : ce paiement est acquis, et les droits du forfait repartent de zéro.
+    if db.conn.execute("DELETE FROM credit_held WHERE by = ? AND kind = 'film'", (job,)).rowcount:
+        db.conn.execute("DELETE FROM credit_used WHERE project = ?", (ident,))
     film, old = row(db, ident), board_of(db, ident)
     if old:  # réécriture complète : aucune ancienne prise ne vaut pour la nouvelle histoire
         db.conn.execute("INSERT OR REPLACE INTO storyboards VALUES (?, ?, ?)",
@@ -613,6 +857,7 @@ def finish_storyboard(db: Database, ident: str, task_id: int, board: Storyboard)
             if take["step"] in ("image", "video") and take["active"]:
                 discard(db, ident, take["step"], take["shot"], "Le storyboard a été réécrit depuis.")
         drop_tasks(db, ident, ["image", "video", "film", "shot"])
+        credits.release(db.conn, "project = ?", (ident,))  # payé pour l'ancienne histoire, jamais calculé
     db.set_storyboard(ident, board.model_dump_json())
     touch(db, ident, revision=film["revision"] + 1, approved=0)
     advance(db, ident)
@@ -620,16 +865,19 @@ def finish_storyboard(db: Database, ident: str, task_id: int, board: Storyboard)
 
 
 def finish_shot(db: Database, ident: str, task_id: int, shot):
-    db.conn.execute("DELETE FROM tasks WHERE id = ?", (task_id,))
+    task = take_task(db, task_id)
+    job, dropped = task["job"], json.loads(task["params"]).get("restore", [])
     old = board_of(db, ident)
     if old is None or old.shot(shot.id) is None:
+        credits.release(db.conn, "by = ?", (job,))
         touch(db, ident)
         return stamp(db)
     new = old.model_copy(deep=True)
     new.shots[[s.id for s in new.shots].index(shot.id)] = shot
     new = Storyboard.model_validate(new.model_dump())
     what = depends(old, new, shot.id)
-    save_board(db, ident, new, {shot.id: what} if what else {})
+    save_board(db, ident, new, {shot.id: what} if what else {}, rewrite=job, dropped=dropped)
+    release_videos(db, ident, shot.id)
     stamp(db)  # même transaction : l'état et « since » ne se lisent jamais l'un sans l'autre
 
 
@@ -642,8 +890,11 @@ def next_number(db: Database, ident: str, step: str, shot: str) -> int:
 
 def finish_take(db: Database, ident: str, task_id: int, **values):
     """La prise et la fin de sa demande, ensemble."""
-    db.conn.execute("DELETE FROM tasks WHERE id = ?", (task_id,))
+    take_task(db, task_id)
     db.add_take(project=ident, **values)
+    if values["step"] in QUOTA:  # le film a avancé sans sa réécriture en échec : elle est caduque
+        drop_tasks(db, ident, ["shot"], values["shot"], failed_only=True)
+        drop_tasks(db, ident, ["storyboard"], failed_only=True)
     film = row(db, ident)
     takes = takes_of(db, ident)
     take = max((t for t in takes if t["step"] == values["step"]), key=lambda t: t["id"])
@@ -657,13 +908,19 @@ def finish_take(db: Database, ident: str, task_id: int, **values):
     elif take["step"] == "film":
         choose_take(db, take, "auto")
         touch(db, ident, rebuild=0)
+    if values["step"] == "video":
+        release_videos(db, ident, shot)
     touch(db, ident)
     advance(db, ident)
     stamp(db)  # même transaction : l'état et « since » ne se lisent jamais l'un sans l'autre
 
 
 def fail_task(db: Database, ident: str, task_id: int, error: str):
-    db.conn.execute("UPDATE tasks SET status = 'failed', error = ? WHERE id = ?", (error, task_id))
+    # Un échec efface une coupure passée : la prise se remplace sans repayer, et se rembourse si elle est retirée.
+    db.conn.execute("UPDATE tasks SET status = 'failed', error = ?, spent = 0 WHERE id = ?", (error, task_id))
+    found = db.conn.execute("SELECT params FROM tasks WHERE id = ?", (task_id,)).fetchone()
+    # Une réécriture en échec : les prises qu'elle avait mises de côté reprennent.
+    restore(db, ident, json.loads(found["params"]).get("restore", []) if found else [])
     touch(db, ident)
     advance(db, ident)
     stamp(db)  # même transaction : l'état et « since » ne se lisent jamais l'un sans l'autre
@@ -754,6 +1011,13 @@ def progress(board, takes, tasks, stage: str) -> dict:
     return {"done": int(bool(film) and not any(t["kind"] == "film" for t in tasks)), "total": 1}
 
 
+def approval_cost(db: Database, ident: str, stage: str) -> int:
+    """Ce que coûtera « approuver » les images, pour un compte qui paie."""
+    if stage != "images":
+        return 0
+    return len(lacking(db, ident, due_videos(db, ident))) * credits.prices(db.conn)["video"]
+
+
 def summary(db: Database, ident: str) -> dict:
     with db.reading():
         return _summary(db, ident)
@@ -771,7 +1035,7 @@ def _summary(db: Database, ident: str) -> dict:
             "estimate": estimate(film, board, takes, tasks, state), "live": None,
             "error": error_of(film, board, takes, tasks, state), "film": made and made["id"],
             "cover": cover_of(board, takes), "since": film["since"],
-            "stale": is_stale(board, takes)}
+            "stale": is_stale(board, takes), "approval_cost": approval_cost(db, ident, stage)}
 
 
 def unix(text) -> float | None:
@@ -789,12 +1053,15 @@ def take_view(take) -> dict:
             "discarded": None if take["active"] else take["discarded"] or "Remplacée."}
 
 
-def plan_view(board: Storyboard, shot, takes, tasks) -> dict:
+def plan_view(board: Storyboard, shot, takes, tasks, free=None) -> dict:
     mine = [t for t in tasks if t["shot"] == shot.id]
     failed = next((t for t in mine if t["status"] == "failed"), None)
     return {**shot.model_dump(), "duration": shot_seconds(shot.lines, shot.duration),
             "error": failed["error"] if failed else None,
             "rewriting": any(t["kind"] == "shot" and t["status"] != "failed" for t in mine),
+            # Ce que « nouvelles prises » donnera sans faire payer : les échecs remplacés et le payé d'avance.
+            "free": {f"{kind}s": sum(t["kind"] == kind and t["status"] == "failed" for t in mine)
+                     + (free or {}).get((shot.id, kind), 0) for kind in QUOTA},
             "pending": {f"{kind}s": sum(t["kind"] == kind and t["status"] != "failed" for t in mine)
                         for kind in ("image", "video")},
             **{f"{step}s": [take_view(t) for t in takes if t["step"] == step and t["shot"] == shot.id]
@@ -811,7 +1078,9 @@ def _plans(db: Database, ident: str) -> list[dict]:
     if board is None:
         return []
     takes, tasks = takes_of(db, ident), tasks_of(db, ident)
-    return [plan_view(board, shot, takes, tasks) for shot in board.shots]
+    free = {(s.id, kind): len(credits.held(db.conn, ident, kind, s.id)) + forfait_left(db, ident, s.id, kind)
+            for s in board.shots for kind in QUOTA}
+    return [plan_view(board, shot, takes, tasks, free) for shot in board.shots]
 
 
 def detail(db: Database, ident: str) -> dict:
@@ -841,8 +1110,11 @@ def all_films(db: Database) -> list[str]:
 
 def forget_orphans(db: Database):
     """Une version précédente peut supprimer un projet sans connaître les films : leurs lignes partent."""
-    for table in ("films", "tasks", "storyboards"):
-        db.conn.execute(f"DELETE FROM {table} WHERE project NOT IN (SELECT id FROM projects)")
+    for found in db.conn.execute(
+            "SELECT project FROM films WHERE project NOT IN (SELECT id FROM projects) UNION "
+            "SELECT project FROM tasks WHERE project NOT IN (SELECT id FROM projects)").fetchall():
+        forget(db, found["project"])
+    db.conn.execute("DELETE FROM storyboards WHERE project NOT IN (SELECT id FROM projects)")
     db.conn.execute("DELETE FROM queue WHERE kind = 'film' AND ref NOT IN (SELECT id FROM projects)")
 
 
@@ -854,6 +1126,16 @@ def options() -> dict:
 
 
 def forget(db: Database, ident: str):
+    """Aucun calcul du film n'est en cours. Ce qui était payé et n'aura pas lieu est remboursé ; le forfait aussi
+    si rien n'a jamais été calculé."""
+    drop_tasks(db, ident, list(KIND_ORDER))
+    credits.release(db.conn, "project = ?", (ident,))
+    db.conn.execute("DELETE FROM credit_used WHERE project = ?", (ident,))
+    film = db.conn.execute("SELECT job, upgrade, spent, revision FROM films WHERE project = ?", (ident,)).fetchone()
+    # `revision` : zéro tant qu'aucun storyboard n'a été écrit.
+    if film and not film["spent"] and not film["revision"] and not takes_of(db, ident):
+        credits.refund(db.conn, film["job"])
+        credits.refund(db.conn, film["upgrade"])
     for table in ("films", "tasks", "storyboards"):
         db.conn.execute(f"DELETE FROM {table} WHERE project = ?", (ident,))
     db.conn.execute("DELETE FROM queue WHERE kind = 'film' AND ref = ?", (ident,))

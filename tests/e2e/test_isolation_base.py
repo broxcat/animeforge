@@ -41,8 +41,15 @@ def content(path) -> dict:
 
 
 def missing(old: dict, new: dict) -> list:
-    """Ce qui a changé ou disparu. De nouvelles tables sont permises."""
-    return [table for table in old if new.get(table) != old[table]]
+    """Ce qui a changé ou disparu. Une version suivante peut ajouter des tables, et des colonnes encore vides (NULL ou 0, AF-38)."""
+    def same(table):
+        columns, rows = old[table]
+        found, lines = new.get(table, ([], []))
+        added = [n for n, c in enumerate(found) if c not in columns]
+        kept = [n for n in range(len(found)) if n not in added]
+        return [found[n] for n in kept] == columns and [tuple(r[n] for n in kept) for r in lines] == [tuple(r) for r in rows] \
+            and all(r[n] in (None, 0) for r in lines for n in added)
+    return [table for table in old if not same(table)]
 
 
 def state(path, uid) -> str:
