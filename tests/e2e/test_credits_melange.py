@@ -122,23 +122,32 @@ def test_image_arretee_par_une_panne_generale(bank, mode):
 
 
 @pytest.mark.parametrize("first", ["image", "video"])
-def test_terminal_sur_le_film_d_un_autre(own_bank, first):
-    """`redo` par l'administrateur sur le film d'ana : tracé à 0 à son nom à lui, et ce qu'ana avait payé en attente lui est rendu."""
+def test_terminal_refait_un_plan(own_bank, first):
+    """Le film d'ana lui est inconnu, et rien n'y change ; le sien est refait, tracé à 0 à son nom."""
     bank = own_bank
     ana, f, ident = film(bank, "ana", auto=True)
     f.until(ident, "done")
+    boss = Studio(bank.admin)
+    own = boss.make(length="short", auto=True)
+    boss.until(own, "done")
     bank.quiet()
     bank.pause()
     f.ok("POST", f"/api/films/{ident}/shots/p1/takes", {"kind": "video"})
-    assert bank.balance(ana) == 475
-    before = len(bank.debits(ana))
-    run(bank.site, "redo", ident, "p1", "--from", first)
+    before = ledger(bank.site.folder)
+    traces = "SELECT uid, amount FROM credit_moves WHERE kind = 'débit' AND uid != ?"
+    number = len(bank.site.rows(traces, ana.uid))
+    for args in (("redo", ident, "p1", "--from", first), ("resume", ident, "--auto")):
+        assert "projet inconnu" in run(bank.site, *args, code=1)
+    assert ledger(bank.site.folder) == before
+    run(bank.site, "redo", own, "p1", "--from", first)
     bank.pause(False)
+    boss.until(own, "done")
     f.until(ident, "done")
-    bank.quiet()
-    assert len(bank.debits(ana)) == before and bank.balance(ana) == 480, bank.moves(ana)
-    traced = bank.site.rows("SELECT uid, amount FROM credit_moves WHERE kind = 'débit' AND uid != ?", ana.uid)
-    assert traced and {a for _, a in traced} == {0} and {u for u, _ in traced} <= {"", bank.admin.uid}, traced
+    new = bank.site.rows(traces, ana.uid)[number:]
+    print("traces du terminal :", new)
+    assert [a for _, a in new] == [0] * (4 if first == "image" else 1)
+    assert {u for u, _ in new} <= {"", bank.admin.uid}, "le terminal est tracé sans compte, ou au nom de l'administrateur"
+    assert bank.balance(ana) == 475
 
 
 # --- docs/api.md
