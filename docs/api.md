@@ -56,12 +56,13 @@ Dans cet ordre, les contrôles passent avant le 404 : une adresse inconnue sous 
 | sans session | `POST /api/session` |
 | mot de passe provisoire | `GET` et `DELETE /api/session`, `POST /api/account/password` |
 | utilisateur | session et compte : `GET` et `DELETE /api/session`, `GET /api/account`, `POST /api/account/password`, `DELETE /api/account/sessions/{id}`, `POST /api/account/sessions/close-others` ; `GET /api/studio`, `GET /api/events` ; les cinq routes `/api/projects` ; `GET /api/media`, `POST /api/imports`, `POST /api/media/move`, `/delete`, `/downloads`, `GET /api/media/archive/{jeton}`, `GET` et `PATCH /api/media/{id}`, `GET .../file` et `.../thumb` ; les quatre routes `/api/characters` |
+| utilisateur activé (crédits réglés une première fois, voir [Crédits](#crédits-af-38)) | en plus : `POST /api/creations`, `POST /api/media/{id}/redo`, `/retry`, `/cancel`, toutes les routes `/api/films…` et `/api/takes…`, `GET /api/queue` |
 | administrateur | toutes |
 
 La liste est fermée : une route absente de ce tableau, même nouvelle ou inconnue, est refusée. Les refus rendent **403** :
 
 - « Choisis d'abord un nouveau mot de passe : celui-ci est provisoire. » ;
-- « La création arrive bientôt pour ton compte. » (tout ce qui calcule : `POST /api/creations`, `redo`, `retry`, `cancel`, `/api/films…`, `/api/takes…`) ;
+- « La création arrive bientôt pour ton compte. » (compte pas encore activé, pour tout ce qui calcule : `POST /api/creations`, `redo`, `retry`, `cancel`, `/api/films…`, `/api/takes…`) ;
 - « Cette page est réservée à l'administrateur. » (le reste : file, suppression automatique, comptes, espaces).
 
 Aucune route ne prend le rôle ni le compte de l'appelant dans la demande : ils viennent de la session, relue dans la base à chaque requête. Des champs `role`, `uid`, `admin` ou `disabled` ajoutés à un corps ou à une adresse n'ont aucun effet.
@@ -137,8 +138,6 @@ Pour un utilisateur, la réponse **n'a pas de champ `gpu`**.
 
 ## Crédits (AF-38)
 
-Sauf mention « **lot 2** », tout ce qui suit est le lot 1. Au lot 1 les utilisateurs ne peuvent encore rien calculer (403, voir « Rôles »).
-
 ### Prix
 
 Entiers de 0 à 1 000 000, réglables par l'administrateur. Une image coûte pareil en 480p, 720p et 1080p.
@@ -164,11 +163,21 @@ L'administrateur est toujours illimité, le terminal agit pour lui. Un compte il
 | Corriger un plan, personnage, décor, objet | ce qui est écarté et sera recalculé (3 images au plus et 1 vidéo par plan), au plus le prix du film ; rien d'écarté : 0 |
 | `DELETE .../shots/{shot}` | 0 |
 | `.../shots/{shot}/rewrite` | `writing` + ce qui est écarté (au plus le prix du film) ; si la réécriture ne change finalement rien, la part « écarté » est rendue |
-| `.../storyboard/rewrite` | `writing`, plus le prix du film (de la durée demandée) si des prises ont déjà été calculées. Sinon, pour passer de « court » à « normal » : plus la différence des deux forfaits (prix du jour, jamais négative), une seule fois par film ; rien n'est rendu de « normal » à « court » |
+| `.../storyboard/rewrite` | `writing`, plus le prix du film (de la durée demandée) si des prises ont déjà été calculées. Sinon, pour passer de « court » à « normal » : plus la différence des deux forfaits (prix du jour, jamais négative), rendue si « normal » est abandonné (voir plus bas) |
 | Changer l'image d'un plan qui a une vidéo | `video` : à `approve` des images, ou dès `choose` si le film est « sans arrêt » (aussi au passage de `auto` à vrai) ; rien si l'image choisie a déjà sa vidéo. Une réécriture encore attendue n'y change rien : si elle écarte ensuite cette image, la vidéo payée en trop est rendue. Reprendre l'image qui a déjà sa vidéo rend ce qui était payé pour l'autre, mais seulement une fois la réécriture du plan faite ou retirée (son prix a compté ce droit) |
 | `retry` d'une image, `resume`, `assemble` | 0 (une image d'avant AF-38, jamais payée, est débitée à son `retry`) |
 
-Remboursements, automatiques, à celui qui a payé, du montant payé : image ou prise payée retirée avant son calcul (annulation, suppression, correction) ; image ou prise en échec supprimée ; réécriture en échec retirée (`writing` et la part « écarté ») ; film supprimé avant que quoi que ce soit n'ait été calculé, coupé par une panne ou un arrêt du service compris. Pas de remboursement d'un calcul interrompu par son propriétaire, ni d'un film annulé puis repris. La différence « court » vers « normal » ne revient qu'avec le forfait.
+Remboursements, automatiques, à celui qui a payé, du montant payé : image ou prise payée retirée avant son calcul (annulation, suppression, correction) ; image ou prise en échec supprimée ; réécriture en échec retirée (`writing` et la part « écarté ») ; film supprimé avant que quoi que ce soit n'ait été calculé, coupé par une panne ou un arrêt du service compris. Pas de remboursement d'un calcul interrompu par son propriétaire, ni d'un film annulé puis repris. 
+**« Court » passé à « normal » puis abandonné.** La différence est rendue, du montant payé et à celui qui l'a payée, tant qu'aucune image ni vidéo du storyboard « normal » n'a été calculée (un calcul coupé par son propriétaire compte comme calculé) :
+
+- retour à « court » avant que le storyboard « normal » soit écrit : rendue dès la demande (qui coûte `writing`, rendu aussi pour la réécriture retirée avant son calcul) ;
+- retour à « court » après qu'il est écrit : rendue quand le storyboard « court » est écrit ;
+- réécriture « normal » en échec puis devenue caduque (l'ancien storyboard est approuvé ou calculé) : rendue, et `length` redevient `short` ;
+- film supprimé : rendue.
+
+Le forfait redevient « court » : repasser à « normal » se repaie. Dans tous les autres cas, la différence est gardée.
+
+**Rendu en échec.** « Réessayer » est gratuit, même avec un solde de zéro. Les crédits reviennent quand l'échec est **supprimé** (l'image, la prise ou la réécriture en échec), pas au moment où il survient. Une panne générale (surchauffe, disque plein, moteur arrêté) garde la demande en file : elle se calcule à la reprise sans être repayée.
 
 Un calcul coupé par son propriétaire puis repris garde son droit : une réécriture ne le retire pas de la file ; s'il échoue, il se remplace sans repayer et se rembourse s'il est retiré. Si une correction ou un changement d'image le retire avant qu'il soit refait, rien n'est rendu et son remplacement se paie.
 
@@ -196,21 +205,28 @@ Toute route du tableau ci-dessus peut rendre `402 {detail, cost, balance}`, et r
 |---|---|---|
 | `PUT /api/accounts/{uid}/credits` (administrateur) | `action` : `set` (fixer), `add` (recharger), `unlimited`, `limited` ; `amount` (0 à 1 000 000) pour `set` et `add` ; `request` (`^[0-9a-z-]{8,40}$`, tiré par la page) pour `add` | 200 `{uid, balance, unlimited}` ; 404 « Ce compte n'existe plus. » (inconnu ou administrateur) ; 409 si `request` a déjà servi à une autre recharge ; 422 `amount` ou `request` manquant |
 | `PUT /api/credits/prices` (administrateur) | une ou plusieurs clés de prix | 200, tous les prix |
+| `GET /api/credits/base` (administrateur) | | 200 `{amount}` : les crédits d'un nouveau compte (100 au départ) |
+| `PUT /api/credits/base` (administrateur) | `amount` (0 à 1 000 000), seul champ admis | 200 `{amount}` ; 422 sinon |
+
+**Crédits de base.** Tout compte créé par `POST /api/accounts` reçoit ce nombre à sa création (mouvement `base` au registre) : il est activé d'emblée, même à 0, et le mot de passe provisoire bloque toujours jusqu'à son changement. Changer le nombre ne vaut que pour les comptes créés ensuite (mouvement `nombre de base`). Un compte créé avant AF-38 et jamais réglé reste non activé (`credits: null`). Au registre : un mouvement `base`, `amount` = le nombre reçu, `author` = l'uid de l'administrateur, sans `request` (`null`) ni `render` (vide). Le changement du nombre écrit un mouvement `nombre de base`, `uid` vide, `amount` 0, `render` `base=<n>`.
+
+**Coupure entre les deux bases.** Le nombre dû est écrit avec le compte, dans la même transaction d'access.db (colonne `base_credits`), puis inscrit dans animeforge.db. S'il manque, il est inscrit au démarrage, à la première demande du compte, ou à la création, désactivation, réactivation ou suppression d'un autre compte : une seule fois, la ligne de crédits du compte servant de marque (elle n'est jamais effacée). Un compte sans `base_credits` n'en reçoit pas : c'est le cas des comptes d'avant AF-38, et d'un compte créé par l'ancien code pendant un retour arrière (il reste non activé, ses crédits se règlent à la main).
 
 - Recharge rejouée (même `request`, même compte, même montant) : comptée une fois, 200.
 - `GET /api/accounts` : chaque compte gagne `credits`, `{balance, unlimited}`, ou `null` si ses crédits n'ont jamais été réglés.
 - `GET /api/studio` gagne `credits` `{balance, unlimited}` (les siens ; administrateur : `balance` vaut `null`) et `prices` (les six clés).
 - Événement SSE `credits` : `{balance, unlimited, prices}`, au seul compte concerné, à chaque changement de son solde, de son état ou des prix (administrateur : aux changements de prix). L'administrateur relit `GET /api/accounts` pour voir les soldes bouger.
 
-### Lot 2 : activation, file commune, comptes désactivés (**pas encore fait**)
+### Activation, file commune, comptes désactivés
 
-- **Activation** : un compte peut créer dès que ses crédits ont été réglés une première fois (`credits` non `null` chez l'administrateur), même à 0. Avant : `can_render` faux et **403** « La création arrive bientôt pour ton compte. » Après : `POST /api/creations`, `redo`, `retry`, `cancel`, toutes les routes `/api/films…` et `/api/takes…` et `GET /api/queue` lui sont ouvertes, sur ses seules créations. Activer un compte coupe son flux SSE : la page se reconnecte et relit `GET /api/studio`.
-- **Toujours réservés à l'administrateur** : `PATCH /api/queue`, `PUT /api/queue/order`, les routes de crédits, les comptes. `resume` d'un utilisateur ne relance pas une file arrêtée par une panne.
-- **File vue par un utilisateur** (`GET /api/queue`, événement `queue`) : `{paused, waiting, error, holding: null, entries}`. `entries` : les **siennes** seulement, mêmes champs que pour l'administrateur (sans `mine` faux), plus `ahead` (nombre de demandes devant elle, tous comptes) ; `starts_in` est l'attente estimée en secondes. Rien sur les autres. `waiting` et `error` valent `null` ou « La file attend : préviens l'administrateur. » / « La file est arrêtée : préviens l'administrateur. »
-- Les erreurs de ses images, plans et films liées à la carte ou à une panne disent aussi de prévenir l'administrateur, sans commande ni mémoire graphique.
+- **Activation** : un compte peut créer dès que ses crédits ont été réglés une première fois (`credits` non `null` chez l'administrateur), même à 0 ; un nouveau compte l'est dès sa création (crédits de base). Avant : `can_render` faux et **403** « La création arrive bientôt pour ton compte. » Après : `POST /api/creations`, `redo`, `retry`, `cancel`, toutes les routes `/api/films…` et `/api/takes…` et `GET /api/queue` lui sont ouvertes, sur ses seules créations (l'objet d'un autre compte répond comme un objet inexistant). Activer un compte coupe son flux SSE en 3 s au plus : la page se reconnecte et relit `GET /api/studio`.
+- **Toujours réservés à l'administrateur** : `PATCH /api/queue`, `PUT /api/queue/order`, les routes de crédits, les comptes. `resume` d'un utilisateur reprend son film mais ne relance pas une file arrêtée par une panne.
+- **File vue par un utilisateur** (`GET /api/queue`, événement `queue`) : `{paused, waiting, error, holding: null, entries}`. `entries` : les **siennes** seulement, mêmes champs que pour l'administrateur (`mine` vaut toujours vrai), plus `ahead` (nombre de demandes devant elle, tous comptes) ; `starts_in` est l'attente estimée en secondes. **`id` n'est pas le numéro de l'administrateur** : c'est l'identifiant de sa demande (`film` ou `batch`). Rien sur les autres. `waiting` et `error` valent `null` ou « La file attend : préviens l'administrateur. » / « La file est arrêtée : préviens l'administrateur. » Une page activée reçoit aussi `queue` à la connexion.
+- **Erreurs** (`error` d'une image, d'un plan, d'un film, `failures` d'un projet, événements compris) : un utilisateur ne lit ni commande ni mémoire graphique. Une phrase qui vient d'une panne ou de la carte dit « préviens l'administrateur » ; les autres (storyboard refusé, plan sans image) sont inchangées. L'administrateur lit le texte entier, y compris dans l'espace d'un autre. L'erreur 500 d'un utilisateur dit aussi de prévenir l'administrateur.
 - **Événements** : `film`, `film_live`, `shot`, `storyboard`, `film_removed`, `queue` partent à leur seul propriétaire ; un utilisateur ne reçoit jamais `gpu`, `certificate`, `cleanup`.
-- **Quota** : `POST /api/creations` et `redo` d'un utilisateur dont l'espace est plein : **413** `{detail, quota: true}`, comme un import. Les films sont hors quota.
-- **Compte désactivé ou supprimé** : ses images en attente sont retirées et remboursées, ses films annulés (à reprendre à la main après réactivation), le calcul en cours finit. Rattrapé au démarrage après une coupure.
+- **Quota** : `POST /api/creations` et `redo` d'un utilisateur dont l'espace est plein : **413** `{detail, quota: true}`, comme un import, avant tout débit. Les films sont hors quota.
+- **Compte désactivé ou supprimé** : ses images en attente sont retirées et remboursées, ses films non finis passent `cancelled` (ni remboursés ni repayés, à reprendre à la main après réactivation), le calcul en cours finit et reste payé. Une demande partie au même instant est refusée (**403** « Ce compte est désactivé. ») ou retirée et remboursée. Rattrapé au démarrage après une coupure.
+- Les numéros de prises (`/api/takes/{n}`) restent communs à tous les comptes : limite acceptée.
 
 ## Objets
 
@@ -297,7 +313,7 @@ Un élément absent rend 404. Toute autre adresse sous `/api` rend 404 « Adress
 
 Un commentaire part après 10 s de silence. Le flux se ferme en 3 s au plus si la session ne vaut plus rien, ou si la page ne lit plus. Après une reconnexion, la page relit tout : les événements manqués ne sont pas renvoyés.
 
-Chaque événement ne part qu'à son destinataire : le propriétaire pour `media`, `removed`, `projects`, `characters` (et les films) ; l'administrateur pour `gpu`, `certificate`, `queue`, `cleanup`. Un utilisateur ne reçoit que `hello`, `media`, `removed`, `projects`, `characters`. Le flux se ferme aussi si le droit du compte change.
+Chaque événement ne part qu'à son destinataire : le propriétaire pour `media`, `removed`, `projects`, `characters` (et les films) ; l'administrateur pour `gpu`, `certificate`, `cleanup` ; `queue` à l'administrateur (la sienne) et à chaque utilisateur activé (la sienne). Un utilisateur ne reçoit que `hello`, `media`, `removed`, `projects`, `characters`, `credits`, `film`, `film_live`, `shot`, `storyboard`, `film_removed`, `queue`. Le flux se ferme aussi si le droit du compte change.
 
 Pages de l'interface servies sans session (AF-10 ajoute `/films` et `/films/{id}`) : `/`, `/connexion`, `/generer`, `/canvas`, `/ressources`, `/compte`, `/espace/{uid}` (AF-37), ainsi que leurs fichiers (scripts, styles, polices). Interface non compilée : 503.
 

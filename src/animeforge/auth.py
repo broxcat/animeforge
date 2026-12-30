@@ -32,6 +32,8 @@ USER_ROUTES = (("GET", "/api/session"), ("DELETE", "/api/session"), ("GET", "/ap
 # Ce qui calcule : refusé à un utilisateur avec une phrase qui l'annonce.
 COMPUTING = (("POST", "/api/creations"), ("POST", "/api/media/[0-9a-z-]+/(redo|retry|cancel)"),
              ("[A-Z]+", "/api/(films|takes)(/.*)?"))
+# Ce qu'un compte activé (crédits réglés une première fois, AF-38) a en plus ; la file ne lui montre que la sienne.
+ACTIVATED_ROUTES = (*COMPUTING, ("GET", "/api/queue"))
 # Avec un mot de passe provisoire : se lire, le changer, partir.
 TEMPORARY_ROUTES = (("GET", "/api/session"), ("DELETE", "/api/session"), ("POST", "/api/account/password"))
 
@@ -76,7 +78,8 @@ def forbidden(session: dict, method: str, path: str) -> str | None:
     if session["temporary_until"] is not None:
         if not listed(TEMPORARY_ROUTES):
             return "Choisis d'abord un nouveau mot de passe : celui-ci est provisoire."
-    elif session["role"] != "admin" and not listed(USER_ROUTES):
+    elif session["role"] != "admin" and not listed(USER_ROUTES) \
+            and not (session.get("activated") and listed(ACTIVATED_ROUTES)):
         if listed(COMPUTING):
             return "La création arrive bientôt pour ton compte."
         return "Cette page est réservée à l'administrateur."
@@ -91,7 +94,8 @@ class Guard:
     """Passe avant toute route. La session trouvée est rangée dans scope["animeforge.session"]."""
 
     def __init__(self, app, accounts: Accounts, names: set[str], open_paths: set[tuple[str, str]],
-                 upload_path: str, upload_limit: int):
+                 upload_path: str, upload_limit: int, activated=lambda uid: False):
+        self.activated = activated
         self.app, self.accounts, self.names = app, accounts, names
         self.open_paths, self.upload_path, self.upload_limit = open_paths, upload_path, upload_limit
 
@@ -148,6 +152,8 @@ class Guard:
             session = await run_in_threadpool(self.accounts.session, cookie_token(headers), address)
             if session is None:
                 return 401, "Connexion nécessaire."
+            if session["role"] != "admin":
+                session["activated"] = await run_in_threadpool(self.activated, session["uid"])
             refused = forbidden(session, method, path)
             if refused:
                 return 403, refused

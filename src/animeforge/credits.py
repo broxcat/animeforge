@@ -14,6 +14,7 @@ from animeforge.db import Refused
 
 PRICES = {"image": 1, "writing": 1, "video": 5, "upscale": 5, "film_short": 20, "film_normal": 40}
 MAX_AMOUNT = 1_000_000
+BASE = 100  # crédits d'un nouveau compte, tant que l'administrateur n'a pas choisi un autre nombre
 GONE = "Cette recharge a déjà été faite avec d'autres valeurs. Recharge la page, puis recommence."
 
 
@@ -30,6 +31,10 @@ def account(conn: sqlite3.Connection, uid: str | None) -> tuple[int, bool] | Non
     """(solde, illimité), ou None si l'administrateur n'a jamais réglé ce compte."""
     found = conn.execute("SELECT balance, unlimited FROM credit_accounts WHERE uid = ?", (uid,)).fetchone()
     return (found[0], bool(found[1])) if found else None
+
+
+def closed(conn: sqlite3.Connection, uid: str | None) -> bool:
+    return conn.execute("SELECT 1 FROM credit_accounts WHERE uid = ? AND closed = 1", (uid,)).fetchone() is not None
 
 
 def free_of_charge(conn: sqlite3.Connection, payer) -> bool:
@@ -154,6 +159,25 @@ def settle(conn: sqlite3.Connection, uid: str, action: str, author: str, amount:
     balance, unlimited = account(conn, uid)
     _move(conn, uid, kind, balance - before, author, request if action == "add" else None)
     return {"uid": uid, "balance": balance, "unlimited": unlimited}
+
+
+def base(conn: sqlite3.Connection) -> int:
+    found = conn.execute("SELECT amount FROM credit_base").fetchone()
+    return found[0] if found else BASE
+
+
+def set_base(conn: sqlite3.Connection, amount: int, author: str) -> int:
+    """Pour les comptes créés ensuite."""
+    if amount != base(conn):
+        conn.execute("INSERT OR REPLACE INTO credit_base VALUES (1, ?)", (amount,))
+        _move(conn, "", "nombre de base", 0, author, render=f"base={amount}")
+    return amount
+
+
+def grant(conn: sqlite3.Connection, uid: str, amount: int, author: str):
+    """Les crédits de base d'un nouveau compte, une seule fois : la ligne du compte ne part jamais."""
+    if conn.execute("INSERT OR IGNORE INTO credit_accounts (uid, balance) VALUES (?, ?)", (uid, amount)).rowcount:
+        _move(conn, uid, "base", amount, author)
 
 
 def set_prices(conn: sqlite3.Connection, wanted: dict[str, int], author: str) -> dict[str, int]:

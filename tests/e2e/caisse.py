@@ -13,11 +13,14 @@ from collections import Counter, defaultdict
 from contextlib import closing, contextmanager
 
 import films
-from comptes import people
+from comptes import Person, access, people, veteran
 from instance import HOST, Instance
 
 PRICES = {"image": 1, "writing": 1, "video": 5, "upscale": 5, "film_short": 20, "film_normal": 40}  # recopiés du cahier
 OPEN = ("queued", "running", "failed")
+GIFT = 100  # crédits d'un compte neuf, tant que l'administrateur n'a pas changé ce nombre
+# (méthode, adresse, champ) du réglage de ce nombre : nulle part ailleurs.
+GIFT_ROUTE = ("PUT", "/api/credits/base", "amount")
 
 
 # --- le vérificateur
@@ -184,7 +187,7 @@ class Bank:
 
     def join(self, name, credits=0):
         """Un utilisateur neuf : chaque essai a le sien."""
-        from comptes import Admin, Person
+        from comptes import Admin
         source = f"127.0.{1 + len(self.users) // 200}.{1 + len(self.users) % 200}"
         boss = Admin.__new__(Admin)
         boss.site, boss.cookie = self.site, self.admin.cookie
@@ -193,6 +196,29 @@ class Bank:
         self.fix(user, credits)
         user.ok("GET", "/api/projects")
         return user
+
+    def old(self, name):
+        """Un compte d'avant AF-38, dont l'administrateur n'a jamais réglé les crédits."""
+        source = f"127.0.8.{1 + len(self.users)}"
+        user = Person(self.site, name, *veteran(self.site, name, source), source)
+        self.users.append(user)
+        user.ok("GET", "/api/projects")
+        return user
+
+    def gift(self, amount, who=None):
+        """Règle les crédits de base des comptes à venir. Rend (code, réponse)."""
+        assert GIFT_ROUTE, "docs/api.md ne dit pas encore comment régler les crédits de base"
+        method, path, field = GIFT_ROUTE
+        return (who or self.admin).call(method, path, {field: amount})
+
+    def opened(self, *names) -> dict:
+        """{nom: (solde, mouvements)} des comptes de ces noms, d'après les deux bases ; solde `None` : jamais réglé."""
+        found = {}
+        for uid, name in access(self.site, "SELECT uid, username FROM accounts WHERE role = 'user'"):
+            if not names or name in names:
+                balance = self.site.rows("SELECT balance FROM credit_accounts WHERE uid = ?", uid)
+                found[name] = balance[0][0] if balance else None, [a for a, in self.site.rows("SELECT amount FROM credit_moves WHERE uid = ? ORDER BY id", uid)]
+        return found
 
     def settle(self, user, **body):
         return self.admin.call("PUT", f"/api/accounts/{user.uid}/credits", body)

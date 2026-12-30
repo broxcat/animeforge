@@ -149,7 +149,7 @@ def test_compte_provisoire_et_session_fermee(bank):
     boss = Admin.__new__(Admin)
     boss.site, boss.cookie = bank.site, bank.admin.cookie
     uid, temporary = boss.create("provisoire")
-    assert next(a for a in bank.admin.ok("GET", "/api/accounts") if a["uid"] == uid)["credits"] is None
+    assert next(a for a in bank.admin.ok("GET", "/api/accounts") if a["uid"] == uid)["credits"] == {"balance": 100, "unlimited": False}
     assert bank.admin.call("PUT", f"/api/accounts/{uid}/credits", {"action": "set", "amount": 50})[0] == 200
     cookie = bank.site.token(username="provisoire", password=temporary, source="127.0.9.9")
     before = ledger(bank.site.folder)

@@ -146,7 +146,7 @@ def test_terminal_refait_un_plan(own_bank, first):
     new = bank.site.rows(traces, ana.uid)[number:]
     print("traces du terminal :", new)
     assert [a for _, a in new] == [0] * (4 if first == "image" else 1)
-    assert {u for u, _ in new} <= {"", bank.admin.uid}, "le terminal est tracé sans compte, ou au nom de l'administrateur"
+    assert {u for u, _ in new} == {bank.admin.uid}, "le terminal est tracé au nom de l'administrateur"
     assert bank.balance(ana) == 475
 
 

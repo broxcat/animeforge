@@ -177,6 +177,8 @@ CREATE TRIGGER IF NOT EXISTS credit_moves_kept BEFORE UPDATE ON credit_moves
 BEGIN SELECT RAISE(ABORT, 'le registre des crédits ne se modifie pas'); END;
 CREATE TRIGGER IF NOT EXISTS credit_moves_stay BEFORE DELETE ON credit_moves
 BEGIN SELECT RAISE(ABORT, 'le registre des crédits ne s''efface pas'); END;
+CREATE TABLE IF NOT EXISTS credit_base (          -- crédits d'un nouveau compte, s'ils ont été réglés
+    id INTEGER PRIMARY KEY CHECK (id = 1), amount INTEGER NOT NULL CHECK (amount >= 0));
 CREATE TABLE IF NOT EXISTS credit_prices (name TEXT PRIMARY KEY, price INTEGER NOT NULL CHECK (price >= 0));
 CREATE TABLE IF NOT EXISTS credit_held (        -- payé d'avance : sa demande (`tasks`) n'est pas encore créée
     job TEXT PRIMARY KEY,
@@ -242,7 +244,12 @@ class Database:
                                   # propriétaire, plus de remboursement.
                                   ("tasks", "job", "TEXT"), ("tasks", "spent", "INTEGER NOT NULL DEFAULT 0"),
                                   ("films", "job", "TEXT"), ("films", "spent", "INTEGER NOT NULL DEFAULT 0"),
-                                  ("films", "upgrade", "TEXT")):  # débit du passage de « court » à « normal »
+                                  ("films", "upgrade", "TEXT"),  # débit du passage de « court » à « normal »
+                                  # `closed` : compte désactivé ou supprimé (access.db) ; `finishing` : film annulé
+                                  # pour cette raison, dont le calcul en cours finit.
+                                  ("credit_accounts", "closed", "INTEGER NOT NULL DEFAULT 0"),
+                                  ("films", "finishing", "INTEGER NOT NULL DEFAULT 0"),
+                                  ("films", "written", "TEXT")):  # durée du dernier storyboard écrit
             if name not in {row["name"] for row in self.conn.execute(f"PRAGMA table_info({table})")}:
                 self.conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {kind}")
         self.conn.executescript(TRIGGERS)

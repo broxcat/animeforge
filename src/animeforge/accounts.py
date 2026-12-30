@@ -242,6 +242,9 @@ class Accounts:
                                    "d'AnimeForge. Rien n'est changé : remets cette version.")
             if version < VERSION:
                 self._upgrade(conn)
+            # Crédits dus à un compte à sa création (AF-38) ; NULL : compte d'avant. Sans changer de version.
+            if "base_credits" not in {row[1] for row in conn.execute("PRAGMA table_info(accounts)")}:
+                conn.execute("ALTER TABLE accounts ADD COLUMN base_credits INTEGER")
             conn.execute("COMMIT")
 
     def _upgrade(self, conn):
@@ -573,7 +576,8 @@ class Accounts:
         db.execute("DELETE FROM actions WHERE id <= (SELECT MAX(id) FROM actions) - ?", (JOURNAL_ROWS,))
         log.info("compte : %s, par l'administrateur depuis %s", action, address)
 
-    def create_user(self, current: dict, password: str, username: str, address: str) -> tuple[dict, str]:
+    def create_user(self, current: dict, password: str, username: str, address: str,
+                    base: int | None = None) -> tuple[dict, str]:
         """Rend (compte, mot de passe provisoire)."""
         confirmed = self._confirm(current, password, address)
         username = username.strip()
@@ -583,6 +587,8 @@ class Accounts:
         with self.database(write=True) as db:
             actor = self._still(db, current, confirmed, admin=True)
             uid = self._insert(db, username, salt, hashed, "user", self.clock() + TEMPORARY_SECONDS)
+            # Avec le compte : une coupure avant les crédits est rattrapée (studio.sync_accounts).
+            db.execute("UPDATE accounts SET base_credits = ? WHERE uid = ?", (base, uid))
             row = self._user(db, uid)
             self._trace(db, actor, "créer", row, address)
             return public_account(row, self.clock()), temporary
@@ -611,6 +617,17 @@ class Accounts:
                 db.execute("DELETE FROM sessions WHERE account = ?", (row["id"],))
             self._trace(db, actor, "désactiver" if disabled else "réactiver", row, address)
             return public_account(self._user(db, uid), self.clock())
+
+    def base_credits(self) -> dict[str, int]:
+        """uid -> crédits donnés à la création du compte, qu'ils soient déjà inscrits ou non."""
+        with self.database() as db:
+            return {row["uid"]: row["base_credits"] for row in
+                    db.execute("SELECT uid, base_credits FROM accounts WHERE base_credits IS NOT NULL")}
+
+    def active_uids(self) -> set[str]:
+        """Les comptes qui existent et ne sont pas désactivés."""
+        with self.database() as db:
+            return {row["uid"] for row in db.execute("SELECT uid FROM accounts WHERE disabled = 0")}
 
     def uids(self) -> set[str]:
         with self.database() as db:

@@ -1,9 +1,9 @@
 """Prouve que les essais de crédits trouvent de vraies fautes : le code est abîmé dans une COPIE jetable, jamais dans le dépôt.
 
-    python tests/e2e/mutations_credits.py DOSSIER_JETABLE [--src DOSSIER_SRC] [--port 9100] [--plus] [--seulement a,b] [--lot1]
+    python tests/e2e/mutations_credits.py DOSSIER_JETABLE [--src DOSSIER_SRC] [--port 10200] [--plus] [--seulement a,b]
 
 Cahier d'AF-38, paragraphe 9, point 7 : (a) sans le CHECK du solde, (b) sans la condition `balance >= ?` du débit, (c) sans les deux.
-`--plus` ajoute d'autres fautes. Pour chacune : les essais de backend et de qualite qui échouent, avec leur message.
+`--plus` ajoute d'autres fautes, celles du lot 2 comprises (droits, crédits de base, comptes fermés, file de chacun). Pour chacune : les essais de backend et de qualite qui échouent, avec leur message.
 Un témoin sans mutation doit d'abord tout réussir. Une mutation qui ne change pas le fichier attendu, ou que personne ne trouve, fait échouer
 le script ; une collecte ratée ou un essai jamais lancé aussi : ce n'est pas une faute trouvée.
 Copies et dossiers d'essai sont effacés à la fin, même en cas d'échec : seuls restent les journaux."""
@@ -34,6 +34,25 @@ MORE = {
     "e": ("registre modifiable", [("db.py", r"SELECT RAISE\(ABORT, 'le registre des crédits ne se modifie pas'\)", "SELECT 1")]),
     "f": ("image annulée pendant son calcul remboursée", [("studio.py", r"AND status IN \('queued', 'failed'\)\", idents", "AND status IN ('queued', 'failed', 'running')\", idents")]),
     "g": ("aucun remboursement", [("credits.py", r"(\n    if found is None:\n        return)\n    uid, amount, render", r"\n    if True:\n        return\n    uid, amount, render")]),
+}
+NEW, APART = "test_credits_nouveaux.py", "test_credits_isolation.py"
+# Lot 2 : activation, crédits de base, « court » et « normal », comptes fermés, file de chacun. Troisième élément : les essais de qualite visés.
+LOT2 = {
+    "h": ("compte ancien crédité d'office", [("accounts.py", r"WHERE base_credits IS NOT NULL", "WHERE role = 'user'"), ("accounts.py", r'row\["base_credits"\] for', '(row["base_credits"] or 100) for')], [NEW]),
+    "i": ("crédits de base redonnés", [("credits.py", r"(\(uid, balance\) VALUES \(\?, \?\)\", \(uid, amount\)\)\.rowcount)", r'\1 or conn.execute("UPDATE credit_accounts SET balance = balance + ? WHERE uid = ?", (amount, uid)).rowcount')], [NEW]),
+    "j": ("sans rattrapage au démarrage", [("studio.py", r"self\.sync_accounts\(\)  # une coupure", "pass  # une coupure")], [NEW, APART]),
+    "k": ("nombre de base ouvert aux utilisateurs", [("auth.py", r"ACTIVATED_ROUTES = \(\*COMPUTING, ", 'ACTIVATED_ROUTES = (*COMPUTING, ("PUT", "/api/credits/base"), ')], [NEW]),
+    "l": ("nombre de base ignoré", [("api.py", r"amount = await run_in_threadpool\(base\)", "amount = 100")], [NEW]),
+    "m": ("« resume » d'un utilisateur efface la panne", [("filmapi.py", r"if space_of\(request\)\.admin:  # une panne", "if True:  # une panne")], [NEW]),
+    "n": ("différence jamais rendue à la suppression", [("films.py", r'credits\.refund\(db\.conn, film\["upgrade"\]\)  # NULL', "pass  # NULL")], [NEW]),
+    "o": ("différence rendue après un calcul", [("films.py", r"SET upgrade = NULL (WHERE project = \? AND written = 'normal')", r"SET upgrade = upgrade \1")], [NEW]),
+    "p": ("différence rendue dès la demande du court", [("films.py", r'length == "short" and film\["written"\] != "normal":', 'length == "short":')], [NEW]),
+    "q": ("différence rendue en retard", [("films.py", r"(failed_only=True\))\n    settle_upgrade\(db, ident\)(\n    if stage)", r"\1\2")], [NEW]),
+    "r": ("demande partie avant la désactivation acceptée, et calculée", [("owned.py", r"if not self\.admin and credits\.closed\(db\.conn, self\.uid\):", "if False:"), ("studio.py", r"self\._retire\(db\)  # ce qu'un compte fermé", "pass  # ce qu'un compte fermé")], [APART]),
+    "s": ("compte fermé retiré sans remboursement", [("owned.py", r"credits\.refund\(db\.conn, ident\)\n(        db\.conn\.execute\(\"DELETE FROM media)", r"pass\n\1")], [APART]),
+    "t": ("tout compte activé", [("api.py", r"if uid not in accounts\.base_credits\(\):\n            return False", "if uid not in accounts.base_credits():\n            return True")], [APART]),
+    "u": ("file d'un utilisateur avec celles des autres", [("filmqueue.py", r'elif shown\["mine"\] and entry', "elif entry")], [APART]),
+    "v": ("erreurs non censurées dans les événements", [("api.py", r"data if admin else censored\(data\)", "data")], [APART]),
 }
 # Ce que chaque mutation peut casser : l'outillage (base seule), les courses, les coupures, les remboursements.
 OURS = ["test_credits_outils.py", "test_credits_courses.py", "test_credits_remboursements.py"]
@@ -82,18 +101,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("folder", type=Path)
     parser.add_argument("--src", type=Path, default=ROOT / "src")
-    parser.add_argument("--port", type=int, default=9100)
+    parser.add_argument("--port", type=int, default=10200)
     parser.add_argument("--plus", action="store_true")
     parser.add_argument("--seulement", default="")
-    parser.add_argument("--lot1", action="store_true", help="ouvre les calculs aux utilisateurs : avant l'activation du lot 2")
     args = parser.parse_args()
     folder = args.folder.resolve()
     if folder.is_relative_to(ROOT):
         raise SystemExit("Dossier refusé : la copie mutée ne se fait jamais dans le dépôt.")
-    if args.lot1:
-        os.environ["ANIMEFORGE_E2E_LOT1"] = "1"
-    theirs = sorted((ROOT / "tests").glob("test_credits*.py"))
-    known = MUTATIONS | (MORE if args.plus else {})
+    theirs = sorted((ROOT / "tests").glob("test_credits*.py")) + [ROOT / "tests" / f"test_{n}.py" for n in ("accounts", "films", "owned")]
+    known = MUTATIONS | (MORE | LOT2 if args.plus or args.seulement else {})
     known = {k: v for k, v in known.items() if not args.seulement or k in ("temoin", *args.seulement.split(","))}
     if unknown := set(filter(None, args.seulement.split(","))) - known.keys():
         raise SystemExit(f"Mutation inconnue : {', '.join(sorted(unknown))}")
@@ -105,17 +121,17 @@ def main():
 def judge(args, folder, known, theirs):
     before = {p: p.read_bytes() for p in (args.src / "animeforge").glob("*.py")}
     jobs = []
-    for number, (key, (_, changes)) in enumerate(known.items()):
+    for number, (key, (_, changes, *aimed)) in enumerate(known.items()):
         src = folder / key / "src"
         shutil.rmtree(folder / key, ignore_errors=True)
         shutil.copytree(args.src, src, ignore=shutil.ignore_patterns("__pycache__", "*.egg-info"))
         mutate(src, changes)
         jobs.append((key, "backend", folder / key, src, theirs, None))
-        jobs += [(key, "qualite", folder / key, src, [ROOT / "tests/e2e" / name], args.port + 10 * (3 * number + n)) for n, name in enumerate(OURS)]
-    with ThreadPoolExecutor(5) as pool:
+        jobs += [(key, "qualite", folder / key, src, [ROOT / "tests/e2e" / name], args.port + 3 * (5 * number + n)) for n, name in enumerate(aimed[0] if aimed else OURS + [NEW, APART] * (key == "temoin"))]
+    with ThreadPoolExecutor(6) as pool:
         done = list(pool.map(lambda j: (j[0], j[1], *(run(j[2], j[3], f"{j[1]}-{Path(j[4][0]).stem}", j[4], j[5]) if j[4] else ({}, 0))), jobs))
     wrong = []
-    for key, (what, _) in known.items():
+    for key, (what, *_) in known.items():
         print(f"\n({key}) {what}")
         found = False
         for who in ("backend", "qualite"):

@@ -19,4 +19,5 @@
 - [Moteur voix, AF-42](controle-moteur-voix-af42.md) — phase 1 acceptée ; /tmp vidé au redémarrage, pics de VRAM et chaleur hérités du test précédent
 - [Voix dans la file, AF-42 phase 2](controle-voix-phase2-af42.md) — refus puis accord ; assertion avalée par la file, témoin obligatoire, --resume à éprouver
 - [Préparation des crédits, AF-38](preparation-credits-af38.md) — essais prêts, pas de verdict ; routes sans corps, fautes en cascade, prix changé avant accord
-- [Contrôle des crédits, AF-38](controle-credits-af38.md) — lot 1 refusé puis accepté ; journal des moteurs contre registre, vérifier que « figé » l'est
+- [Contrôle des crédits, AF-38](controle-credits-af38.md) — lots 1 et 2 ; compte ancien, courses, séries mêlées, échec rare mais vrai
+- [Liste des fichiers à l'accord](accord-liste-fichiers.md) — la donner exacte avec ACCEPTÉ, puis ne plus y toucher

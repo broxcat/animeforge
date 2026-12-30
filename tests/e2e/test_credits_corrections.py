@@ -82,7 +82,9 @@ def test_reecrire_le_storyboard(bank, stage, length, cost):
 
 
 def test_un_film_court_ne_devient_pas_normal_au_rabais(bank):
-    """Avant toute image, passer de « court » à « normal » coûte l'écriture et la différence des forfaits, une seule fois."""
+    """Avant toute image, passer de « court » à « normal » coûte l'écriture et la différence des forfaits.
+
+    Le retour au « court », une fois écrit, rend cette différence (décision 4 de Lucas) : la reprendre la repaie."""
     user, f, ident, _ = made(bank, "allonger", "storyboard", 23)
     path = "/storyboard/rewrite"
     bank.fix(user, 20)
@@ -90,11 +92,11 @@ def test_un_film_court_ne_devient_pas_normal_au_rabais(bank):
     refused(f.call("POST", f"/api/films/{ident}{path}", {"revision": 1, "length": "normal", "confirm": True, "cost": 21}), 21, 20)
     assert ledger(bank.site.folder) == before
     bank.fix(user, 23)
-    for length, cost in (("normal", 21), ("short", 1), ("normal", 1)):
+    for length, cost, left in (("normal", 21, 2), ("short", 1, 21), ("normal", 21, 0)):
         announced, spent = correct(bank, user, f, ident, path, {"length": length}, "POST")
         assert (spent, announced) == (cost, cost), length
         f.until(ident, "waiting", "storyboard")
-        assert f.get(ident)["length"] == length
+        assert f.get(ident)["length"] == length and bank.balance(user) == left
     assert bank.balance(user) == 0
     f.to_images(ident)
     assert bank.balance(user) == 0

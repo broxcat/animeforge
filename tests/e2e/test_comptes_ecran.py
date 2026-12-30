@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 from captures import Camera
-from comptes import SECRET, Admin, access, permitted
+from comptes import SECRET, Admin, access, permitted, veteran
 from instance import COOKIE, HOST, PASSWORD, USER
 from playwright.sync_api import Error, expect
 from test_connexion import STORED, expire, fields, leave
@@ -489,9 +489,10 @@ def test_session_provisoire_perdue(alone, open_page):
     assert not [k for k in c.context.cookies() if k["name"] == COOKIE]
 
 
-def test_ecran_utilisateur_menteur(alone, open_page):
+@pytest.mark.parametrize("activated", [False, True], ids=["compte ancien", "compte activé"])
+def test_ecran_utilisateur_menteur(alone, open_page, activated):
     """Un utilisateur qui se déclare administrateur dans son navigateur n'obtient que des refus."""
-    Admin(alone).user("copain")
+    Admin(alone).user("copain") if activated else veteran(alone, "copain")
     c = open_page(alone, login=False)
     page = c.page
 
@@ -506,6 +507,9 @@ def test_ecran_utilisateur_menteur(alone, open_page):
     page.wait_for_timeout(2500)
     nothing_private(page)
     assert not page.locator(".tile").count()
-    outside = [code for what, code in seen if not permitted(*what.split(" ", 1))]
+    page.goto(alone.url + "/compte")  # là où l'administrateur lit la liste des comptes
+    page.wait_for_timeout(1500)
+    nothing_private(page)
+    outside = [code for what, code in seen if not permitted(*what.split(" ", 1), activated)]
     assert outside and set(outside) == {403}, seen
     assert json.loads(alone.ask("GET", "/api/account", Cookie=alone.token())[2])["username"] == USER

@@ -53,8 +53,8 @@ class MigrationError(Exception):
 
 
 def may_render(session: dict) -> bool:
-    """Qui peut mettre un calcul en file. AF-38 ne changera que cette fonction."""
-    return full_rights(session)
+    """Qui peut mettre un calcul en file : l'administrateur, et un compte activé (`activated`, posé par auth.Guard)."""
+    return full_rights(session) or session["temporary_until"] is None and bool(session.get("activated"))
 
 
 def admin_of(accounts: Accounts) -> str | None:
@@ -256,6 +256,11 @@ class Space:
         if not self.renders:
             raise Refused(NOT_YOURS_TO_RENDER, 403)
 
+    def require_open(self, db: Database):
+        """Dans la transaction qui met en file : une demande partie avant la désactivation n'y entre plus."""
+        if not self.admin and credits.closed(db.conn, self.uid):
+            raise Refused("Ce compte est désactivé.", 403)
+
     # --- projets
 
     def owns(self, db: Database, project: str) -> bool:
@@ -451,3 +456,27 @@ class Space:
         if not self.owns(db, found["project"]):
             raise Refused("Cette prise n'existe plus.", 404)
         return found
+
+
+# --- comptes désactivés ou supprimés (AF-38)
+
+def retire_closed(db: Database) -> list[str]:
+    """Dans une transaction : les images en attente d'un compte fermé partent et sont remboursées, ses films non finis
+    sont annulés ; le calcul en cours finit. Rend les images et les films touchés."""
+    if not db.conn.execute("SELECT 1 FROM credit_accounts WHERE closed = 1").fetchone():
+        return []  # aussi une base du terminal, sans propriétaires
+    projects = "SELECT id FROM projects WHERE owner IN (SELECT uid FROM credit_accounts WHERE closed = 1)"
+    gone = [row["id"] for row in
+            db.conn.execute(f"SELECT id FROM media WHERE status = 'queued' AND project IN ({projects})").fetchall()]
+    for ident in gone:
+        credits.refund(db.conn, ident)
+        db.conn.execute("DELETE FROM media WHERE id = ?", (ident,))
+        db.conn.execute("UPDATE characters SET portrait = NULL WHERE portrait = ?", (ident,))
+    for row in db.conn.execute(f"SELECT project FROM films WHERE cancelled = 0 AND project IN ({projects})").fetchall():
+        ident = row["project"]
+        state = films.state_of(films.row(db, ident), films.board_of(db, ident), films.takes_of(db, ident),
+                               films.tasks_of(db, ident))
+        if state != "done":
+            films.touch(db, ident, cancelled=1, finishing=1)
+            gone.append(ident)
+    return gone

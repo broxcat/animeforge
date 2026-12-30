@@ -1,9 +1,13 @@
 """Outils des essais de comptes (AF-36) : actions de l'administrateur, utilisateurs d'essai, lecture de la base d'accès."""
 
+import hashlib
+import hmac
 import io
 import json
 import re
+import secrets
 import sqlite3
+import time
 from contextlib import closing
 from urllib.parse import quote
 
@@ -19,6 +23,14 @@ FOR_USERS = {("GET", "/api/session"), ("DELETE", "/api/session"), ("GET", "/api/
              ("GET", "/api/media"), ("POST", "/api/imports"), ("POST", "/api/media/move"), ("POST", "/api/media/delete"), ("POST", "/api/media/downloads"),
              ("GET", "/api/media/archive/{}"), ("GET", "/api/media/{}"), ("PATCH", "/api/media/{}"), ("GET", "/api/media/{}/file"), ("GET", "/api/media/{}/thumb"),
              ("GET", "/api/characters"), ("POST", "/api/characters"), ("PUT", "/api/characters/{}"), ("DELETE", "/api/characters/{}")}
+# En plus, pour un compte activé : créé depuis AF-38, ou plus ancien et réglé une première fois. Tout le reste : 403.
+FOR_ACTIVATED = {("POST", "/api/creations"), ("POST", "/api/media/{}/redo"), ("POST", "/api/media/{}/retry"), ("POST", "/api/media/{}/cancel"),
+                 ("GET", "/api/films"), ("POST", "/api/films"), ("GET", "/api/films/{}"), ("PATCH", "/api/films/{}"), ("POST", "/api/films/{}/approve"),
+                 ("POST", "/api/films/{}/cancel"), ("POST", "/api/films/{}/resume"), ("POST", "/api/films/{}/assemble"), ("POST", "/api/films/{}/shots/{}/takes"),
+                 ("PATCH", "/api/films/{}/shots/{}"), ("DELETE", "/api/films/{}/shots/{}"), ("POST", "/api/films/{}/shots/{}/rewrite"),
+                 ("PUT", "/api/films/{}/characters/{}"), ("PUT", "/api/films/{}/places/{}"), ("PUT", "/api/films/{}/objects/{}"),
+                 ("POST", "/api/films/{}/storyboard/rewrite"), ("POST", "/api/takes/{}/choose"), ("GET", "/api/takes/{}/file"), ("GET", "/api/takes/{}/thumb"),
+                 ("GET", "/api/queue")}
 
 
 def model(path: str) -> str:
@@ -26,9 +38,9 @@ def model(path: str) -> str:
     return re.sub(r"\{[^}]+\}", "{}", path)
 
 
-def permitted(method: str, path: str) -> bool:
+def permitted(method: str, path: str, activated=False) -> bool:
     """Cette adresse, avec de vrais identifiants, est-elle ouverte à un utilisateur ?"""
-    return any(method == m and re.fullmatch(p.replace("{}", "[^/]+"), path) for m, p in FOR_USERS | {("POST", "/api/session")})
+    return any(method == m and re.fullmatch(p.replace("{}", "[^/]+"), path) for m, p in FOR_USERS | {("POST", "/api/session")} | (FOR_ACTIVATED if activated else set()))
 
 
 class Admin:
@@ -142,12 +154,33 @@ class Person:
             after = f"&after={page['next']}"
 
 
-def people(site, *names) -> list[Person]:
-    """L'administrateur, puis un utilisateur par nom, chacun depuis son adresse."""
+def veteran(site, name, source="127.0.0.201") -> tuple[str, str]:
+    """Un compte d'avant AF-38, jamais réglé : sa ligne est écrite dans access.db avec les seules colonnes d'ab52043, il y a un an.
+
+    Aucun mouvement, aucun crédit. Rend (uid, cookie)."""
+    with closing(sqlite3.connect(site.folder / "acces/access.db", timeout=20, isolation_level=None)) as db:
+        db.execute("BEGIN IMMEDIATE")
+        key = db.execute("SELECT value FROM meta WHERE key = 'key'").fetchone()[0]
+        mark = hmac.new(key, name.casefold().encode(), hashlib.sha256).hexdigest()
+        last = db.execute("SELECT value FROM meta WHERE key = 'last_account'").fetchone()
+        ident = max(last[0] if last else 0, db.execute("SELECT MAX(id) FROM accounts").fetchone()[0]) + 1
+        db.execute("INSERT OR REPLACE INTO meta VALUES ('last_account', ?)", (ident,))
+        uid, then = secrets.token_hex(16), time.time() - 365 * 86400
+        salt, (n, r, p) = secrets.token_bytes(16), db.execute("SELECT n, r, p FROM accounts WHERE role = 'admin'").fetchone()
+        size = len(db.execute("SELECT hash FROM accounts WHERE role = 'admin'").fetchone()[0])
+        hashed = hashlib.scrypt(SECRET.encode(), salt=salt, n=n, r=r, p=p, dklen=size, maxmem=256 * n * r)
+        db.execute("INSERT INTO accounts (id, username, fingerprint, salt, hash, n, r, p, created, password_changed, role, uid, temporary_until) "
+                   "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'user', ?, NULL)", (ident, name, mark, salt, hashed, n, r, p, then, then, uid))
+        db.execute("COMMIT")
+    return uid, site.token(username=name, password=SECRET, source=source)
+
+
+def people(site, *names, old=False) -> list[Person]:
+    """L'administrateur, puis un utilisateur par nom, chacun depuis son adresse. `old` : des comptes d'avant AF-38, non activés."""
     admin = Admin(site)
     master = access(site, "SELECT uid FROM accounts WHERE role = 'admin'")[0][0]
     found = [Person(site, "essayeur", master, admin.cookie, ADMIN)]
     for i, name in enumerate(names):
         source = f"127.0.0.{210 + i}"
-        found.append(Person(site, name, *admin.user(name, source), source))
+        found.append(Person(site, name, *(veteran(site, name, source) if old else admin.user(name, source)), source))
     return found

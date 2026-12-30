@@ -31,7 +31,6 @@ DOSSIER/mort : le prochain démarrage se tue (SIGKILL) à cette étape d'une sup
     journal (avant l'enregistrement)   ligne (ligne partie, fichiers là)   fichier (un sur deux)   fin (fichiers partis)
 DOSSIER/maison : le HOME du serveur, où vont les sauvegardes faites avant une migration.
 ANIMEFORGE_E2E_OUVERT : les routes de calcul sont ouvertes aux utilisateurs, pour éprouver le second verrou.
-ANIMEFORGE_E2E_LOT1 : les deux verrous de calcul sont ouverts aux utilisateurs, pour éprouver les débits avant l'activation (AF-38, lot 2).
 ANIMEFORGE_E2E_COUPE=1 : DOSSIER/coupe, « avant débit » ou « apres remboursement », tue le serveur (SIGKILL) juste avant ou juste
     après la validation de la première transaction qui écrit cette sorte de mouvement de crédits, une seule fois.
 ANIMEFORGE_E2E_DECODE : secondes d'attente d'un import quand deux images se décodent déjà, 30 en vrai.
@@ -45,6 +44,7 @@ import http.client
 import json
 import os
 import random
+import re
 import shutil
 import signal
 import sqlite3
@@ -235,15 +235,10 @@ def open_routes():
                         ("POST", "/api/media/[0-9a-z-]+/redo"), ("POST", "/api/media/[0-9a-z-]+/retry"), ("POST", "/api/takes/.*"))
 
 
-def open_computing():
-    """ANIMEFORGE_E2E_LOT1 : tout compte au mot de passe définitif peut calculer. Rien d'autre ne change : ni file, ni réglages."""
-    from animeforge import auth, owned
-    auth.USER_ROUTES = (*auth.USER_ROUTES, *auth.COMPUTING, ("GET", "/api/queue"))
-    owned.may_render = lambda session: session["temporary_until"] is None
-
-
 def die_on_money(folder: Path):
-    """Coupure nette autour de la validation (COMMIT) d'une transaction qui écrit dans le registre des crédits.
+    """Coupure nette autour de la validation (COMMIT) d'une transaction qui écrit dans le registre des crédits, ou qui crée un compte.
+
+    « compte » : sa ligne d'access.db ; « ouverture » : sa ligne de crédits, quelle que soit la sorte du mouvement.
 
     Lu dans le SQL vraiment exécuté : l'essai ne dépend pas de la fonction du produit qui débite."""
     real = sqlite3.connect
@@ -265,6 +260,8 @@ def die_on_money(folder: Path):
                 self.kinds = frozenset()
             elif "INSERT INTO credit_moves" in sql:
                 self.kinds |= {k for k in ("débit", "remboursement", "recharge", "fixé") if f"'{k}'" in sql}
+            elif re.match(r"\s*INSERT( OR \w+)? INTO (credit_)?accounts\b", sql):
+                self.kinds |= {"ouverture" if "credit_accounts" in sql else "compte"}
             elif sql.startswith("COMMIT") and self.kinds:
                 cut("avant", self.kinds)
 
@@ -287,7 +284,7 @@ def die_on_money(folder: Path):
             return found
 
     def connect(path, *args, **options):
-        if Path(str(path)).name != "animeforge.db":
+        if Path(str(path)).name not in ("animeforge.db", "access.db"):
             return real(path, *args, **options)
         conn = real(path, *args, **{"factory": Cut, **options})
         conn.set_trace_callback(conn.traced)
@@ -809,8 +806,6 @@ def main():
         api.STATIC = args.static.resolve()
     if os.environ.get("ANIMEFORGE_E2E_OUVERT"):
         open_routes()
-    if os.environ.get("ANIMEFORGE_E2E_LOT1"):
-        open_computing()
     if os.environ.get("ANIMEFORGE_E2E_COUPE"):
         die_on_money(folder)
     raise SystemExit(serve(config, engines(folder), folder / "device", args.port))

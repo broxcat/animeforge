@@ -180,7 +180,7 @@ def test_admin_manages_users(app, store, clock):
         assert re.fullmatch(r"[a-z2-9]{5}(-[a-z2-9]{5}){3}", temporary)
         assert not set("ilo01") & set(accounts.TEMPORARY_ALPHABET)
         assert len(temporary.replace("-", "")) * __import__("math").log2(len(accounts.TEMPORARY_ALPHABET)) >= 80
-        assert admin.get("/api/accounts").json() == [{**account, "credits": None}]
+        assert admin.get("/api/accounts").json() == [{**account, "credits": {"balance": 100, "unlimited": False}}]
         taken = admin.post("/api/accounts", json={"username": FRIEND.upper(), "password": SECRET})
         assert (taken.status_code, "déjà pris" in taken.json()["detail"]) == (409, True)
         assert admin.post("/api/accounts", json={"username": USER, "password": SECRET}).status_code == 409

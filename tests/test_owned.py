@@ -111,6 +111,12 @@ class World:
         # Sans « with » sur ce client : le service tourne déjà (fixture `world`), un second démarrage le doublerait.
         return nullcontext(client)
 
+    def activate(self):
+        """Les crédits de l'ami réglés (illimités) : les routes de calcul lui sont ouvertes (AF-38)."""
+        with self.client("admin") as admin:
+            assert admin.put(f"/api/accounts/{self.friend['uid']}/credits", json={"action": "unlimited"}).status_code \
+                == 200
+
     def snapshot(self):
         rows = {table: sorted(sql(self.settings, f"SELECT * FROM {table}"), key=repr) for table in TABLES}
         files = {str(p.relative_to(self.settings.projects_dir)): p.stat().st_mtime_ns
@@ -218,7 +224,7 @@ WITHOUT = {("POST", "/api/session"), ("GET", "/api/session"), ("DELETE", "/api/s
            ("GET", "/api/characters"), ("GET", "/api/films"), ("POST", "/api/films"), ("GET", "/api/queue"),
            ("PATCH", "/api/queue"), ("PUT", "/api/queue/order"), ("GET", "/api/cleanup"), ("PUT", "/api/cleanup"),
            ("GET", "/api/cleanup/preview"), ("POST", "/api/cleanup/confirm"), ("GET", "/api/cleanup/log"),
-           ("PUT", "/api/credits/prices"),
+           ("PUT", "/api/credits/prices"), ("GET", "/api/credits/base"), ("PUT", "/api/credits/base"),
            *((m, "/api/{path:path}") for m in ("GET", "POST", "PUT", "PATCH", "DELETE"))}
 
 
@@ -248,9 +254,12 @@ def answer(reply):
     return reply.status_code, reply.content, sorted((k, v) for k, v in reply.headers.items() if k != "date")
 
 
-@pytest.mark.parametrize("attacker, target", [("friend", "admin"), ("admin", "friend")])
+@pytest.mark.parametrize("attacker, target, activated", [("friend", "admin", False), ("friend", "admin", True),
+                                                        ("admin", "friend", False)])
 @pytest.mark.parametrize("key", list(CASES), ids=lambda key: f"{key[0]} {key[1]}")
-def test_a_stranger_s_object_answers_like_an_unknown_one(world, key, attacker, target):
+def test_a_stranger_s_object_answers_like_an_unknown_one(world, key, attacker, target, activated):
+    if activated:
+        world.activate()
     method = key[0]
     mine, theirs = getattr(world, attacker), getattr(world, target)
     with world.client(target) as owner:  # un vrai jeton de ZIP, préparé par son propriétaire
@@ -288,6 +297,13 @@ def test_the_lists_hold_only_one_s_own(world):
             assert [c["id"] for c in characters] == [mine["character"]] and "owner" not in characters[0]
             if who == "admin":
                 assert [f["id"] for f in client.get("/api/films").json()] == [mine["film"]]
+
+
+def test_an_activated_user_lists_only_their_films_and_queue(world):
+    world.activate()
+    with world.client("friend") as friend:
+        assert [f["id"] for f in friend.get("/api/films").json()] == [world.friend["film"]]
+        assert friend.get("/api/queue").json()["entries"] == []
 
 
 # --- ce qu'un utilisateur peut, et ne peut pas

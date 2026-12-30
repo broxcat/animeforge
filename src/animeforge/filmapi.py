@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from animeforge import credits, filmqueue, films, owned
 from animeforge.config import Settings
 from animeforge.db import Database
+from animeforge.studio import censored
 from animeforge.films import Refused
 from animeforge.owned import ADMIN, Space
 from animeforge.pipeline import MAX_IDEA
@@ -133,7 +134,7 @@ class Announcer:
         self.read: dict = {}  # film -> (date de modification, résumé, plans) : seul un film modifié est relu
 
     def snapshot(self) -> dict:
-        found = {"film": {}, "shot": {}, "storyboard": {}, "credits": {}}
+        found = {"film": {}, "shot": {}, "storyboard": {}, "credits": {}, "queues": {}}
         with closing(Database(self.settings.db_path)) as db:
             read = {}
             for ident, updated in films.versions(db).items():
@@ -152,8 +153,11 @@ class Announcer:
             found["prices"] = credits.prices(db.conn)
             for account in db.conn.execute("SELECT uid FROM credit_accounts").fetchall():
                 found["credits"][account["uid"]] = credits.shown(db.conn, account["uid"])
-            found["queue"] = filmqueue.public(db, lambda db, ident: read[ident][1] if ident in read
-                                              else films.summary(db, ident), self.admin())
+            def summary(db, ident):
+                return read[ident][1] if ident in read else films.summary(db, ident)
+            found["queue"] = filmqueue.public(db, summary, self.admin())
+            for uid in found["credits"]:  # les comptes activés : chacun sa file
+                found["queues"][uid] = filmqueue.public(db, summary, uid, own=True)
         return found
 
     def tick(self):
@@ -190,6 +194,10 @@ class Announcer:
             self.publish("credits", {"balance": None, "unlimited": True, "prices": found["prices"]}, ADMIN)
         if old["queue"] != found["queue"]:
             self.publish("queue", found["queue"], ADMIN)
+        for uid, mine in found["queues"].items():
+            before = old["queues"].get(uid)
+            if before != mine and (before is not None or mine["entries"]):
+                self.publish("queue", mine, uid)
 
     def close(self):
         with self.lock:
@@ -216,6 +224,7 @@ def add_routes(app: FastAPI, settings: Settings, studio, publish):
         """
         space.require_render()
         with database() as db, db.transaction():
+            space.require_open(db)
             if film is not None:
                 space.film(db, film)
             found = change(db)
@@ -223,16 +232,19 @@ def add_routes(app: FastAPI, settings: Settings, studio, publish):
         studio.wake.set()
         return found
 
-    def shown(film: dict) -> dict:
-        return {**film, "live": studio.film_live(film["id"])}
+    def told(space: Space, value):
+        return value if space.admin else censored(value)
+
+    def shown(space: Space, film: dict) -> dict:
+        return told(space, {**film, "live": studio.film_live(film["id"])})
 
     def read_summary(space: Space, ident: str) -> dict:
         with database() as db:
-            return shown(space.summary(db, ident))
+            return shown(space, space.summary(db, ident))
 
     def read_detail(space: Space, ident: str) -> dict:
         with database() as db:
-            return shown(space.detail(db, ident))
+            return shown(space, space.detail(db, ident))
 
     def apply(request: Request, ident: str, change, space: Space | None = None) -> dict:
         space = space or space_of(request)
@@ -261,7 +273,7 @@ def add_routes(app: FastAPI, settings: Settings, studio, publish):
     def listed(request: Request):
         space = space_of(request)
         with database() as db:
-            return [shown(space.summary(db, ident)) for ident in space.films(db)]
+            return [shown(space, space.summary(db, ident)) for ident in space.films(db)]
 
     @app.get("/api/films/{ident}")
     def one(ident: FilmId, request: Request):
@@ -291,7 +303,8 @@ def add_routes(app: FastAPI, settings: Settings, studio, publish):
     @app.post("/api/films/{ident}/resume")
     def resume(ident: FilmId, request: Request):
         found = apply(request, ident, lambda db: films.resume(db, ident))
-        studio.kick()
+        if space_of(request).admin:  # une panne ne s'efface pas à la demande d'un utilisateur
+            studio.kick()
         return found
 
     @app.post("/api/films/{ident}/assemble")
@@ -350,7 +363,7 @@ def add_routes(app: FastAPI, settings: Settings, studio, publish):
             return films.choose(db, int(take), space)
         ident, shot = write(space, change)
         with database() as db:
-            return space.plan(db, ident, shot)
+            return told(space, space.plan(db, ident, shot))
 
     def take_path(db, take) -> Path:
         """Le fichier d'une prise, seulement s'il est bien rangé dans le dossier de son projet."""
@@ -389,13 +402,14 @@ def add_routes(app: FastAPI, settings: Settings, studio, publish):
 
     # --- file
 
-    def read_queue():
+    def read_queue(user: str | None = None):
         with database() as db:
-            return studio.queue_view(db)
+            return studio.queue_view(db, user)
 
     @app.get("/api/queue")
-    def queue():
-        return read_queue()
+    def queue(request: Request):
+        space = space_of(request)
+        return read_queue(None if space.admin else space.uid)
 
     @app.patch("/api/queue")
     def change_queue(body: QueueChange, request: Request):

@@ -8,6 +8,10 @@ transaction.
 from animeforge import catalog, films, owned, voicejobs
 from animeforge.db import Database
 
+# Ce qu'un utilisateur lit d'une file qui attend ou s'est arrêtée : la cause est à l'administrateur.
+WAITS = "La file attend : préviens l'administrateur."
+STOPPED = "La file est arrêtée : préviens l'administrateur."
+
 
 def sync(db: Database):
     """Ajoute à la fin ce qui attend et n'a pas de place, retire ce qui n'a plus rien à calculer."""
@@ -94,15 +98,16 @@ def reorder(db: Database, idents: list[str]):
         db.conn.execute("UPDATE queue SET position = ? WHERE id = ?", (position, int(ident)))
 
 
-def public(db: Database, summary=None, viewer: str | None = None) -> dict:
-    """Avec `viewer`, les demandes des autres comptes n'ont ni nom, ni texte, ni identifiant de film."""
+def public(db: Database, summary=None, viewer: str | None = None, own: bool = False) -> dict:
+    """Avec `viewer`, les demandes des autres comptes n'ont ni nom, ni texte, ni identifiant de film. Avec `own`, la
+    file d'un utilisateur : les siennes seulement, sans aucun numéro commun aux comptes."""
     with db.reading():
-        return _public(db, summary, viewer)
+        return _public(db, summary, viewer, own)
 
 
-def _public(db: Database, summary, viewer: str | None) -> dict:
+def _public(db: Database, summary, viewer: str | None, own: bool) -> dict:
     """Sans écrire : une entrée pas encore placée apparaît au prochain calcul ou à la prochaine demande."""
-    now, found, before, holding = state(db), [], 0, None
+    now, found, before, holding, ahead = state(db), [], 0, None, 0
     for entry in entries(db):
         if entry["kind"] == "film":
             try:
@@ -137,11 +142,18 @@ def _public(db: Database, summary, viewer: str | None) -> dict:
             shown.update(film=None, batch=None, name="")
         if not (shown["paused"] or now["paused"]):
             before += seconds
-        found.append(shown)
-        if entry["id"] == now["holder"] and not shown["paused"] and entry["kind"] != "voice":
+        if not own:
+            found.append(shown)
+        elif shown["mine"] and entry["kind"] != "voice":  # son identifiant : celui de sa propre demande
+            found.append({**shown, "id": entry["ref"], "ahead": ahead})
+        ahead += 1
+        if not own and entry["id"] == now["holder"] and not shown["paused"] and entry["kind"] != "voice":
             left = [t for t in films.tasks_of(db, entry["ref"]) if t["kind"] == now["stage"] and t["status"] != "failed"
                     ] if entry["kind"] == "film" else rows
             if left:
                 holding = {"id": shown["id"], "stage": now["stage"], "left": len(left), "seconds": seconds}
-    return {"paused": bool(now["paused"]), "waiting": now["waiting"], "error": now["error"], "holding": holding,
+    waiting, error = now["waiting"], now["error"]
+    if own:
+        waiting, error = waiting and WAITS, error and STOPPED
+    return {"paused": bool(now["paused"]), "waiting": waiting, "error": error, "holding": holding,
             "entries": found}

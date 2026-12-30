@@ -690,11 +690,14 @@ def test_a_film_made_longer_pays_the_difference_once(world):
     assert world.balance() == 80
     rewrite(ident, "normal")
     assert world.balance() == 80 - 21
-    for length in ("short", "normal", "short", "normal"):  # « normal » est payé : seules les écritures comptent
+    # Rien n'est calculé : chaque retour à « court » rend la différence, chaque « normal » la repaie.
+    for length, paid in (("short", 0), ("normal", 20), ("short", 0), ("normal", 20)):
         world.run()
-        rewrite(ident, length, confirm=False, cost=1)
-    assert world.balance() == 59 - 4
-    assert sum(-m["amount"] for m in world.moves("débit") if m["render"].startswith("film_")) == 40
+        before = world.balance()
+        rewrite(ident, length, confirm=False, cost=1 + paid)
+        world.run()
+        assert world.balance() == before - 1 - paid + (20 if length == "short" else 0), (length, paid)
+    assert world.balance() == 80 - 20 - 5
 
 
 def test_the_difference_follows_the_price_of_the_day_and_the_refund_of_the_film(world):

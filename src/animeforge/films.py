@@ -241,6 +241,8 @@ def drop_tasks(db: Database, ident: str, kinds, shot: str | None = None, failed_
                     credits.refund(db.conn, task["job"])
             elif not task["job"] and task["spent"]:
                 consume(db, ident, task["shot"], task["kind"])
+            if task["spent"]:
+                keep_upgrade(db, ident)
         elif task["job"]:
             if not task["spent"]:
                 credits.refund(db.conn, task["job"])
@@ -249,6 +251,24 @@ def drop_tasks(db: Database, ident: str, kinds, shot: str | None = None, failed_
     if {"shot", "storyboard"} & set(kinds) and (board := board_of(db, ident)):  # une réécriture de moins
         for entry in board.shots:
             release_videos(db, ident, entry.id)
+
+
+def keep_upgrade(db: Database, ident: str):
+    """Une image ou une vidéo d'un storyboard « normal » a été calculée : la différence payée reste acquise."""
+    db.conn.execute("UPDATE films SET upgrade = NULL WHERE project = ? AND written = 'normal'", (ident,))
+
+
+def settle_upgrade(db: Database, ident: str):
+    """Plus aucune réécriture n'est attendue : la durée redevient celle du storyboard écrit. « court » devenu
+    « normal » puis abandonné, sans rien de calculé : la différence revient à qui l'a payée, du montant payé."""
+    if any(t["kind"] == "storyboard" for t in tasks_of(db, ident)):
+        return  # en échec compris : elle peut être relancée
+    film = row(db, ident)
+    if film["upgrade"] and film["written"] != "normal":
+        credits.refund(db.conn, film["upgrade"])
+        db.conn.execute("UPDATE films SET upgrade = NULL, length = 'short' WHERE project = ?", (ident,))
+    elif film["written"]:
+        db.conn.execute("UPDATE films SET length = written WHERE project = ?", (ident,))
 
 
 def suspend(db: Database, ident: str, shots) -> list:
@@ -403,6 +423,7 @@ def approve(db: Database, ident: str, stage: str, revision: int, payer=None):
         raise Refused("Le film n'en est plus à cette étape. Recharge la page.", 409)
     # Le film avance sans une réécriture en échec : elle devient caduque, et elle est remboursée.
     drop_tasks(db, ident, ["storyboard", "shot"], failed_only=True)
+    settle_upgrade(db, ident)
     if stage == "storyboard":
         if any(t["kind"] in ("storyboard", "shot") and t["status"] != "failed" for t in tasks):
             raise Refused("Qwen4 écrit encore. Attends la fin, puis valide.", 409)
@@ -426,10 +447,10 @@ def cancel(db: Database, ident: str):
     film = row(db, ident)
     if not film["cancelled"] and state_of(film, board_of(db, ident), takes_of(db, ident), tasks_of(db, ident)) == "done":
         raise Refused("Ce film est déjà fini.", 409)
-    touch(db, ident, cancelled=1)
+    touch(db, ident, cancelled=1, finishing=0)
 
 
-def resume(db: Database, ident: str, auto: bool | None = None):
+def resume(db: Database, ident: str, auto: bool | None = None, payer=None):
     film = row(db, ident)
     for task in tasks_of(db, ident):
         if task["status"] == "failed":  # `round` : d'autres graines que celles qui ont échoué
@@ -440,12 +461,12 @@ def resume(db: Database, ident: str, auto: bool | None = None):
             db.conn.execute("UPDATE tasks SET status = 'queued', error = NULL, params = ? WHERE id = ?",
                             (json.dumps({**params, "round": params.get("round", 0) + 1}, ensure_ascii=False),
                              task["id"]))
-    touch(db, ident, cancelled=0, paused=0, auto=film["auto"] if auto is None else int(auto))
+    touch(db, ident, cancelled=0, finishing=0, paused=0, auto=film["auto"] if auto is None else int(auto))
     board = board_of(db, ident)
     if board is None and not tasks_of(db, ident):
         add_task(db, ident, "storyboard", idea=film["idea"], length=film["length"])
-    if auto:  # le terminal, pour l'administrateur
-        bill_videos(db, ident, None)
+    if auto:  # le terminal, pour l'administrateur (`payer`)
+        bill_videos(db, ident, payer)
     advance(db, ident)
 
 
@@ -831,6 +852,11 @@ def ask_rewrite(db: Database, ident: str, revision: int, confirm: bool, idea: st
     db.conn.execute("UPDATE projects SET idea = ? WHERE id = ?", (idea, ident))
     add_task(db, ident, "storyboard", job=job, idea=idea, length=length, restore=dropped)
     touch(db, ident, idea=idea, length=length)
+    # « normal » retiré avant d'être écrit : rien à attendre de plus pour rendre la différence.
+    film = row(db, ident)
+    if film["upgrade"] and length == "short" and film["written"] != "normal":
+        credits.refund(db.conn, film["upgrade"])
+        db.conn.execute("UPDATE films SET upgrade = NULL WHERE project = ?", (ident,))
 
 
 # --- fin d'un calcul
@@ -845,7 +871,9 @@ def take_task(db: Database, task_id: int):
 
 
 def finish_storyboard(db: Database, ident: str, task_id: int, board: Storyboard):
-    job = take_task(db, task_id)["job"]
+    task = take_task(db, task_id)
+    job = task["job"]
+    length = json.loads(task["params"]).get("length")
     # Un film repayé par sa réécriture : ce paiement est acquis, et les droits du forfait repartent de zéro.
     if db.conn.execute("DELETE FROM credit_held WHERE by = ? AND kind = 'film'", (job,)).rowcount:
         db.conn.execute("DELETE FROM credit_used WHERE project = ?", (ident,))
@@ -859,7 +887,8 @@ def finish_storyboard(db: Database, ident: str, task_id: int, board: Storyboard)
         drop_tasks(db, ident, ["image", "video", "film", "shot"])
         credits.release(db.conn, "project = ?", (ident,))  # payé pour l'ancienne histoire, jamais calculé
     db.set_storyboard(ident, board.model_dump_json())
-    touch(db, ident, revision=film["revision"] + 1, approved=0)
+    touch(db, ident, revision=film["revision"] + 1, approved=0, written=length or film["length"])
+    settle_upgrade(db, ident)
     advance(db, ident)
     stamp(db)  # même transaction : l'état et « since » ne se lisent jamais l'un sans l'autre
 
@@ -895,6 +924,8 @@ def finish_take(db: Database, ident: str, task_id: int, **values):
     if values["step"] in QUOTA:  # le film a avancé sans sa réécriture en échec : elle est caduque
         drop_tasks(db, ident, ["shot"], values["shot"], failed_only=True)
         drop_tasks(db, ident, ["storyboard"], failed_only=True)
+        keep_upgrade(db, ident)
+        settle_upgrade(db, ident)
     film = row(db, ident)
     takes = takes_of(db, ident)
     take = max((t for t in takes if t["step"] == values["step"]), key=lambda t: t["id"])
@@ -1132,10 +1163,11 @@ def forget(db: Database, ident: str):
     credits.release(db.conn, "project = ?", (ident,))
     db.conn.execute("DELETE FROM credit_used WHERE project = ?", (ident,))
     film = db.conn.execute("SELECT job, upgrade, spent, revision FROM films WHERE project = ?", (ident,)).fetchone()
+    if film:
+        credits.refund(db.conn, film["upgrade"])  # NULL dès qu'un plan « normal » a été calculé
     # `revision` : zéro tant qu'aucun storyboard n'a été écrit.
     if film and not film["spent"] and not film["revision"] and not takes_of(db, ident):
         credits.refund(db.conn, film["job"])
-        credits.refund(db.conn, film["upgrade"])
     for table in ("films", "tasks", "storyboards"):
         db.conn.execute(f"DELETE FROM {table} WHERE project = ?", (ident,))
     db.conn.execute("DELETE FROM queue WHERE kind = 'film' AND ref = ?", (ident,))

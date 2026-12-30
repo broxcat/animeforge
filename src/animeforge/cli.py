@@ -180,7 +180,7 @@ def engines_for(settings: Settings, simulate: bool):
     return engines
 
 
-def resume_project(settings: Settings, pipeline: Pipeline, args) -> int:
+def resume_project(settings: Settings, pipeline: Pipeline, space: owned.Space, args) -> int:
     ident = args.project
     if not terminal.is_film(settings, ident):
         done = pipeline.db.takes(ident, "film")
@@ -192,19 +192,19 @@ def resume_project(settings: Settings, pipeline: Pipeline, args) -> int:
             raise PipelineError(f"projet inconnu : {ident}")
         with pipeline.db.transaction():
             films.register(pipeline.db, ident, project["idea"])
-    return terminal.resume(settings, engines_for(settings, args.simulate), ident, args.auto)
+    return terminal.resume(settings, engines_for(settings, args.simulate), ident, args.auto, space)
 
 
-def redo_shot(settings: Settings, args) -> int:
+def redo_shot(settings: Settings, space: owned.Space, args) -> int:
     if args.first == "voice":
         raise Refused("Les films sont muets : les voix viendront avec AF-11.")
     if not terminal.is_film(settings, args.project):
         raise PipelineError(f"{args.project} n'est pas un film : ses plans ne se refont pas.")
     return terminal.redo(settings, engines_for(settings, args.simulate), args.project, args.shot, args.first,
-                         args.auto)
+                         args.auto, space)
 
 
-def edit_film(settings: Settings, args) -> int:
+def edit_film(settings: Settings, space: owned.Space, args) -> int:
     """shorten et split sur un film : les prises qui en dépendent sont écartées."""
     ident, shot_id = args.project, args.shot
     notes: list[str] = []
@@ -233,7 +233,7 @@ def edit_film(settings: Settings, args) -> int:
                 index = next(i for i, s in enumerate(new.shots) if s.id == shot_id)
                 new.shots[index:index + 1] = split_shot(new.shots[index], new_id)
                 return new
-        notes.extend(films.correct(db, ident, films.row(db, ident)["revision"], True, build))
+        notes.extend(films.correct(db, ident, films.row(db, ident)["revision"], True, build, space))
 
     terminal.write(settings, change)
     for note in notes:
@@ -519,7 +519,7 @@ def main(argv: list[str] | None = None) -> int:
             elif args.command in ("shorten", "split", "resume", "redo") and not space.owns(db, args.project):
                 raise PipelineError(f"projet inconnu : {args.project}")
             elif args.command in ("shorten", "split") and terminal.is_film(settings, args.project):
-                return edit_film(settings, args)
+                return edit_film(settings, space, args)
             elif args.command == "shorten":
                 for note in pipeline.shorten(args.project, args.shot, args.number, args.text):
                     print(note)
@@ -537,9 +537,9 @@ def main(argv: list[str] | None = None) -> int:
                 space.claim(db, ident)
                 print("Film :", made)
             elif args.command == "resume":
-                return resume_project(settings, pipeline, args)
+                return resume_project(settings, pipeline, space, args)
             else:
-                return redo_shot(settings, args)
+                return redo_shot(settings, space, args)
     except Refused as error:
         print("Erreur :", error, file=sys.stderr)
         return 1

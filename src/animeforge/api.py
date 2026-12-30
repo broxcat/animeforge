@@ -32,7 +32,7 @@ from animeforge.db import Database
 from animeforge.engines.base import Engine, Engines, GpuLost
 from animeforge.gpu import lock_taken
 from animeforge.owned import ADMIN, Space
-from animeforge.studio import DISK_FULL, ImportGate, Refused, Studio, disk_full, new_id
+from animeforge.studio import DISK_FULL, ImportGate, Refused, Studio, censored, disk_full, new_id
 from animeforge.vram import DEVICE, read_vram
 
 STATIC = Path(__file__).parent / "static"
@@ -44,6 +44,8 @@ ANNOUNCE_EVERY = 0.3
 ZIP_KEPT_SECONDS = 600  # un ZIP préparé et jamais demandé
 GRANT_SECONDS = 15 * 60  # regarder l'espace d'un autre compte
 USER_EVENTS = {"hello", "media", "removed", "projects", "characters", "credits"}
+# En plus pour un compte activé : ses films et sa file. Chacun n'est envoyé qu'à son propriétaire.
+ACTIVATED_EVENTS = {"film", "film_live", "shot", "storyboard", "film_removed", "queue"}
 # Les seuls fichiers que le ménage efface : le ZIP prêt, et celui que mkstemp est en train d'écrire.
 ARCHIVE_NAME = re.compile(r"zip-[0-9a-f]{32}\.zip|zip-[a-z0-9_]{8}\.zip\.part")
 
@@ -108,6 +110,12 @@ class CreditChange(BaseModel):
     request: str | None = Field(None, pattern=r"^[0-9a-z-]{8,40}$")
 
 
+class BaseAmount(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    amount: Amount
+
+
 class Prices(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -131,6 +139,7 @@ class Hub:
     def __init__(self):
         self.loop: asyncio.AbstractEventLoop | None = None
         self.listeners: dict[asyncio.Queue, tuple[str, bool]] = {}  # file d'envoi -> (uid, administrateur)
+        self.activated: set[asyncio.Queue] = set()  # celles des utilisateurs qui peuvent calculer
 
     def publish(self, kind: str, data: dict, to: str | None):
         """`to` est obligatoire. None : la ligne n'a pas de propriétaire, personne ne reçoit rien."""
@@ -139,7 +148,8 @@ class Hub:
 
     def _send(self, kind: str, data: dict, to: str):
         for queue, (uid, admin) in list(self.listeners.items()):
-            if not (admin if to == ADMIN else to == uid) or not (admin or kind in USER_EVENTS):
+            allowed = admin or kind in USER_EVENTS or queue in self.activated and kind in ACTIVATED_EVENTS
+            if not (admin if to == ADMIN else to == uid) or not allowed:
                 continue
             if queue.full():  # page qui ne lit plus : elle se reconnectera et relira tout
                 self.listeners.pop(queue, None)
@@ -147,7 +157,7 @@ class Hub:
                     queue.get_nowait()
                 queue.put_nowait(None)
             else:
-                queue.put_nowait((kind, data))
+                queue.put_nowait((kind, data if admin else censored(data)))
 
 
 def sse(kind: str, data: dict) -> str:
@@ -184,6 +194,8 @@ def create_app(settings: Settings | None = None, engine: Engine | Engines | None
         return owned.admin_of(accounts)
 
     studio = Studio(settings, engine, hub.publish, admin)
+    studio.usable = accounts.active_uids
+    studio.owed = accounts.base_credits
     engine = studio.engine  # celui de la page Générer
     announcer = filmapi.Announcer(settings, hub.publish, admin)
     cleaner = studio.cleaner = cleanup.Cleaner(settings, studio, hub.publish, clock, admin)
@@ -249,8 +261,18 @@ def create_app(settings: Settings | None = None, engine: Engine | Engines | None
                   telemetry={"auto_configure": False})  # rien ne sort de la machine
     app.state.studio, app.state.hub, app.state.certificates = studio, hub, certificates
     app.state.cleaner, app.state.announcer = cleaner, announcer
+    def activated(uid: str) -> bool:
+        """Ses crédits ont été réglés une première fois."""
+        with database() as db:
+            if credits.account(db.conn, uid) is not None:
+                return True
+        if uid not in accounts.base_credits():
+            return False
+        studio.sync_accounts()  # les crédits de base n'ont pas pu être inscrits à la création
+        return True
+
     app.add_middleware(Guard, accounts=accounts, names=settings.names, open_paths={("POST", "/api/session")},
-                       upload_path="/api/imports", upload_limit=settings.import_bytes)
+                       upload_path="/api/imports", upload_limit=settings.import_bytes, activated=activated)
 
     @app.exception_handler(Refused)
     async def refused(request, error):
@@ -296,8 +318,10 @@ def create_app(settings: Settings | None = None, engine: Engine | Engines | None
 
     @app.exception_handler(Exception)
     async def unexpected(request, error):
-        return JSONResponse({"detail": "Erreur du serveur. Réessaie ; si elle revient, lance "
-                                       "« journalctl -u animeforge-web » dans le container."}, 500)
+        advice = "préviens l'administrateur."
+        if full_rights(request.scope.get("animeforge.session")):
+            advice = "lance « journalctl -u animeforge-web » dans le container."
+        return JSONResponse({"detail": f"Erreur du serveur. Réessaie ; si elle revient, {advice}"}, 500)
 
     def database():
         return closing(Database(settings.db_path))
@@ -408,6 +432,17 @@ def create_app(settings: Settings | None = None, engine: Engine | Engines | None
         with database() as db, db.transaction():
             return credits.settle(db.conn, uid, body.action, author, body.amount or 0, body.request)
 
+    @app.get("/api/credits/base")
+    def credit_base():
+        with database() as db:
+            return {"amount": credits.base(db.conn)}
+
+    @app.put("/api/credits/base")
+    def change_base(body: BaseAmount, request: Request):
+        author = request.scope["animeforge.session"]["uid"]
+        with database() as db, db.transaction():
+            return {"amount": credits.set_base(db.conn, body.amount, author)}
+
     @app.put("/api/credits/prices")
     def change_prices(body: Prices, request: Request):
         author = request.scope["animeforge.session"]["uid"]
@@ -416,7 +451,17 @@ def create_app(settings: Settings | None = None, engine: Engine | Engines | None
 
     @app.post("/api/accounts", status_code=201)
     async def create_user(request: Request):
-        account, temporary = await managed(request, accounts.create_user, "password", "username")
+        def base() -> int:
+            with database() as db:
+                return credits.base(db.conn)
+
+        amount = await run_in_threadpool(base)
+        account, temporary = await managed(
+            request, lambda *given: accounts.create_user(*given, amount), "password", "username")
+        try:
+            await run_in_threadpool(studio.sync_accounts)
+        except (sqlite3.Error, OSError):  # le mot de passe provisoire doit partir : les crédits seront rattrapés
+            logging.getLogger("animeforge").exception("crédits de base pas encore inscrits")
         return {"account": account, "temporary_password": temporary}
 
     @app.post("/api/accounts/{uid}/password")
@@ -428,16 +473,21 @@ def create_app(settings: Settings | None = None, engine: Engine | Engines | None
 
     @app.post("/api/accounts/{uid}/disable")
     def disable_user(uid: Ident, request: Request):
-        return accounts.set_disabled(request.scope["animeforge.session"], uid, True, request.client.host)
+        found = accounts.set_disabled(request.scope["animeforge.session"], uid, True, request.client.host)
+        studio.sync_accounts()
+        return found
 
     @app.post("/api/accounts/{uid}/enable")
     def enable_user(uid: Ident, request: Request):
-        return accounts.set_disabled(request.scope["animeforge.session"], uid, False, request.client.host)
+        found = accounts.set_disabled(request.scope["animeforge.session"], uid, False, request.client.host)
+        studio.sync_accounts()
+        return found
 
     @app.delete("/api/accounts/{uid}")
     async def delete_user(uid: Ident, request: Request):
         await managed(request, lambda current, password, confirm, address:
                       accounts.delete_user(current, uid, password, confirm, address), "password", "confirm")
+        await run_in_threadpool(studio.sync_accounts)
         return {"ok": True}
 
     # --- état général
@@ -460,21 +510,30 @@ def create_app(settings: Settings | None = None, engine: Engine | Engines | None
             found["gpu"] = gpu_state()
         return found
 
-    def queue_state():
+    def queue_state(user: str | None = None):
         with database() as db:
-            return studio.queue_view(db)
+            return studio.queue_view(db, user)
 
     @app.get("/api/events")
     async def events(request: Request):
         token, address, space = token_of(request), request.client.host, space_of(request)
+        user = None if space.admin else space.uid
+
+        def current() -> dict | None:
+            found = accounts.session(token, address)
+            if found and found["role"] != "admin":
+                found["activated"] = activated(found["uid"])
+            return found
 
         def same_rights(found: dict | None) -> bool:
             return (found is not None and found["temporary_until"] is None and found["uid"] == space.uid
-                    and full_rights(found) == space.admin)
+                    and full_rights(found) == space.admin and owned.may_render(found) == space.renders)
 
         async def stream():
             queue = asyncio.Queue(maxsize=500)
             hub.listeners[queue] = space.uid, space.admin
+            if space.renders and not space.admin:
+                hub.activated.add(queue)
             try:
                 yield sse("hello", {})
                 if space.admin:
@@ -488,6 +547,8 @@ def create_app(settings: Settings | None = None, engine: Engine | Engines | None
                         yield sse("cleanup", await run_in_threadpool(cleaner.state))
                     except (OSError, sqlite3.Error):  # le reste du flux marche sans cet état
                         logging.getLogger("animeforge").exception("état de la suppression automatique illisible")
+                elif space.renders:  # sa propre file
+                    yield sse("queue", await run_in_threadpool(queue_state, user))
                 checked = spoke = time.monotonic()
                 while True:
                     try:
@@ -499,7 +560,7 @@ def create_app(settings: Settings | None = None, engine: Engine | Engines | None
                     now = time.monotonic()
                     if now - checked >= 2:  # session fermée ou expirée, mot de passe changé, droit changé
                         checked = now
-                        if not same_rights(await run_in_threadpool(accounts.session, token, address)):
+                        if not same_rights(await run_in_threadpool(current)):
                             return
                     if event:
                         spoke = now
@@ -509,6 +570,7 @@ def create_app(settings: Settings | None = None, engine: Engine | Engines | None
                         yield ": actif\n\n"
             finally:
                 hub.listeners.pop(queue, None)
+                hub.activated.discard(queue)
 
         return StreamingResponse(stream(), media_type="text/event-stream", headers={"X-Accel-Buffering": "no"})
 
@@ -534,7 +596,7 @@ def create_app(settings: Settings | None = None, engine: Engine | Engines | None
     def project(ident: Ident, request: Request):
         space = space_of(request)
         with database() as db:
-            return {**space.shown(db, ident), **space.history(db, ident)}
+            return told(space, {**space.shown(db, ident), **space.history(db, ident)})
 
     @app.patch("/api/projects/{ident}")
     def rename_project(ident: Ident, body: ProjectName, request: Request):
@@ -579,6 +641,9 @@ def create_app(settings: Settings | None = None, engine: Engine | Engines | None
         return {"project": project, "origin": origin, "favorite": favorite, "status": status, "ratio": ratio, "q": q,
                 "sort": sort, "after": after, "limit": limit}
 
+    def told(space: Space, value):
+        return value if space.admin else censored(value)
+
     def media_page(space: Space, filters: dict) -> dict:
         with database() as db:
             rows, more = space.media_page(db, **filters)
@@ -587,7 +652,8 @@ def create_app(settings: Settings | None = None, engine: Engine | Engines | None
 
     @app.get("/api/media")
     def media(request: Request, filters: dict = Depends(media_filters)):
-        return media_page(space_of(request), filters)
+        space = space_of(request)
+        return told(space, media_page(space, filters))
 
     @app.post("/api/creations", status_code=201)
     def create(body: Creation, request: Request):
@@ -613,7 +679,7 @@ def create_app(settings: Settings | None = None, engine: Engine | Engines | None
         space = space_of(request)
         items = studio.update(body.ids, space, project=body.project)
         hub.publish("projects", {}, space.uid)
-        return {"items": items}
+        return told(space, {"items": items})
 
     @app.post("/api/media/delete")
     def delete(body: Selection, request: Request):
@@ -699,15 +765,16 @@ def create_app(settings: Settings | None = None, engine: Engine | Engines | None
 
     @app.get("/api/media/{ident}")
     def one_media(ident: Ident, request: Request):
-        row = studio.get(ident, space_of(request))
-        return {**studio.public(row), "full_prompt": row["full_prompt"]}
+        space = space_of(request)
+        row = studio.get(ident, space)
+        return told(space, {**studio.public(row), "full_prompt": row["full_prompt"]})
 
     @app.patch("/api/media/{ident}")
     def change_media(ident: Ident, body: MediaChange, request: Request):
         space = space_of(request)
         with studio.lock:  # pas de suppression automatique entre la lecture et l'écriture
             studio.get(ident, space)
-            return studio.update([ident], space, favorite=int(body.favorite))[0]
+            return told(space, studio.update([ident], space, favorite=int(body.favorite))[0])
 
     @app.post("/api/media/{ident}/redo", status_code=201)
     def redo(ident: Ident, body: Redo, request: Request):

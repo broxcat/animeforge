@@ -96,7 +96,7 @@ def build(site):
     films = Films(site)
     film = films.make(auto=True)
     films.until(film, "done")
-    admin, ana, bob = people(site, "ana", "bob")
+    admin, ana, bob = people(site, "ana", "bob", old=True)  # non activés : ce qu'AF-37 garantit ; activés : test_credits_isolation.py
     for shade, person in enumerate((admin, ana, bob)):
         furnish(person, 10 * shade + 1)
     site.stop()

@@ -106,17 +106,18 @@ def ending(film: dict, settings: Settings) -> int:
     return 1
 
 
-def resume(settings: Settings, engines: Engines, ident: str, auto: bool, report=print) -> int:
+def resume(settings: Settings, engines: Engines, ident: str, auto: bool, payer, report=print) -> int:
     """Relance ce qui manque. Les arrêts sont respectés : seul `auto` passe en « sans arrêt »."""
     def change(db):
-        films.resume(db, ident, auto=True if auto else None)
+        films.resume(db, ident, True if auto else None, payer)
         filmqueue.set_state(db, error=None, waiting=None)
 
     write(settings, change)
     return ending(follow(settings, engines, ident, report), settings)
 
 
-def redo(settings: Settings, engines: Engines, ident: str, shot: str, first: str, auto: bool, report=print) -> int:
+def redo(settings: Settings, engines: Engines, ident: str, shot: str, first: str, auto: bool, payer,
+         report=print) -> int:
     def change(db):
         film, board = films.row(db, ident), films.board_of(db, ident)
         if board is None or board.shot(shot) is None:
@@ -134,7 +135,7 @@ def redo(settings: Settings, engines: Engines, ident: str, shot: str, first: str
         films.drop_tasks(db, ident, ["film"])
         # L'administrateur : ce qui dépasse le forfait est tracé à 0.
         needs = {(shot, "video"): 1, **({(shot, "image"): films.QUOTA["image"]} if first == "image" else {})}
-        films.buy(db, ident, None, films.quote(db, films.lacking(db, ident, needs)))
+        films.buy(db, ident, payer, films.quote(db, films.lacking(db, ident, needs)))
         films.touch(db, ident, approved=min(film["approved"], 1 if first == "image" else 2),
                     rebuild=1, cancelled=0, paused=0, auto=1 if auto else film["auto"])
         films.advance(db, ident)

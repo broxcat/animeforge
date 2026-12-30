@@ -653,6 +653,25 @@ def test_the_terminal_respects_the_stops_unless_told(env, capsys, log):
     assert "muets" in capsys.readouterr().err
 
 
+def test_every_debit_of_the_terminal_is_traced_to_the_administrator(env, account, settings, monkeypatch, capsys):
+    """`write`, `resume --auto`, `redo` au-delà du forfait : un seul nom au registre, à 0."""
+    payers = []
+    real = films.bill_videos
+    monkeypatch.setattr(films, "bill_videos", lambda db, ident, payer, shots=None:
+                        payers.append(getattr(payer, "uid", None)) or real(db, ident, payer, shots))
+    uid = account.account()["uid"]
+    assert main(["write", "Une idée"]) == 0
+    ident = capsys.readouterr().out.split("Projet ")[1].split()[0]
+    assert main(["resume", ident, "--auto"]) == 0
+    assert payers and payers[0] == uid
+    for first in ("video", "video", "image", "image", "image"):
+        assert main(["redo", ident, "p2", "--from", first, "--auto"]) == 0
+    with closing(Database(settings.db_path)) as db:
+        rows = db.conn.execute("SELECT uid, author, render, amount FROM credit_moves WHERE kind = 'débit'").fetchall()
+    assert {"film_normal", "video", "image"} <= {r["render"] for r in rows}, [r["render"] for r in rows]
+    assert {(r["uid"], r["author"], r["amount"]) for r in rows} == {(uid, uid, 0)}
+
+
 def test_while_the_service_computes_the_terminal_only_follows(client, scenario, settings, log):
     scenario.seconds = 0.2
     ident = new(client, auto=True)

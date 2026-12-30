@@ -218,7 +218,7 @@ def test_listes_melangees(world, who, victim):
 def test_objets_en_calcul_d_un_autre(alone):
     """Une création de l'administrateur en cours : la mêler à une suppression ne donne pas « en cours », mais « inconnu »."""
     alone.mode("hold")
-    admin, ana = people(alone, "ana")
+    admin, ana = people(alone, "ana", old=True)
     made = admin.ok("POST", "/api/creations", {"prompt": "x", "count": 2})["items"]
     wait(lambda: alone.rows("SELECT 1 FROM media WHERE status = 'running'"))
     mine = [ana.add(picture(i), "x")["id"] for i in range(2)]
@@ -318,7 +318,7 @@ def busy(person):
 def test_trois_flux_a_la_fois(alone):
     """Pendant qu'un compte agit, les autres flux ne reçoivent rien : ni nom, ni identifiant, ni même un signe d'activité."""
     alone.mode("flash")
-    persons = people(alone, "ana", "bob")
+    persons = people(alone, "ana", "bob", old=True)
     for person in persons:
         person.ok("GET", "/api/projects")
     with stream(alone, persons[0].cookie) as (_, a), stream(alone, persons[1].cookie) as (_, b), stream(alone, persons[2].cookie) as (_, c):
@@ -348,7 +348,7 @@ def test_flux_ferme_avec_le_compte(alone):
     """Compte désactivé, supprimé ou remis en provisoire : son flux s'arrête en 3 s au plus ; celui du voisin continue."""
     from comptes import Admin
     admin = Admin(alone)
-    _, *persons = people(alone, "ana", "bob", "cleo", "zoe")
+    _, *persons = people(alone, "ana", "bob", "cleo", "zoe", old=True)
     with stream(alone, persons[3].cookie) as (still, _):
         for person, what in zip(persons, ("désactiver", "supprimer", "redonner")):
             with stream(alone, person.cookie) as (ended, _):
@@ -362,7 +362,7 @@ def test_flux_ferme_avec_le_compte(alone):
 def test_file_vue_par_l_administrateur(alone):
     """Les demandes des autres sont dans la file, sans nom, ni texte, ni identifiant de film ; un utilisateur ne voit rien."""
     alone.mode("flash")
-    admin, ana = people(alone, "ana")
+    admin, ana = people(alone, "ana", old=True)
     admin.ok("PATCH", "/api/queue", {"paused": True})
     ana.add(picture(1), "SECRET image de ana")
     mine = admin.ok("POST", "/api/creations", {"prompt": "le mien"})["items"][0]["batch"]
@@ -380,16 +380,19 @@ def test_file_vue_par_l_administrateur(alone):
     assert admin.ok("GET", "/api/queue")["paused"] is True
 
 
-# --- aucun calcul pour un utilisateur
+# --- aucun calcul pour un utilisateur dont les crédits n'ont jamais été réglés
 
 COMPUTE = [("/api/creations", {"prompt": "x"}), ("/api/media/<made>/redo", {"same_seed": False}), ("/api/media/<failed>/retry", {}),
+           ("/api/films/<film>/approve", {"stage": "images", "revision": 1}), ("/api/films/<film>/shots/p1/rewrite", FIX), ("/api/films/<film>/storyboard/rewrite", FIX),
+           ("/api/takes/<take>/choose", {}),
            ("/api/films", {"idea": "x"}), ("/api/films/<film>/resume", {}), ("/api/films/<film>/assemble", {}),
            ("/api/films/<film>/shots/p1/takes", {"kind": "image", "count": 1})]
 
 
 @pytest.mark.parametrize("opened", [False, True], ids=["liste fermée", "liste ouverte par erreur"])
 def test_aucun_calcul(alone, monkeypatch, opened):
-    """Même sur ses propres objets, et même si la liste fermée laissait passer : 403, file vide, aucun moteur lancé."""
+    """Crédits jamais réglés : 403 même sur ses propres objets, et même si la liste fermée laissait passer ; file vide, aucun moteur lancé.
+    Témoin : une fois les crédits réglés, la même demande passe, et bob reste fermé."""
     if opened:
         monkeypatch.setenv("ANIMEFORGE_E2E_OUVERT", "1")
     admin, ana, bob = build(alone)  # redémarre le service : la liste ouverte ne vaut qu'ensuite
@@ -403,6 +406,9 @@ def test_aucun_calcul(alone, monkeypatch, opened):
     time.sleep(1.5)
     assert alone.rows("SELECT (SELECT COUNT(*) FROM queue), (SELECT COUNT(*) FROM tasks), (SELECT COUNT(*) FROM media WHERE status IN ('queued', 'running'))") == [(0, 0, 0)]
     assert len(alone.computed()) == started and belongings(alone, admin, ana, bob) == before
+    admin.ok("PATCH", "/api/queue", {"paused": True})
+    admin.ok("PUT", f"/api/accounts/{ana.uid}/credits", {"action": "set", "amount": 1})
+    assert ana.call("POST", "/api/creations", {"prompt": "x"})[0] == 201 and bob.call("POST", "/api/creations", {"prompt": "x"})[0] == 403
 
 
 # --- 1 Go par utilisateur
@@ -417,7 +423,7 @@ def used(site, person) -> int:
 
 def test_quota(bare):
     """Jamais un octet de plus que 1 Go, même avec douze imports à la fois ; le refus dit quoi faire et ne laisse aucun fichier."""
-    admin, ana, bob = people(bare, "ana", "bob")
+    admin, ana, bob = people(bare, "ana", "bob", old=True)
     big = picture(noise=19_500_000)
     assert 19_000_000 < len(big) < 20_000_000
     try:
@@ -452,7 +458,7 @@ def test_trop_d_images_a_la_fois(bare, monkeypatch):
     monkeypatch.setenv("ANIMEFORGE_E2E_DECODE", "0.05")
     bare.stop()
     bare.start()
-    _, ana, bob = people(bare, "ana", "bob")
+    _, ana, bob = people(bare, "ana", "bob", old=True)
     big = picture(noise=19_000_000)
     with ThreadPoolExecutor(12) as pool:
         replies = [*pool.map(lambda n: (ana, bob)[n % 2].send(big, f"n{n}"), range(12))]
@@ -470,7 +476,7 @@ CALM = 5  # secondes : moins de 1 en temps normal ; 12 ou plus, ou aucune répon
 
 def test_imports_en_masse_ne_figent_pas_le_site(bare):
     """Cent envois à la fois d'un compte, sans relâche : les autres lisent, se connectent et importent ; l'administrateur désactive le fautif."""
-    admin, ana, bob = people(bare, "ana", "bob")
+    admin, ana, bob = people(bare, "ana", "bob", old=True)
     big = picture(3, (7000, 7000))  # 49 mégapixels en peu d'octets : plus d'une seconde de décodage
     stop, codes = threading.Event(), []
 
@@ -515,7 +521,7 @@ def test_imports_en_masse_ne_figent_pas_le_site(bare):
 
 def test_imports_lents_ou_abandonnes(bare):
     """Un corps envoyé goutte à goutte ne prend que les places de son compte ; client parti, refus ou erreur : elles reviennent, sans fichier ni ligne."""
-    _, ana, bob = people(bare, "ana", "bob")
+    _, ana, bob = people(bare, "ana", "bob", old=True)
 
     def slow():
         link = bare.link(ana.source)
@@ -526,6 +532,7 @@ def test_imports_lents_ou_abandonnes(bare):
         return link
     for _ in range(3):
         links = [slow() for _ in range(4)]
+        time.sleep(.5)  # qu'elles prennent leurs quatre places : un envoi arrivé avant la dernière la ferait refuser
         wait(lambda: ana.send(PNG)[0] == 429)
         assert bob.send(PNG)[0] == 201 and ana.raw("GET", "/api/media")[0] == 200
         for link in links:
@@ -544,7 +551,7 @@ def test_imports_lents_ou_abandonnes(bare):
 
 def test_un_seul_zip_par_utilisateur(alone):
     """En préparer un autre efface le précédent, même quand huit demandes arrivent ensemble ; ceux des autres comptes restent."""
-    admin, ana, bob = people(alone, "ana", "bob")
+    admin, ana, bob = people(alone, "ana", "bob", old=True)
     ana.ids = {}
     for person in (ana, bob):
         person.items = [person.add(picture(i), "x")["id"] for i in range(2)]
@@ -568,7 +575,7 @@ def test_un_seul_zip_par_utilisateur(alone):
 
 def test_compte_supprime_puis_recree(alone):
     """Un compte recréé avec le même nom est un autre compte : il ne retrouve rien, et rien n'est effacé."""
-    admin, ana = people(alone, "ana")
+    admin, ana = people(alone, "ana", old=True)
     kept = ana.add(picture(1), "SECRET de ana")["id"]
     before = belongings(alone, ana)
     assert admin.call("DELETE", f"/api/accounts/{ana.uid}", {"password": "essai-jetable", "confirm": "ana"})[0] == 200
@@ -583,7 +590,7 @@ def test_compte_supprime_puis_recree(alone):
 
 def test_courses_entre_controle_et_ecriture(alone):
     """Ranger ses images dans un projet pendant qu'on le supprime, et supprimer pendant un import : ni reste, ni image chez un autre."""
-    _, ana, bob = people(alone, "ana", "bob")
+    _, ana, bob = people(alone, "ana", "bob", old=True)
     kept = [bob.add(picture(i), "de bob")["id"] for i in range(3)]
     before = belongings(alone, bob)
     for turn in range(8):

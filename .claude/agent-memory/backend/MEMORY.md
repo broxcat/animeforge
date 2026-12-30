@@ -1,3 +1,4 @@
 - [Points mineurs d'AF-10](af10-points-mineurs.md) — à reprendre quand on retouche la file ou les films
 - [Essais hors des vraies données](essais-hors-vraies-donnees.md) — le service tourne depuis le dépôt : dossiers jetables à chaque commande
 - [Essais avec uv](essai-uv-roues-factices.md) — contenus distincts pour les roues factices
+- [Une seule série e2e à la fois](essais-e2e-une-serie.md) — ports fixes : sinon faux échecs

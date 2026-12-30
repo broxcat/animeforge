@@ -40,6 +40,7 @@ DECODES = 2  # images décodées à la fois : une de 50 mégapixels prend des ce
 IMPORTS_PER_ACCOUNT = 4  # imports d'un compte reçus ou en attente ; l'interface les envoie un par un
 TOO_MANY_IMAGES = "Trop d'images à la fois. Réessaie dans un instant."
 RECLAIM_TRIES = 5  # au démarrage, puis la file avance : chaque chargement de modèle reprend aussi la carte
+FULL = "Ton espace est plein (1 Go au plus). Supprime des images, puis réessaie."
 DISK_FULL = "Le disque des projets est plein. Supprime des créations, puis réessaie."
 MENTION = re.compile(r"@\[([^\]\n]*)\]\(perso:([0-9a-f]{12})\)")
 FIELDS = ("id", "project", "origin", "kind", "status", "batch", "title", "prompt", "model", "ratio", "resolution",
@@ -140,7 +141,7 @@ def out_of_memory(resolution: str) -> str:
     """Ce qu'il faut choisir, selon la résolution demandée. Vide : un calcul de film, sans choix à faire."""
     advice = {"1080p": "Choisis 720p ou 480p, ou réessaie.", "720p": "Choisis 480p, ou réessaie."}.get(
         resolution, "Ferme les autres programmes qui utilisent la carte, puis réessaie.")
-    return f"La carte graphique a manqué de mémoire. {advice}"
+    return f"{OUT_OF_MEMORY} {advice}"
 
 
 def explain(error: Exception, kind: str = "image", resolution: str = "") -> tuple[str, bool]:
@@ -182,6 +183,31 @@ def explain(error: Exception, kind: str = "image", resolution: str = "") -> tupl
             "dans le container."), False
 
 
+OUT_OF_MEMORY = "La carte graphique a manqué de mémoire."
+WARN = "préviens l'administrateur."
+
+
+def for_user(text: str) -> str:
+    """L'erreur d'une image ou d'un plan telle qu'un utilisateur la lit : ni commande, ni mémoire graphique. Seules les
+    phrases reconnues passent ; toute autre devient la phrase générale. L'administrateur lit le texte entier."""
+    where, rest = re.match(r"(Plan [\w-]+, \w+ : |(?:Storyboard|Montage) : )?(.*)", text, re.DOTALL).groups("")
+    if rest.startswith("Le plan ") or rest.endswith(("change l'idée.", WARN)):
+        return text
+    if rest.startswith(OUT_OF_MEMORY):
+        advice = rest if "Choisis" in rest else OUT_OF_MEMORY
+        return f"{where}{advice} Si cela revient, {WARN}"
+    head = rest.split(". ")[0]
+    head = head if head in FAILED.values() else "Le calcul a échoué"
+    return f"{where}{head}. Réessaie ; si l'erreur revient, {WARN}"
+
+
+def censored(value):
+    """La même donnée, ses erreurs (`error`) dites comme à un utilisateur."""
+    if isinstance(value, dict):
+        return {k: for_user(v) if k == "error" and isinstance(v, str) else censored(v) for k, v in value.items()}
+    return [censored(v) for v in value] if isinstance(value, list) else value
+
+
 class Studio:
     def __init__(self, settings: Settings, engines: Engine | Engines, publish=lambda kind, data, to: None,
                  admin=lambda: None):
@@ -202,6 +228,8 @@ class Studio:
         self.blocked: str | None = None  # image ou film qui attend la carte
         self.fault: str | None = None  # file arrêtée, quand la base n'a pas pu l'écrire (disque plein)
         self.admin = admin  # uid de l'administrateur, à qui est le projet par défaut et qui voit la file
+        self.usable = None  # () -> uid des comptes non désactivés (access.db) ; None : le terminal, les essais
+        self.owed = None  # () -> {uid: crédits de base} (access.db)
         self.cleaner = None  # suppression automatique, qui ajoute `keep` et `delete_at` à chaque média
         self.thread: threading.Thread | None = None
         self.reclaim_left = RECLAIM_TRIES  # zéro : le calcul d'un AnimeForge tué net est repris, ou abandonné
@@ -218,6 +246,28 @@ class Studio:
             else:
                 db.conn.execute("INSERT OR IGNORE INTO projects (id, idea, name) VALUES (?, '', ?)",
                                 (DEFAULT_PROJECT, owned.DEFAULT_NAME))
+        self.sync_accounts()  # une coupure a pu tomber entre les deux bases
+
+    def _retire(self, db: Database) -> list[str]:
+        """Dans une transaction : aligne la base sur les comptes, puis retire ce qu'un compte fermé attendait. access.db
+        est lue ici, dans la transaction : la dernière écriture voit toujours le dernier état."""
+        if self.usable and (usable := self.usable()):
+            marks = owned.marks(usable)
+            db.conn.execute(f"UPDATE credit_accounts SET closed = uid NOT IN ({marks}) "
+                            f"WHERE closed != (uid NOT IN ({marks}))", [*usable, *usable])
+        return owned.retire_closed(db)
+
+    def sync_accounts(self):
+        """Après la création, la désactivation, la suppression ou la réactivation d'un compte, et au démarrage."""
+        with self.lock:
+            with self.db() as db, db.transaction():
+                for uid, amount in (self.owed() if self.owed else {}).items():
+                    credits.grant(db.conn, uid, amount, self.admin() or "")
+                gone = self._retire(db)
+                filmqueue.sync(db)
+            if self.blocked in gone:
+                self._unblock()
+        self.wake.set()
 
     def own_queue(self) -> bool:
         """Prend la file si aucun autre processus ne la calcule, et reprend ce qu'un arrêt avait coupé."""
@@ -365,9 +415,19 @@ class Studio:
             price = credits.prices(db.conn)["image"]
             credits.charge(db.conn, space, [(row["id"], "image", price) for row in rows])
 
+        def room(db):  # avant tout débit
+            space.require_open(db)
+            if not space.admin and space.used_bytes(db, self.settings.media_dir) >= self.settings.quota_bytes:
+                raise Refused(FULL, 413, quota=True)
+
+        def paid(db):
+            pay(db)
+            filmqueue.sync(db)
+
         # La première demandée sera aussi la première affichée.
-        self._insert(space, rows[::-1], pay, filmqueue.sync)
-        items = self.public_all([self.get(row["id"]) for row in rows])
+        self._insert(space, rows[::-1], room, paid)
+        kept = {row["id"]: row for row in self._rows([row["id"] for row in rows])}  # retirées entre-temps : absentes
+        items = self.public_all([kept[row["id"]] for row in rows if row["id"] in kept])
         self.publish("media", {"items": items}, space.uid)
         self.wake.set()
         return items
@@ -385,7 +445,7 @@ class Studio:
 
     def add_import(self, space: Space, project: str | None, name: str, data: bytes) -> dict:
         quota = None if space.admin else self.settings.quota_bytes
-        full = Refused("Ton espace est plein (1 Go au plus). Supprime des images, puis réessaie.", 413, quota=True)
+        full = Refused(FULL, 413, quota=True)
         with self.db() as db:
             project = project or space.ensure_default(db)
             space.project(db, project)
@@ -422,6 +482,7 @@ class Studio:
     def retry(self, space: Space, ident: str) -> dict:
         space.require_render()
         with self.lock, self.db() as db, db.transaction():
+            space.require_open(db)
             if space.media(db, ident)["status"] != "failed":
                 raise Refused("Cette création n'est pas en échec.", 409)
             if not credits.paid(db.conn, ident):  # d'avant AF-38 : jamais payée
@@ -616,6 +677,7 @@ class Studio:
             with db.transaction():
                 db.conn.execute("UPDATE tasks SET status = 'queued' WHERE status = 'running'")
                 voicejobs.requeue(db)
+                self._retire(db)  # ce qu'un compte fermé a vu revenir en attente ne se calcule pas
                 found = filmqueue.pick(db)
                 if found is None:
                     return None
@@ -813,8 +875,9 @@ class Studio:
                 return False
             looked[0] = time.monotonic()
             with self.db() as db:
-                found = db.conn.execute("SELECT cancelled FROM films WHERE project = ?", (task["project"],)).fetchone()
-            if found is None or found["cancelled"]:
+                found = db.conn.execute("SELECT cancelled AND NOT finishing FROM films WHERE project = ?",
+                                        (task["project"],)).fetchone()
+            if found is None or found[0]:
                 self.cancel.set()
             return self.cancel.is_set()
         return cancelled
@@ -845,12 +908,16 @@ class Studio:
         try:
             with self.db() as db:
                 self.publish("queue", self.queue_view(db), ADMIN)
+                for row in db.conn.execute("SELECT uid FROM credit_accounts WHERE closed = 0").fetchall():
+                    self.publish("queue", self.queue_view(db, row["uid"]), row["uid"])
         except (OSError, sqlite3.Error):
             log.exception("file illisible")
 
-    def queue_view(self, db: Database) -> dict:
-        found = filmqueue.public(db, viewer=self.admin())
-        return {**found, "error": found["error"] or self.fault}
+    def queue_view(self, db: Database, user: str | None = None) -> dict:
+        """La file de l'administrateur, ou celle d'un utilisateur."""
+        found = filmqueue.public(db, viewer=user or self.admin(), own=bool(user))
+        fault = self.fault and (filmqueue.STOPPED if user else self.fault)
+        return {**found, "error": found["error"] or fault}
 
     def _unblock(self):
         """Ce qui attendait la carte est retiré : son message part, et la suite de la file est essayée tout de suite."""

@@ -25,7 +25,7 @@ CUT = {"test_thermique": 6, "test_securite": 4, "test_connexion": 4, "test_netto
        "test_comptes": 6, "test_comptes_ecran": 4,
        "test_isolation": 5, "test_isolation_admin": 3, "test_isolation_base": 4, "test_isolation_ecran": 4,
        "test_credits_courses": 2, "test_credits_coupures": 2, "test_credits_coupures_calcul": 2, "test_credits_prix": 2, "test_credits_corrections": 2,
-       "test_credits_isolation": 3, "test_credits_gratuits": 5, "test_credits_coupes": 3, "test_credits_melange": 3}
+       "test_credits_isolation": 3, "test_credits_nouveaux": 3, "test_credits_gratuits": 5, "test_credits_coupes": 3, "test_credits_melange": 3}
 
 
 def pytest(*args, **env):

@@ -14,7 +14,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 
 import pytest
-from comptes import ADMIN, FOR_USERS, SECRET, Admin, access, alive, choose, cookie_of, model
+from comptes import ADMIN, FOR_ACTIVATED, FOR_USERS, SECRET, Admin, access, alive, choose, cookie_of, model, veteran
 from films import Films, tree
 from instance import COOKIE, HOST, PASSWORD, ROOT, USER
 from test_securite import cookies, routes
@@ -44,13 +44,15 @@ def studio(tmp_path_factory, tls):
         film = films.make(auto=True)
         films.until(film, "done")
         admin = Admin(site)
-        uid, cookie = admin.user("copain")
-        other, theirs = admin.user("voisine")
+        uid, cookie = veteran(site, "copain")  # jamais réglés : la liste d'AF-37
+        other, theirs = veteran(site, "voisine")
+        opened, activated = admin.user("activee", "127.0.0.203")
+        admin.ok("PUT", f"/api/accounts/{opened}/credits", {"action": "set", "amount": 1000})  # de quoi payer : un refus ne vient pas du solde
         _, temporary = admin.create("nouveau")
         site.admin, site.uid, site.other, site.theirs = admin, uid, other, theirs
-        site.users = {"utilisateur": cookie, "provisoire": site.token(username="nouveau", password=temporary, source="127.0.0.202")}
+        site.users = {"utilisateur": cookie, "activé": activated, "provisoire": site.token(username="nouveau", password=temporary, source="127.0.0.202")}
         site.master = access(site, "SELECT uid FROM accounts WHERE role = 'admin'")[0][0]
-        for one in (cookie, theirs):  # leur projet par défaut naît à la première visite : ce n'est pas un effet des essais
+        for one in (cookie, theirs, activated):  # leur projet par défaut naît à la première visite : ce n'est pas un effet des essais
             for path in ("/api/studio", "/api/projects", "/api/media"):
                 assert site.ask("GET", path, Cookie=one)[0] == 200, path
         site.archive = admin.ok("POST", "/api/media/downloads", {"ids": ["b00000000001", "b00000000002"]})
@@ -83,11 +85,12 @@ def frozen(site):
         access(site, "SELECT * FROM actions")
 
 
-@pytest.mark.parametrize("who", ["utilisateur", "provisoire"])
+@pytest.mark.parametrize("who", ["utilisateur", "activé", "provisoire"])
 def test_chaque_route_est_refusee(studio, tmp_path, who):
     """La liste vient de l'application. Champs et paramètres de rôle ajoutés partout ; rien ne change, rien ne fuit.
-    Les routes ouvertes aux utilisateurs sont éprouvées dans test_isolation.py."""
-    allowed, cookie, bad = FOR_USERS if who == "utilisateur" else FOR_TEMPORARY, studio.users[who], []
+    Les routes ouvertes aux utilisateurs sont éprouvées dans test_isolation.py, celles d'un compte activé dans test_credits_isolation.py."""
+    allowed = {"utilisateur": FOR_USERS, "activé": FOR_USERS | FOR_ACTIVATED, "provisoire": FOR_TEMPORARY}[who]
+    cookie, bad = studio.users[who], []
     before, every = frozen(studio), paths(studio, tmp_path)
     assert len(every) >= 65, len(every)
     refused = [(m, p) for m, route, p in every if (m, model(route)) not in allowed and (m, route) != ("POST", "/api/session")]
@@ -155,7 +158,7 @@ def test_fichiers_vignettes_zip_et_prises(studio):
     for path in aims:
         for who, cookie in studio.users.items():
             code, _, data = studio.ask("GET", path, Cookie=cookie, Range="bytes=0-9")
-            assert code == (404 if who == "utilisateur" and "/media/" in path else 403) and len(data) < 200, (who, path, code)
+            assert code == (404 if who == "activé" or who == "utilisateur" and "/media/" in path else 403) and len(data) < 200, (who, path, code)
     assert studio.ask("GET", aims[0], Cookie=studio.admin.cookie)[0] == 200
     code, _, data = studio.ask("GET", f"/api/media/archive/{token}", Cookie=studio.admin.cookie)
     assert code == 200 and data[:2] == b"PK"
