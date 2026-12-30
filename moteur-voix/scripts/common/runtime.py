@@ -238,7 +238,8 @@ def rocm_env() -> dict:
     caches = ROOT / "external" / "caches"
     return {name: os.environ.get(name, str(caches / sub)) for name, sub in (
         ("XDG_CACHE_HOME", "xdg"), ("MIOPEN_USER_DB_PATH", "miopen"),
-        ("MIOPEN_CUSTOM_CACHE_DIR", "miopen"), ("NUMBA_CACHE_DIR", "numba"))}
+        ("MIOPEN_CUSTOM_CACHE_DIR", "miopen"), ("NUMBA_CACHE_DIR", "numba"),
+        ("MPLCONFIGDIR", "matplotlib"))}
 
 
 def run_logged(cmd, log: Path, cwd: Path = ROOT, echo: bool = True,

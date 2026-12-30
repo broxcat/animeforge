@@ -222,6 +222,10 @@ def si_sdr(est, ref):
     return float(10 * np.log10((target @ target) / ((est - target) @ (est - target))))
 
 
+def expected_warnings(torch) -> dict:
+    return {"expected_warnings": [ORT_WARNING]} if torch.version.hip else {}
+
+
 def test_separation(work):
     import soundfile as sf
     import torch
@@ -252,7 +256,7 @@ def test_separation(work):
     before, after = si_sdr(mix[:n].mean(1), ref[:n]), si_sdr(voice[:n].mean(1), ref[:n])
     seconds = len(mix) / SR
     # Seule cette ligne est attendue sous ROCm : le modèle a été vérifié sur la carte ci-dessus.
-    expected = {"expected_warnings": [ORT_WARNING]} if torch.version.hip else {}
+    expected = expected_warnings(torch)
     return {**expected, "si_sdr_before": before, "si_sdr_after": after, "seconds": elapsed,
             "detail": f"{seconds:.0f} s traitées en {elapsed:.1f} s, "
                       f"SI-SDR {before:.1f} -> {after:.1f} dB, modèle sur GPU"}

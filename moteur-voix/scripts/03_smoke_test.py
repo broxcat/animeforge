@@ -13,6 +13,7 @@ import argparse
 import datetime as dt
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -24,6 +25,8 @@ from common.runtime import ROOT, TRAINED_MODELS, python_of, run_logged
 WORK = ROOT / "logs" / "smoke"
 WORKER = ROOT / "scripts" / "common" / "smoke_worker.py"
 MODEL = "_smoke_test"
+# Début de ligne du journal d'audio-separator, devant un avertissement attendu ; rien d'autre n'est toléré.
+LOG_PREFIX = r"(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d,\d{3} - WARNING - separator - )?"
 TIMEOUT_S = 420  # par test ; l'entraînement met à lui seul environ 100 s à démarrer (réglage cuDNN)
 TESTS = (  # (identifiant, environnement, test du worker, intitulé)
     ("gpu-prep", "prep", "gpu", "Calcul GPU"),
@@ -106,8 +109,8 @@ def run_training():
 def judge(code: int, fallbacks: list[str], data: dict):
     """(réussi, replis retenus). None : le test ne peut pas passer sur ce backend ;
     il n'est ni réussi ni raté, et sa raison est affichée."""
-    expected = data.get("expected_warnings", [])
-    kept = [line for line in fallbacks if not any(w in line for w in expected)]
+    expected = [LOG_PREFIX + re.escape(w) for w in data.get("expected_warnings", [])]
+    kept = [line for line in fallbacks if not any(re.fullmatch(w, line) for w in expected)]
     ok = code == 0 and not kept
     return (None if ok and data.get("not_testable") else ok), kept
 

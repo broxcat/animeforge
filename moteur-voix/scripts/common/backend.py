@@ -1,8 +1,8 @@
 """Backends de calcul : description et détection (bibliothèque standard).
 
-Seul `cuda` est testé. `rocm_linux` est décrit en entier mais pas encore essayé :
-02_setup.py ne l'installe qu'avec --essai. Les autres sont décrits pour préparer la
-suite et ne sont pas installables.
+`cuda` est testé, `rocm_linux` aussi depuis le 30/12/2026 (RX 7900 XTX). Les autres sont
+décrits pour préparer la suite et ne sont pas installables. --essai installe un backend
+décrit en entier mais pas encore testé.
 """
 from __future__ import annotations
 
@@ -53,8 +53,8 @@ BACKENDS = {b.name: b for b in (
             torch_tag="+cu128", cuda_version="12.8",
             # Dernière version PyPI compilée pour CUDA 12.x : dès 1.27, c'est CUDA 13.
             prep_onnxruntime="onnxruntime-gpu==1.26.0"),
-    Backend("rocm_linux", "AMD ROCm sous Linux", False,
-            "PyTorch publie des paquets ROCm pour Linux uniquement.",
+    Backend("rocm_linux", "AMD ROCm sous Linux", True,
+            "Testé le 30/12/2026. PyTorch publie des paquets ROCm pour Linux uniquement.",
             torch_index="https://download.pytorch.org/whl/rocm7.2",
             torch_tag="+rocm7.2", hip_version="7.2",
             torch={"torch": "2.14.1", "torchaudio": "2.11.0", "torchvision": "0.29.1"},

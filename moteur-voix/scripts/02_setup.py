@@ -13,13 +13,16 @@ Options :
   --essai              installe un backend décrit mais pas encore testé (rocm_linux)
   --torch-from VENV    reprend PyTorch d'un environnement existant, par liens physiques,
                        sans le retélécharger (option répétable)
-  --models-from DOSSIER  lie les modèles déjà présents (DOSSIER/applio, DOSSIER/separation)
+  --telecharger-torch  ROCm sans --torch-from : accepte de télécharger PyTorch (plus de 1 Go)
+  --models-from DOSSIER  lie les modèles déjà présents (DOSSIER/applio, DOSSIER/separation,
+                       DOSSIER/ecapa)
 """
 from __future__ import annotations
 
 import argparse
 import csv
 import datetime as dt
+import email.parser
 import hashlib
 import json
 import os
@@ -63,6 +66,18 @@ SEPARATION_SHA256 = {  # empreintes publiées dans audio-separator (model-checks
     ".ckpt": "5b84f37e8d444c8cb30c79d77f613a41c05868ff9c9ac6c7049c00aefae115aa",
     ".yaml": "2bfdd16c656bd9519aba757cc4f8834b7ede675eb1e00ec4772d74ae1c41af7f",
 }
+# Empreinte vocale ECAPA (étape 06), révision 0f99f2d0 de speechbrain/spkrec-ecapa-voxceleb.
+ECAPA = "speaker/spkrec-ecapa-voxceleb"  # sous models/
+ECAPA_SHA256 = {
+    "config.json": "15ff7afad09adec0936c31493a7397c13f855914f4579a8393fe82649778a664",
+    "hyperparams.yaml": "6f78854fa04ba59e761437b76a2575d3aba5e5016de3e9b69f0c9a5077fb1a41",
+    "label_encoder.txt": "e13c3a167bb4112685670ee896d20e2b565af16b3a4ceeaa8689fa4d22adb8b9",
+    "mean_var_norm_emb.ckpt": "cd70225b05b37be64fc5a95e24395d804231d43f74b2e1e5a513db7b69b34c33",
+    "classifier.ckpt": "fd9e3634fe68bd0a427c95e354c0c677374f62b3f434e45b78599950d860d535",
+    "embedding_model.ckpt": "0575cb64845e6b9a10db9bcb74d5ac32b326b8dc90352671d345e2ee3d0126a2",
+}
+# La roue torch ROCm, que uv télécharge même pour un simple calcul de versions.
+TORCH_SIZE = "plus de 1 Go (1 059 Mo reçus le 30/12/2026 pour la seule roue torch)"
 MIN_FREE_GIB = 25
 
 
@@ -76,8 +91,9 @@ def info(state, text):
 
 class Setup:
     def __init__(self, backend: Backend, dry: bool, relock: bool,
-                 torch_from=(), models_from: Path | None = None):
+                 torch_from=(), models_from: Path | None = None, download_torch: bool = False):
         self.backend, self.dry, self.relock = backend, dry, relock
+        self.download_torch = download_torch
         self.torch_from = [Path(p).expanduser().resolve() for p in torch_from]
         self.models_from = Path(models_from).expanduser().resolve() if models_from else None
         self.locks = ROOT / "config" / "locks" / backend.name
@@ -106,6 +122,62 @@ class Setup:
         p = subprocess.run([str(c) for c in cmd], cwd=cwd, env=child_env(),
                            capture_output=True, text=True, encoding="utf-8", errors="replace")
         return p.returncode, p.stdout.strip(), p.stderr.strip()
+
+    # --- PyTorch ROCm : jamais téléchargé sans accord -------------------------
+
+    def refuse_download(self):
+        """Sous ROCm, rien qui puisse télécharger PyTorch sans --torch-from ou --telecharger-torch."""
+        if not self.backend.hip_version or self.torch_from or self.download_torch:
+            return
+        reasons = []
+        for env in VENVS:
+            if self.relock or not (self.locks / f"{env}.txt").exists():
+                reasons.append(f"calculer les versions de {env}")
+            stem = f"torch-{self.backend.torch['torch']}{self.backend.torch_tag}.dist-info"
+            if not (site_packages(VENVS[env]) / stem / "RECORD").exists():
+                reasons.append(f"installer PyTorch dans {env}")
+        if not reasons:
+            return
+        message = (f"{', '.join(reasons)} téléchargerait PyTorch ROCm, {TORCH_SIZE}. Reprenez celui d'un "
+                   "environnement existant avec --torch-from VENV (rien n'est téléchargé), ou acceptez le "
+                   "téléchargement avec --telecharger-torch.")
+        if self.dry:
+            info("à faire", f"ARRÊT prévu : {message}")
+        else:
+            raise SetupError(message)
+
+    def local_metadata(self):
+        """(configuration d'uv, contraintes) tirées des paquets de --torch-from : uv n'a alors aucune
+        raison de télécharger leurs roues pour en lire les dépendances."""
+        wanted = {name: f"{version}{self.backend.torch_tag}" for name, version in self.backend.torch.items()}
+        found = {}  # nom -> METADATA
+        for venv in self.torch_from:
+            for path in sorted(site_packages(venv).glob("*.dist-info/METADATA")):
+                data = email.parser.HeaderParser().parsestr(path.read_text(encoding="utf-8"))
+                name = re.sub(r"[-_.]+", "-", data["Name"]).lower()
+                if name in SEEDABLE and name not in found and data["Version"] == wanted.get(name, data["Version"]):
+                    found[name] = data
+        needed = list(wanted) + (["triton-rocm"] if self.backend.hip_version else [])
+        if missing := [f"{n} {wanted.get(n, '')}".strip() for n in needed if n not in found]:
+            raise SetupError(f"introuvable dans --torch-from : {', '.join(missing)}. Indiquez un environnement "
+                             "qui les contient ; sinon uv devrait les télécharger.")
+        blocks = []
+        for name, data in found.items():
+            values = {"name": name, "version": data["Version"],
+                      "requires-dist": data.get_all("Requires-Dist", []),
+                      "provides-extra": data.get_all("Provides-Extra", [])}
+            if data["Requires-Python"]:
+                values["requires-python"] = data["Requires-Python"]
+            # Une chaîne et une liste de chaînes s'écrivent en TOML comme en JSON.
+            blocks.append("[[dependency-metadata]]\n" + "".join(
+                f"{key} = {json.dumps(value)}\n" for key, value in values.items()))
+        pins = "".join(f"{name}=={data['Version']}\n" for name, data in found.items())
+        config, constraints = ROOT / "logs" / "torch-from.uv.toml", ROOT / "logs" / "torch-from.constraints"
+        if not self.dry:
+            config.parent.mkdir(parents=True, exist_ok=True)
+            config.write_text("\n".join(blocks), encoding="utf-8", newline="\n")
+            constraints.write_text(pins, encoding="utf-8", newline="\n")
+        return config, constraints
 
     # --- étapes -----------------------------------------------------------------
 
@@ -199,6 +271,9 @@ class Setup:
                 overrides.write_text("\n".join(self.torch_pins(env)) + "\n",
                                      encoding="utf-8", newline="\n")
             extra += ["--overrides", overrides]
+        if self.torch_from:
+            config, pinned = self.local_metadata()
+            extra += ["--config-file", config, "--constraints", pinned]
         self.run(["uv", "pip", "compile", source, *files, "--output-file", target, *extra,
                   "--python-version", PYTHON, "--only-binary", ":all:", "--generate-hashes",
                   "--no-header", "--no-annotate", "--quiet", *self.index],
@@ -372,6 +447,26 @@ class Setup:
                    and file_hash(p, "sha256") == digest
                    for ext, digest in SEPARATION_SHA256.items())
 
+    def speaker_model(self):
+        """Lie ECAPA depuis --models-from, empreintes contrôlées ; rien n'est téléchargé."""
+        target = ROOT / "models" / ECAPA
+        if all((p := target / name).is_file() and file_hash(p, "sha256") == digest
+               for name, digest in ECAPA_SHA256.items()):
+            info("ok", f"modèle vérifié : {rel(target)}")
+            return
+        source = self.models_from / "ecapa" if self.models_from else None
+        if source is None or not source.is_dir():
+            info("absent", f"empreinte vocale ECAPA : l'étape 06 ne marchera pas sans {rel(target)}. "
+                 "Ajoutez --models-from DOSSIER, avec DOSSIER/ecapa")
+            return
+        if missing := [name for name in ECAPA_SHA256 if not (source / name).is_file()]:
+            raise SetupError(f"ECAPA incomplet dans {source} : {', '.join(missing)}")
+        for name, digest in ECAPA_SHA256.items():  # tout contrôler avant de lier quoi que ce soit
+            if file_hash(source / name, "sha256") != digest:
+                raise SetupError(f"empreinte incorrecte : {source / name}. Rien n'a été lié")
+        for name, digest in ECAPA_SHA256.items():
+            self.reuse(source / name, target / name, "sha256", digest)
+
     def read_lock(self):
         path = self.locks / "lock.json"
         return json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
@@ -411,6 +506,7 @@ class Setup:
         info("ok", f"lock écrit : {rel(path)}")
 
     def execute(self):
+        self.refuse_download()
         self.preflight()
         self.applio()
         for env in VENVS:
@@ -420,6 +516,7 @@ class Setup:
             self.packages(env)
         self.applio_config()
         self.models()
+        self.speaker_model()
         self.write_lock()
 
 
@@ -502,6 +599,8 @@ def main():
     ap.add_argument("--essai", action="store_true", help="installer un backend pas encore testé")
     ap.add_argument("--torch-from", action="append", default=[], metavar="VENV",
                     help="reprendre PyTorch d'un environnement existant (répétable)")
+    ap.add_argument("--telecharger-torch", action="store_true",
+                    help="ROCm sans --torch-from : accepter de télécharger PyTorch (plus de 1 Go)")
     ap.add_argument("--models-from", metavar="DOSSIER", help="lier des modèles déjà présents")
     args = ap.parse_args()
     backend = BACKENDS[args.backend] if args.backend else detect()
@@ -514,7 +613,8 @@ def main():
     if not backend.installable:
         print("ESSAI : ce backend n'est pas encore testé.")
     try:
-        Setup(backend, args.dry_run, args.relock, args.torch_from, args.models_from).execute()
+        Setup(backend, args.dry_run, args.relock, args.torch_from, args.models_from,
+              args.telecharger_torch).execute()
     except (SetupError, OSError) as e:
         print(f"\nARRÊT : {e}", file=sys.stderr)
         return 1

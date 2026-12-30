@@ -39,6 +39,22 @@ python scripts/voice.py status sukuna_vo
 - `test/` : `09_train.py` refuse un dataset qui contient une réplique de test ou un
   segment qui la recouvre. Indiquez dans `test/repliques.csv` la scène, le début et la fin
   de chaque réplique : c'est ce qui permet de détecter les recouvrements.
+- **Règle exacte de `09_train.py`** : chaque fichier audio du dataset (`.wav`, `.mp3`, `.flac`,
+  `.ogg`, sous-dossiers compris), quels que soient son dossier et son nom, doit avoir le
+  contenu (SHA-256) d'un segment validé d'un manifeste, sans recouvrement avec une réplique de
+  test. Dans le dossier d'une voix, seul son manifeste compte. Une copie d'un fichier de
+  `test/` est toujours refusée. `--from-scratch` (essai technique) admet les fichiers inconnus,
+  jamais une réplique de test reconnue. Manifeste sans empreinte : relancez
+  `06_segment.py --voice ID`.
+- **`--resume`** : à la préparation, le mode et l'empreinte de chaque fichier sont notés dans
+  `models/applio/NOM/preparation.json` ; à la reprise, cette liste est recontrôlée contre les
+  manifestes et `test/` actuels. La reprise est refusée si la note manque, si le mode
+  (`--from-scratch`) diffère, ou si un fichier préparé n'est plus acceptable : la préparation
+  est alors à refaire. Rien n'est supprimé automatiquement.
+- **Limites connues de la protection de `test/`** :
+  - une scène renommée avant son premier passage dans l'étape 06, puis remplacée par un autre
+    fichier du même nom, perd la protection de sa première version ;
+  - `--resume` fait confiance à `preparation.json` : ne modifiez pas ce fichier à la main.
 - `train`, `compare` et `export` sont prévus, pas encore disponibles.
 
 Le format destiné à AnimeForge est décrit dans `docs/voice_pack.md`.
@@ -52,8 +68,8 @@ Le format destiné à AnimeForge est décrit dans `docs/voice_pack.md`.
 | 02 | Installation | `02_setup.py` | `config/locks/<backend>/` | prêt |
 | 03 | Tests techniques | `03_smoke_test.py` | `reports/smoke_test.json` | prêt |
 | 04 | Extraction et analyse | `voice.py add` | `data/01_extracted/<id>/` | prêt |
-| 05 | Séparation vocale | | `data/02_separated/<id>/` | à venir |
-| 06 | Découpage, locuteur, validation | | `voices/<id>/dataset/` | à venir |
+| 05 | Séparation vocale | `05_separate.py --voice ID` | `data/02_separated/<id>/` | prêt |
+| 06 | Découpage, locuteur, contrôle | `06_segment.py --voice ID` | `voices/<id>/dataset/` | prêt, seuils à calibrer |
 | 09 | Entraînement (Applio) | `09_train.py` | `models/applio/` | prêt, sans préentraînés |
 | 10 | Versions et export | `voice.py train`, `compare`, `export` | `voices/<id>/models/` | à venir |
 
@@ -68,6 +84,9 @@ python scripts/01_inventory.py --voice ID
 python scripts/02_setup.py --dry-run
 python scripts/02_setup.py
 python scripts/03_smoke_test.py
+python scripts/05_separate.py --voice ID
+python scripts/06_segment.py --voice ID --speakers N
+python scripts/06_segment.py --voice ID --scene EMPREINTE --speakers N --target GROUPE
 python scripts/09_train.py --model NOM
 ```
 
@@ -77,8 +96,44 @@ python scripts/09_train.py --model NOM
   GPU passe sur CPU. `--only separation` limite l'exécution à un test.
 - `09_train.py` refuse de démarrer tant que les préentraînés sont absents.
 
+### Protection de la carte
+
+Les scripts lancés seuls n'ont **ni verrou de la carte, ni protection thermique, ni contrôle de la
+limite de 272 W** : ils peuvent tomber pendant un rendu et chauffer la carte sans surveillance.
+
+- Séparation et découpage : `animeforge voice prepare ID`, qui les passe par la file protégée.
+- Autre commande qui calcule : par le lanceur protégé, depuis la racine d'AnimeForge. La commande
+  part de `moteur-voix/` ; `--vram` est la VRAM libre exigée en Go (0 sur processeur) ;
+  `--une-fois` ne relance pas après une coupure thermique.
+
+```
+.venv/bin/python scripts/check-voice-engine.py --vram 24 --une-fois --nom smoke -- python3 scripts/03_smoke_test.py
+.venv/bin/python scripts/check-voice-engine.py --vram 24 --une-fois --nom entrainement -- python3 scripts/09_train.py --model NOM
+```
+
 **Ne lancez pas encore `app.py` dans Applio :** au démarrage, il télécharge tous les
 préentraînés et des exécutables FFmpeg.
+
+## Séparation et découpage (05, 06)
+
+Depuis AnimeForge, `animeforge voice prepare ID` les enchaîne dans la file commune, jamais en
+même temps qu'un rendu (voir `docs/api.md`, section Voix). Les scripts seuls ne prennent pas le
+verrou de la carte.
+
+- `--scene EMPREINTE` (clé de `scenes.json`) limite à une scène ; sans elle, toutes les scènes.
+  `--report FICHIER.json` écrit le résultat. Une scène déjà faite est sautée.
+- 05 calcule sur la carte, 06 sur le processeur.
+- 06 range les segments acceptés dans `voices/<id>/dataset/`, ceux à écouter dans
+  `data/04_speaker/<id>/`, les rejetés dans `data/03_segments/<id>/`.
+- 06 s'arrête avec le code 3 quand il lui manque une réponse :
+  - **`speakers`** : combien de personnes parlent. Il ne le devine pas : relancez avec
+    `--speakers N` ;
+  - **`target`** : faute d'extraits de référence, quel groupe est la personne à apprendre.
+    La question donne le fichier à écouter et les passages de chaque groupe : relancez avec le
+    même `--speakers` et `--target GROUPE`, ou `--target none` si elle n'est pas dans la scène.
+- **Limite** : prouvé le 30/12/2026 sur la carte et par la file, avec un extrait fabriqué et
+  facile. Les seuils de `config/config.yaml` marqués [à calibrer] restent à régler sur un vrai
+  extrait.
 
 ## Environnements
 
@@ -93,25 +148,30 @@ tag et commit d'Applio, empreintes des modèles.
 | Backend | État |
 |---|---|
 | `cuda` (NVIDIA) | testé |
-| `rocm_linux` (AMD, Linux) | non testé, installable avec `--essai` |
+| `rocm_linux` (AMD, Linux) | testé le 30/12/2026 (RX 7900 XTX) |
 | `rocm_windows` (AMD, Windows) | non testé |
 | `directml` (AMD ou Intel, Windows) | non testé |
 | `cpu` | non testé |
 
-`02_setup.py` refuse d'installer un backend non testé. Seul `rocm_linux` peut l'être à la
-demande, avec `--essai` ; il ne sera dit testé qu'après un essai réussi de `03_smoke_test.py`.
+`02_setup.py` refuse d'installer un backend non testé. `--essai` reste accepté : il sert à un
+backend décrit en entier qui attend encore son premier essai réussi de `03_smoke_test.py`.
 
 ### ROCm sous Linux
 
 ```
-python scripts/02_setup.py --essai --torch-from VENV [--torch-from VENV] --models-from DOSSIER
+python scripts/02_setup.py --torch-from VENV [--torch-from VENV] --models-from DOSSIER
 python scripts/03_smoke_test.py
 ```
 
 - PyTorch 2.14.1+rocm7.2, torchvision 0.29.1, torchaudio 2.11.0 ; la demande d'Applio
   (torch 2.11.0) est remplacée à la résolution, son code n'est pas modifié.
 - `--torch-from` reprend PyTorch d'un environnement existant par liens physiques (même
-  disque) ; `--models-from` lie les modèles déjà présents après contrôle des empreintes.
+  disque). Il donne aussi à uv les dépendances de ces paquets, lues dans leurs `METADATA` :
+  le calcul des versions (`--relock` compris) ne télécharge alors ni torch ni triton.
+- Sans `--torch-from`, rien qui puisse télécharger PyTorch ROCm (plus de 1 Go) n'est lancé
+  sans `--telecharger-torch`.
+- `--models-from DOSSIER` lie les modèles déjà présents (`applio/`, `separation/`, `ecapa/`)
+  après contrôle des empreintes. ECAPA (étape 06) n'est que lié, jamais téléchargé.
 - `config/locks/rocm_linux/*.constraints` : versions éprouvées sur une RX 7900 XTX.
 - ONNX Runtime reste sur processeur : les deux tests « ONNX Runtime sur GPU » sont
   affichés « NON TESTABLE » avec leur raison, jamais comptés comme réussis.

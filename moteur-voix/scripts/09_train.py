@@ -22,6 +22,7 @@ from common.runtime import (APPLIO, ROOT, TRAINED_MODELS, VENVS, load_config, mi
                             run_logged, vram_cap)
 
 RVC = APPLIO / "rvc" / "train"
+NOTE = "preparation.json"  # dans le dossier du modèle : mode et empreinte de chaque fichier préparé
 
 
 class TrainError(RuntimeError):
@@ -53,6 +54,26 @@ def train_with_fallback(launch, sizes):
         print(f"\nVRAM insuffisante avec un batch de {size} : nouvel essai à {sizes[i + 1]}.")
     raise TrainError(f"entraînement interrompu (batch {size}, code {r.code}"
                      f"{', mémoire insuffisante' if r.out_of_memory else ''})")
+
+
+def check_resume(voices, exp: Path, from_scratch: bool):
+    """La reprise n'est pas préparée à nouveau : ce qui l'a été est recontrôlé contre les manifestes et test/."""
+    again = (f"La préparation est à refaire : entraînez sous un autre nom (--model), ou retirez vous-même {exp}. "
+             "Rien n'a été supprimé.")
+    try:
+        note = json.loads((exp / NOTE).read_text(encoding="utf-8"))
+        mode, dataset, files = note["from_scratch"], Path(note["dataset"]), note["files"]
+    except (OSError, ValueError, KeyError, TypeError):
+        raise TrainError(f"la liste des fichiers préparés manque ou est illisible ({exp / NOTE}) : impossible de "
+                         f"vérifier qu'aucune réplique de test n'y est. {again}") from None
+    if mode is not from_scratch:
+        how = "avec" if mode else "sans"
+        raise TrainError(f"cette préparation a été faite {how} --from-scratch : reprenez {how} cette option. Pour "
+                         f"changer de mode : {again}")
+    try:
+        voices.refuse_test_data(dataset, from_scratch, prepared=files)
+    except voices.VoiceError as error:
+        raise TrainError(f"{error}. {again}") from None
 
 
 def pretrained_paths(sample_rate):
@@ -97,13 +118,15 @@ def main():
     try:
         if not re.fullmatch(r"[A-Za-z0-9_-]+", args.model):
             raise TrainError("nom de modèle : lettres, chiffres, - et _ uniquement")
-        voices.refuse_test_data(dataset)  # test/ ne sert jamais à l'entraînement
+        checked = voices.refuse_test_data(dataset, args.from_scratch)  # test/ ne sert jamais à l'entraînement
         pretrained = ["", ""] if args.from_scratch else pretrained_paths(sr)
         prepared = (exp / "filelist.txt").exists()
         if exp.exists() and not args.resume:
             raise TrainError(f"{args.model} existe déjà : utilisez --resume ou un autre nom")
         if args.resume and not prepared:
             raise TrainError("rien à reprendre : la préparation n'est pas terminée")
+        if args.resume:
+            check_resume(voices, exp, args.from_scratch)
         if not args.resume:
             TRAINED_MODELS.mkdir(parents=True, exist_ok=True)
             must_succeed("Prétraitement", step("Prétraitement", [
@@ -113,6 +136,8 @@ def main():
             must_succeed("Extraction", step("Extraction", [
                 RVC / "extract" / "extract.py", exp, c["f0_method"], cores, "0", sr,
                 c["embedder"], "None", c["include_mutes"]], logs / "extract.log"))
+            voices.write_text(exp / NOTE, json.dumps(
+                {"from_scratch": args.from_scratch, "dataset": str(dataset), "files": checked}, ensure_ascii=False))
         check = dataset_check.check(dataset, exp, APPLIO, sr, c["cut_preprocess"],
                                     c["chunk_overlap_s"], c["max_speech_loss"],
                                     config["segments"]["vad_threshold"],
