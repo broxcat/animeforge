@@ -82,6 +82,7 @@ journalctl -u animeforge-web -n 50                # derniers messages de l'inter
 | sauvegarder et restaurer | [docs/sauvegarde.md](docs/sauvegarde.md) |
 | gérer les comptes, installer le certificat | [docs/securite.md](docs/securite.md) |
 | connaître les modèles, réglages et licences | [docs/moteurs.md](docs/moteurs.md) |
+| savoir ce qui a été mesuré et ce qui a échoué | [voix](docs/moteurs/voix.md), [images et vidéos](docs/moteurs/video.md) |
 | comprendre la conception | [docs/architecture.md](docs/architecture.md) |
 | appeler l'API | [docs/api.md](docs/api.md) |
 | voir les mesures | [docs/mesures.md](docs/mesures.md) |

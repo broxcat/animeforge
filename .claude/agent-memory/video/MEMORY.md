@@ -1,0 +1,9 @@
+- [AF-15 étape 2, méthode a](af15-etape2-methode-a.md) — ajout de personnages refusé (0/15, puis 1/15 avec rectangle) ; second angle de pièce bon ; bord fondu piégeux
+- [Leçons d'AF-15](af15-references-lecons.md) — découpes automatiques refusées 0/5 ; peindre le repère plutôt que l'écrire ; méthode C dégrade
+- [Images 1080p, AF-32](af32-images-1080p.md) — Anima direct retenu ; essayer sur la carte petite puis grande image ; SeedVR2 efface les détails
+- [Pièges des mesures](epreuves-comfyui-cache.md) — cache de résultats de ComfyUI, verrou gardé 5 min par le service web
+- [Format vidéo choisi](format-video-choisi.md) — 832x480 puis 1080p, pas de 720p, réglage par défaut au choix de Lucas
+- [Réglages de Qwen4](qwen4-reglages.md) — juger en lisant les histoires ; mise au point sur les 5 idées d'essai seulement
+- [Scratchpad partagé](scratchpad-partage.md) — toute l'équipe l'utilise : un sous-dossier à soi pour pytest --basetemp
+- [Seuils thermiques](seuils-thermiques-banc.md) — tous les calculs : 109 °C x3 coupure, 106 °C 30 s pause, reprise après 30 s de suite sous 70 °C
+- Notes sur les voix, dans `../voix/` : [liste](../voix/MEMORY.md)

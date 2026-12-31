@@ -1,0 +1,5 @@
+- [Page Voix, AF-28](af28-page-voix.md) — composants prouvés le 29/12 ; ECAPA sur processeur ; pic de VRAM bref ; reprise d'Applio à vérifier
+- [uv télécharge torch, AF-42](af42-uv-torch-telechargement.md) — calcul de versions = 1 Go reçu ; recette sans réseau qui marche, coupure automatique sur les octets
+- [Étapes 05 et 06, AF-42](af42-etapes-05-06.md) — prouvées sur extrait fabriqué ; seuils à recalibrer sur un vrai anime ; ECAPA à 8 fils
+- [Moteur voix pilotable, AF-43](af43-moteur-voix-pilotable.md) — VRAM constante jusqu'à 45 min ; calibrage à faire sur le vrai extrait de Lucas
+- Notes communes, dans `../video/` : [seuils thermiques](../video/seuils-thermiques-banc.md), [cache de ComfyUI et verrou gardé 5 min](../video/epreuves-comfyui-cache.md), [scratchpad partagé](../video/scratchpad-partage.md)

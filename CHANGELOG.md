@@ -2,6 +2,13 @@
 
 Une entrée par carte Trello, la plus récente en haut. Le détail est dans les commits (`git log --grep AF-09`), les chiffres dans [docs/mesures.md](docs/mesures.md).
 
+## AF-47 · Équipe recentrée sur la voix et la vidéo (31/12/2026)
+
+- Aucun changement dans l'application : seulement l'équipe d'agents et sa documentation.
+- Le rôle « moteurs » est remplacé par **voix** et **video**. Le chef choisit 2 ou 3 rôles par carte, 4 au plus, et attribue seul la carte graphique.
+- Un seul propriétaire par fichier, tenu à jour dans `CLAUDE.md`. qualite juge aussi le résultat produit, pas seulement les tests.
+- Nouveaux documents : [voix](docs/moteurs/voix.md) et [images et vidéos](docs/moteurs/video.md), avec les mesures, les réglages retenus, les échecs et ce qui n'est pas mesuré.
+
 ## AF-43 · Page Voix, lot 1 (31/12/2026)
 
 - Page **Voix**, pour l'administrateur seulement et sans crédit : créer la voix d'un personnage (VO japonais ou VF), déposer des clips, suivre les calculs, répondre aux questions, écouter les doutes, lire les statistiques.

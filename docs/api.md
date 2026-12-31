@@ -1,6 +1,6 @@
 # API de l'interface web
 
-Propriétaire : backend. Ce document décrit ce que le code fait (`src/animeforge/api.py`, `studio.py`, `auth.py`). Il change avant le code, et designer, qualite et moteurs sont prévenus. Le compte, le HTTPS et les essais répétés sont décrits dans [securite.md](securite.md) ; les messages et leurs solutions dans [depannage.md](depannage.md).
+Propriétaire : backend. Ce document décrit ce que le code fait (`src/animeforge/api.py`, `studio.py`, `auth.py`). Il change avant le code, et designer, qualite, voix et video sont prévenus s'ils participent. Le compte, le HTTPS et les essais répétés sont décrits dans [securite.md](securite.md) ; les messages et leurs solutions dans [depannage.md](depannage.md).
 
 ## Règles communes
 

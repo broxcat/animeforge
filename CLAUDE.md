@@ -56,18 +56,24 @@ https://trello.com/b/vvrYqm4N/animeforge : Backlog, Ready, In Progress, In Revie
 
 ## Équipe
 
-`/equipe AF-xx` lance l'équipe sur une carte (`.claude/skills/equipe`). La session principale est le chef : elle ne code pas, et elle seule utilise git et Trello. Chaque fichier a un seul propriétaire :
+`/equipe AF-xx` lance une mission sur une carte (`.claude/skills/equipe`). La session principale est le chef : elle ne code pas, et elle seule utilise git et Trello, et attribue la carte graphique. Cinq rôles : le chef en choisit 2 ou 3 d'après la carte, 4 au plus, et les annonce avant de les lancer. Chaque fichier a un seul propriétaire :
 
 | Rôle | Possède |
 |---|---|
-| designer | `web/`, `docs/design.md`, `docs/utilisation.md`, `docs/captures/` |
-| backend | le reste de `src/animeforge/` et de `tests/`, `moteur-voix/` sauf les étapes 05 et 06, `scripts/install-web.sh`, `pyproject.toml`, `docs/api.md`, `docs/securite.md`, `docs/sauvegarde.md`, `docs/depannage.md` |
-| moteurs | `engines/`, `workflows/`, `comfy.py`, `gpu.py`, `llama.py`, `thermal.py`, `vram.py`, `moteur-voix/scripts/` pour les étapes 05 et 06 (`common/separation.py`, `speakers.py`, `quality.py` compris) et leurs tests ; `scripts/` sauf `install-web.sh` ; `docs/installation.md`, `docs/moteurs.md`, `docs/mesures.md` |
+| voix | `moteur-voix/` en entier ; `engines/voice.py`, `engines/fakevoice.py` ; dans `scripts/` : `calibrate-voice.py`, `calibrage_voix.py`, `check-voice.py`, `check-voice-engine.py` ; les tests du moteur voix sauf `test_voice_queue.py` |
+| video | le reste de `engines/`, `workflows/`, `comfy.py`, `gpu.py`, `llama.py`, `montage.py`, `thermal.py`, `vram.py` ; le reste de `scripts/` sauf `install-web.sh` ; dans `tests/` : `test_anisora.py`, `test_bench.py`, `test_comfy.py`, `test_coupe_debut.py`, `test_download.py`, `test_essai_1080p.py`, `test_etape1.py`, `test_etape2.py`, `test_fake.py`, `test_gpu.py`, `test_keyframes.py`, `test_llama.py`, `test_qwen4.py`, `test_real.py`, `test_references.py`, `test_thermal.py`, `test_vram.py` |
+| backend | le reste de `src/animeforge/` et de `tests/`, `scripts/install-web.sh`, `pyproject.toml`, `docs/api.md`, `docs/securite.md`, `docs/sauvegarde.md`, `docs/depannage.md` |
+| designer | `web/`, `docs/design.md`, `docs/utilisation.md`, `docs/captures/` ; appelé seulement si un écran change |
 | qualite | `tests/e2e/`, `docs/qualite.md` |
-| chef | `CLAUDE.md`, `README.md`, `CHANGELOG.md`, `docs/architecture.md`, `.gitignore`, `.claude/` (chaque agent écrit sa propre mémoire) |
+| chef | `CLAUDE.md`, `README.md`, `CHANGELOG.md`, `docs/architecture.md`, `docs/installation.md`, `docs/moteurs.md`, `docs/moteurs/`, `docs/mesures.md`, `.gitignore`, `.claude/` (chaque agent écrit sa propre mémoire). Les agents proposent le texte des mesures, le chef l'inscrit |
 
-- Carte graphique : seul moteurs y lance des calculs, les autres lui demandent un créneau.
-- Aucun lot n'est commité sans l'accord de qualite. Seul Lucas donne un accord au nom de Lucas.
+- **Tests du moteur voix** : `test_voix_engine.py`, `test_voice_engine.py`, `test_voice_steps.py` (et `voice_steps_worker.py`), `test_voice_take.py`, `test_voice_take_real.py`, `test_fake_voice.py`, `test_calibrate_voice.py`, `test_voice_queue.py`. Relancés à tout changement de `engines/base.py`, `vram.py`, `gpu.py` ou `thermal.py`, et de `montage.py` quand le son est concerné. video annonce ce changement à voix s'il participe.
+- **Fichiers partagés** : la file (`filmqueue.py`, `studio.py`, `voicejobs.py`, `voices.py`) est à backend. Qwen4 et `llama.py` sont à video ; le schéma du storyboard et sa validation (`storyboard.py`) à backend. Si le propriétaire ne participe pas, le chef prête le fichier à un seul agent, l'annonce, et le reprend à la fin.
+- **Carte graphique** : un seul agent à la fois, désigné par le chef. Il la rend, VRAM vérifiée, avant que le chef l'attribue à un autre.
+- **Vrai site** : ni redémarrage, ni installation, ni essai sur les vraies bases sans l'accord de Lucas. Vaut pour le chef et les cinq rôles. Un redémarrage charge le code du dossier de travail et lance les migrations.
+- **Disque** : sous 10 Go libres, STOP. Ne jamais copier `moteur-voix/` ni un environnement. Les tests effacent leurs dossiers.
+- Étapes qui se suivent : session simple ou sous-agents. Vraie équipe seulement si des agents travaillent en parallèle.
+- Aucun lot n'est commité sans l'accord de qualite, qui juge aussi le résultat produit et ne valide jamais son propre travail. Seul Lucas donne un accord au nom de Lucas.
 - Kling sert de référence d'usage (AF-27) : parcours, organisation, densité. Les interdits des Règles restent valables.
 - Aucun secret dans `.claude/`, mémoires des agents comprises.
 

@@ -1,6 +1,6 @@
 # Moteurs et modèles
 
-Ce qui calcule dans AnimeForge, avec quelle version, quels réglages et quelle licence. Chiffres détaillés : [mesures](mesures.md). Assemblage : [architecture](architecture.md).
+Ce qui calcule dans AnimeForge, avec quelle version, quels réglages et quelle licence. Chiffres détaillés : [mesures](mesures.md). Assemblage : [architecture](architecture.md). Faits, réglages et échecs à connaître avant de travailler : [voix](moteurs/voix.md), [images et vidéos](moteurs/video.md).
 
 ## État au 31/12/2026
 

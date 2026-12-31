@@ -15,7 +15,7 @@ export ANIMEFORGE_PROJECTS=$E/projets ANIMEFORGE_GPU_LOCK=$E/gpu.lock ANIMEFORGE
 ```
 
 - L'interface doit être compilée avant l'essai : `web/` vers `src/animeforge/static/`.
-- Un essai avec les vrais modèles demande un créneau à moteurs.
+- Un essai avec les vrais modèles se fait seulement quand le chef a attribué la carte graphique.
 - Navigateur : Playwright 1.66.1 (dépendance de test, `.[dev]`) avec le Chromium 1260 de `~/.cache/ms-playwright/`. Les deux vont ensemble : ne pas changer l'un sans l'autre. Sur une autre machine : `.venv/bin/playwright install chromium`.
 
 ### Outils prêts à l'emploi (`tests/e2e/`)
@@ -228,7 +228,9 @@ ls tests/test_*.py | xargs -P 6 -I{} sh -c 'n=$(basename {} .py); nice .venv/bin
 - [ ] Images notées à l'aveugle : grille figée avant la première image, tous les essais remis sous un nom tiré au hasard, notes et empreinte données avant la correspondance. Compter à part les images choisies par le code, les essais acceptés et ses erreurs de choix.
 - [ ] Temps, pic de VRAM et mémoire débordée mesurés et notés dans `docs/mesures.md`.
 - [ ] Même graine, même fichier. Calculer une autre image entre les deux : sinon ComfyUI rend son résultat gardé, en moins d'une seconde, et rien n'est prouvé.
-- [ ] Résultats regardés : visage, mains, couleurs, scintillement, son.
+- [ ] Résultats regardés : visage, mains, couleurs, scintillement. Vidéo ou image modifiée : comparaison côte à côte avec la source ou l'ancien réglage.
+- [ ] Son : mesures refaites par qualite, puis extraits sous un nom tiré au hasard, pour une écoute en aveugle par Lucas. Un agent n'écoute pas : sans cette écoute, écrire « non écouté ».
+- [ ] `engines/base.py`, `thermal.py`, `vram.py` ou `gpu.py` changé, ou `montage.py` pour le son : tests du moteur voix relancés (liste dans `CLAUDE.md`).
 - [ ] VRAM rendue après déchargement.
 - [ ] Script de mesure : avec de faux capteurs au-dessus de la limite de puissance exigée, chaque point d'entrée refuse de calculer, y compris le script lancé directement, et si la limite change pendant l'attente de la file du site.
 - [ ] Image produite par un collage : regarder à l'œil visage, bras, mains et contours. Un contrôle par le code (teint, pièce gardée) accepte un visage troué.
@@ -240,7 +242,7 @@ ls tests/test_*.py | xargs -P 6 -I{} sh -c 'n=$(basename {} .py); nice .venv/bin
 
 ## 9. Films (AF-10)
 
-Une case par exigence de Lucas. « Simulé » : moteurs et carte simulés, preuve rejouable. « Carte » : à voir aussi avec les vrais moteurs, dans un créneau de moteurs ; une réussite simulée ne la coche pas.
+Une case par exigence de Lucas. « Simulé » : moteurs et carte simulés, preuve rejouable. « Carte » : à voir aussi avec les vrais moteurs, la carte graphique attribuée par le chef ; une réussite simulée ne la coche pas.
 
 | | Exigence | Preuve attendue |
 |---|---|---|
@@ -299,7 +301,7 @@ Essais : `test_voix_depot.py`, `test_voix_isolation.py`, `test_voix_ecran.py` (o
 - [ ] Gros fichier, sauté par défaut (2,2 Go de disque, rendus à la fin) ; à lancer une fois par lot : `ANIMEFORGE_E2E=1 ANIMEFORGE_E2E_GROS=1 .venv/bin/pytest -s -p no:cacheprovider --basetemp=DOSSIER tests/e2e/test_voix_ecran.py -k gros_fichier`. Mémoire du serveur et du navigateur affichée, site vif.
 - [ ] Retour arrière, `ANIMEFORGE_E2E_ANCIEN=DOSSIER/src` (code de la version d'avant) : nouvelle, ancienne, nouvelle, sans boucle dans la file.
 - [ ] Fautes volontaires, `mutations_voix.py DOSSIER_JETABLE --src COPIE/src` : les dix-sept trouvées, témoin vert. Environ 1 min.
-- [ ] Vrai moteur, avec un créneau de moteurs : deux clips par la page, annulation pendant une vraie séparation, processus mort et VRAM rendue.
+- [ ] Vrai moteur, la carte graphique attribuée par le chef : deux clips par la page, annulation pendant une vraie séparation, processus mort et VRAM rendue.
 
 Dans l'instance : `DOSSIER_JETABLE/libre` (octets libres annoncés), `lent` (disque lent), `ANIMEFORGE_E2E_RESERVE` (réserve en octets), `tue` avec `morceau`, `controle`, `controle-fini`, `menage`, `menage-fini` ou une étape. Tout essai se fait sur une copie figée de `src/` (`PYTHONPATH=COPIE/src`) : un fichier modifié pendant la série donne de faux échecs.
 
