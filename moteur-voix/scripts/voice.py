@@ -5,15 +5,23 @@ Usage :
   python scripts/voice.py new sukuna_vo --lang jpn [--character "Sukuna"]
   python scripts/voice.py add sukuna_vo [--track "scene.mkv=1"] [--assume-lang]
   python scripts/voice.py status sukuna_vo
+
+La page Voix d'AnimeForge lance, avec un rapport au format de common/step.py :
+  python scripts/voice.py take ID --lang L --character NOM --source CHEMIN --digest SHA [--track N] --report F
+  python scripts/voice.py drop ID --digest SHA --report F        (« forget » est accepté aussi)
 """
 from __future__ import annotations
 
 import argparse
 import datetime as dt
+import glob
 import os
+import re
+import shutil
 import statistics
 import subprocess
 import sys
+import traceback
 from collections import defaultdict
 from pathlib import Path
 
@@ -37,7 +45,10 @@ def rel(path):
 
 
 def cmd_new(args):
-    from common.voices import Voice
+    from common.voices import Voice, VoiceError
+    if re.fullmatch(r"v[0-9a-f]{12}", args.id):
+        raise VoiceError("cet identifiant a la forme réservée aux voix créées dans la page : choisis-en un autre, "
+                         "par exemple sukuna_vo")
     character = args.character or args.id.rsplit("_", 1)[0].replace("_", " ").title()
     voice = Voice.create(args.id, args.lang, character)
     print(f"Voix créée : {rel(voice.path)} ({character}, {args.lang}, usage: private)")
@@ -158,6 +169,121 @@ def cmd_add(args):
     return 1 if errors else 0
 
 
+def take(args) -> dict:
+    """Range un clip déposé dans scenes/ et l'analyse, lui seul. Rejouable : un clip déjà analysé est fini."""
+    from common import media
+    from common.runtime import load_config
+    from common.step import Question
+    from common.voices import Voice, VoiceError, file_sha256
+    voice, config = Voice(args.id), load_config()
+    if not (voice.path / "voice.yaml").exists():
+        Voice.create(args.id, args.lang, args.character)
+    voice = Voice.open(args.id)
+    if voice.info["langue"] != args.lang:
+        raise VoiceError(f"{voice.id} est une voix « {voice.info['langue']} », pas « {args.lang} »")
+    registry = voice.registry()
+    entry = registry.get(args.digest)
+    if entry and entry.get("state") == "analysée":
+        return {"skipped": True, "file": entry["file"], "duration_s": entry.get("duration_s"),
+                "speech_s": entry.get("speech_s")}
+    scenes = voice.path / "scenes"
+    target = scenes / args.source.name
+    source = args.source if args.source.is_file() else target  # déjà déplacé par un essai coupé
+    if not source.is_file():
+        raise VoiceError("le fichier déposé a disparu : supprime ce clip, puis dépose-le à nouveau")
+    if file_sha256(source) != args.digest:
+        raise VoiceError("le fichier a changé depuis son dépôt : supprime ce clip, puis dépose-le à nouveau")
+    if args.digest in voice.test_hashes():
+        raise VoiceError("ce fichier est une réplique de test : il ne peut pas servir à la voix")
+    # Inscrit avant d'être déplacé : la vidéo se retrouve toujours, même après une coupure ou un échec.
+    scenes.mkdir(exist_ok=True)
+    st = source.stat()
+    registry[args.digest] = {"file": target.name, "size": st.st_size, "mtime_ns": st.st_mtime_ns,
+                             "missing": False, "state": "reçue"}
+    voice.save_registry(registry)
+    if source != target:
+        source.replace(target)
+    try:
+        entry = process(voice, args.digest, target, target.name, args.track, argparse.Namespace(assume_lang=False),
+                        config)
+        if entry["state"] == "à préciser":
+            tracks = media.inspect(target, scenes)["audio"]
+    except (RuntimeError, ValueError, OSError, subprocess.SubprocessError) as error:
+        if isinstance(error, VoiceError):
+            raise
+        raise VoiceError(f"le son de ce clip n'a pas pu être lu ({str(error)[-200:]}). Réexporte-le, puis dépose-le "
+                         "à nouveau, ou relance si la place manquait") from error
+    registry[args.digest] = entry
+    voice.save_registry(registry)
+    if entry["state"] == "à préciser":
+        raise Question("track", f"Quelle piste audio contient la voix ? ({entry['question'].split(' (')[0]})",
+                       [{"id": str(t["audio_index"]), "language": t["language"], "codec": t["codec"],
+                         "channel_layout": t["channel_layout"] or str(t["channels"]), "title": t["title"] or ""}
+                        for t in tracks])
+    return {"skipped": False, "file": entry["file"], "duration_s": entry["duration_s"],
+            "speech_s": entry["speech_s"], "tracks": entry["tracks"]}
+
+
+def drop(args) -> dict:
+    """Retire tout ce qui vient d'une scène, sans la vidéo (le site l'efface). Rejouable : le registre part en
+    dernier, et une voix ou une scène inconnue n'est pas une erreur."""
+    from common import review
+    from common.runtime import load_config
+    from common.speakers import OURS, places, save_manifest
+    from common.voices import Voice
+    voice, config = Voice(args.id), load_config()
+    if not (voice.path / "voice.yaml").exists():
+        return {}
+    voice = Voice.open(args.id)
+    registry = voice.registry()
+    entry = registry.get(args.digest)
+    rows = voice.segments()
+    others = [row for row in rows if row.get("scene_id") != args.digest]
+    if len(others) != len(rows):
+        save_manifest(voice, others)
+    # Par leur nom, qui porte l'empreinte : retrouvés même si une coupure a suivi l'écriture du manifeste.
+    for folder in places(voice, config).values():
+        for path in folder.glob(f"{args.digest[:8]}_*.wav"):
+            if OURS.fullmatch(path.name):
+                path.unlink()
+    if entry:
+        extracted = (entry.get("extracted") or {}).get("mix")
+        base = Path(extracted).stem if extracted else f"{Path(entry['file']).stem}-{args.digest[:8]}"
+        for step in ("extracted", "separated", "speaker"):
+            folder = ROOT / config["paths"][step] / voice.id
+            shutil.rmtree(folder / f".encours-{base}", ignore_errors=True)
+            for path in folder.glob(glob.escape(base) + ".*"):
+                if path.is_file() or path.is_symlink():
+                    path.unlink()
+        del registry[args.digest]
+        voice.save_registry(registry)
+    found = review.apply(voice, {}, config)  # références de la scène retirées, scènes à redemander
+    return {key: found[key] for key in ("references", "recheck", "warnings")}
+
+
+def cmd_reported(args):
+    """Une sous-commande de la page : rapport et codes de common/step.py, quoi qu'il arrive."""
+    from common import step
+    from common.voices import VoiceError
+    report = {"status": "error", "voice": args.id, "scene": args.digest, "question": None, "error": None, "result": {}}
+    code = step.FAILED
+    try:
+        report.update(result=args.work(args), status="ok")
+        code = step.OK
+    except step.Question as asked:
+        report.update(status="question", question=asked.content)
+        print(f"QUESTION : {asked}", flush=True)
+        code = step.ASK
+    except Exception as error:  # tout échec doit laisser une cause lisible
+        if not isinstance(error, VoiceError):
+            traceback.print_exc()
+        report["error"] = str(error) or type(error).__name__
+        print(f"ARRÊT : {report['error']}", flush=True)
+    if args.report:
+        step.write_json(args.report, report)
+    return code
+
+
 def distribution(title, minutes, targets):
     print(f"\n{title}")
     for name in [*targets, *(k for k in minutes if k not in targets)]:
@@ -263,6 +389,20 @@ def main():
     p = sub.add_parser("status", help="état du dataset et manques")
     p.add_argument("id")
     p.set_defaults(run=cmd_status)
+    p = sub.add_parser("take", help="(page Voix) ranger et analyser un clip déposé")
+    p.add_argument("id")
+    p.add_argument("--lang", required=True, choices=sorted(load_config()["audio"]["languages"]))
+    p.add_argument("--character", required=True)
+    p.add_argument("--source", required=True, type=Path)
+    p.add_argument("--digest", required=True)
+    p.add_argument("--track", type=int)
+    p.add_argument("--report", type=Path)
+    p.set_defaults(run=cmd_reported, work=take)
+    p = sub.add_parser("drop", aliases=["forget"], help="(page Voix) retirer les données d'un clip supprimé")
+    p.add_argument("id")
+    p.add_argument("--digest", required=True)
+    p.add_argument("--report", type=Path)
+    p.set_defaults(run=cmd_reported, work=drop)
     for name, text in PLANNED.items():
         p = sub.add_parser(name, help=f"(prévu) {text}")
         p.add_argument("rest", nargs="*")

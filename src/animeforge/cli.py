@@ -471,7 +471,10 @@ def serve_web(settings: Settings, args) -> int:
         print(f"Aucun certificat utilisable : le service ne démarre pas. Lance : {COMMAND} cert create",
               file=sys.stderr)
         return NOT_READY
-    engines = fake_engines(scenario=Scenario(seconds=args.simulate_seconds)) if args.simulate else None
+    # La page range les clips dans le dossier des voix : les moteurs simulés doivent y travailler aussi. Celui du
+    # vrai moteur est refusé par eux.
+    engines = fake_engines(scenario=Scenario(seconds=args.simulate_seconds),
+                           voice_dir=settings.voice_dir) if args.simulate else None
     app = create_app(settings, engines, accounts, certificates=certificates)
     try:
         asyncio.run(server.run(app, certificates, args.host, args.https_port, args.http_port, settings.names))

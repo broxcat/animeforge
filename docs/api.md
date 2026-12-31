@@ -21,7 +21,7 @@ Contrôles faits avant toute route :
 |---|---|
 | 403 | adresse hors du réseau local, requête sans HTTPS, `Origin` absent (hors GET et HEAD) ou différent de `https://<Host>` |
 | 421 | `Host` autre que `192.168.0.128` ou `animeforge.local` avec le port HTTPS |
-| 411, 413 | hors GET et HEAD : taille inconnue (`Transfer-Encoding`), ou trop grande : 64 Ko, 20 Mo pour un import |
+| 411, 413 | hors GET et HEAD : taille inconnue (`Transfer-Encoding`), ou trop grande : 64 Ko, 20 Mo pour un import, 8 Mo pour un morceau de clip (AF-43) |
 | 401 | pas de session valable, sur toute adresse sous `/api` sauf `POST /api/session` |
 | 403 | session valable, mais le mot de passe est provisoire, ou le compte n'est pas administrateur (voir « Rôles ») |
 
@@ -477,11 +477,11 @@ Une seule file pour les films et les images de la page Générer, pour le site e
 
 ## Voix (AF-42)
 
-**Aucune route nouvelle, aucune interface** : les voix se préparent au terminal et passent par la [file commune](#file-commune).
+Les voix passent par la [file commune](#file-commune). AF-42 les préparait au terminal seulement ; la page Voix et ses routes sont décrites dans [Voix (AF-43)](#voix-af-43).
 
 ### Dans la file
 
-- `GET /api/queue` et l'événement `queue` (administrateur seul, comme le reste de la file) : une entrée `{id, kind: "voice", film: null, batch: null, name: "Voix ID", running, paused: false, estimate: 0, starts_in, mine: true}`, une par voix qui a quelque chose à calculer. `estimate` vaut 0 : aucune durée n'a été mesurée par scène. `holding` ne désigne jamais une voix. `PUT /api/queue/order` la déplace comme les autres ; `PATCH` (pause, reprise) vaut aussi pour elle. Aucune route ne l'annule : `animeforge voice cancel ID`.
+- `GET /api/queue` et l'événement `queue` (administrateur seul, comme le reste de la file) : une entrée `{id, kind: "voice", film: null, batch: null, name: "Voix ID", running, paused: false, estimate: 0, starts_in, mine: true}`, une par voix qui a quelque chose à calculer. `estimate` vaut 0 : aucune durée n'a été mesurée par scène. `holding` ne désigne jamais une voix. `PUT /api/queue/order` la déplace comme les autres ; `PATCH` (pause, reprise) vaut aussi pour elle. Pour l'annuler : [`POST /api/voices/{id}/cancel`](#routes-des-voix) ou `animeforge voice cancel ID`.
 - Une étape tient le verrou de la carte, découpage sur processeur compris : **jamais une voix pendant un rendu**. Toutes les séparations d'une voix, puis ses découpages ; le découpage d'une scène attend sa séparation.
 - Une question sort la demande de la file sans retenir les autres ; la réponse l'y remet, à la fin.
 - Arrêt du service, carte prise, panne générale : mêmes règles que les films. Une étape faite n'est jamais redemandée, et les scripts sautent ce qui est déjà écrit. Une scène en échec n'arrête pas les autres. Après une coupure thermique, la file s'arrête : rien n'est relancé sans ton accord.
@@ -505,6 +505,217 @@ Une seule file pour les films et les images de la page Générer, pour le site e
 - Service en marche : la commande dépose la demande et suit son avancement. Service d'une version qui ne connaît pas les voix : elle le dit et s'arrête ; la demande attend la réinstallation. Service arrêté : le terminal calcule lui-même.
 - `--simulate` (`prepare`, `answer`, `run`) : moteurs simulés, refusé quand le service tourne.
 - `ANIMEFORGE_VOICE_DIR` change le dossier du moteur voix (par défaut `moteur-voix/` du dépôt).
+
+## Voix (AF-43)
+
+La page Voix pilote le moteur d'AF-42. **Réservée à l'administrateur** : tout autre compte reçoit 403 « Cette page est réservée à l'administrateur. ». Aucun crédit n'est débité. **Usage privé** : aucune route de partage, ni de téléchargement d'une voix, d'un jeu de données ou d'un modèle.
+
+### À qui est une voix
+
+Chaque voix a un propriétaire. Toute route filtre par lui : la voix, le clip ou le passage d'un autre compte répond **exactement** comme un inconnu (404), administrateur compris. Les voix n'apparaissent pas dans l'« espace » d'un autre compte. Une voix créée au terminal (`voice.py new`) n'est à aucun compte : elle n'est pas listée, sa seule route est `cancel`.
+
+### Identifiants
+
+| Identifiant | Forme |
+|---|---|
+| voix `{id}` | `^[a-z0-9]+(_[a-z0-9]+)*$`, 100 caractères au plus. La page en crée de la forme `v3fa9c01b22de` ; une voix du terminal peut contenir `_` |
+| clip `{clip}`, question | `^[0-9a-z-]{1,40}$` |
+| passage `{passage}` | `^[0-9a-f]{8}_[0-9]{9}_[0-9]{9}$` |
+
+Aucune réponse ne contient de chemin.
+
+### Objets
+
+**Voix**
+
+```json
+{"id": "v3fa9c01b22de", "name": "Sukuna", "lang": "jpn", "usage": "usage privé",
+ "created": 1798700000.0, "updated": 1798700300.0, "busy": true,
+ "clips": {"total": 4, "uploading": 0, "waiting": 1, "running": 1, "question": 1, "done": 1, "failed": 0, "cancelled": 0},
+ "clean_minutes": 3.2, "target_minutes": 15, "doubts": 12,
+ "references": {"count": 2, "needed": 5, "missing": 3}}
+```
+
+`lang` : `jpn` ou `fra`. `busy` : un calcul de cette voix attend ou tourne (bouton « Annuler »). `references` : passages de référence appris ; tant que `missing` n'est pas 0, la personne n'est pas reconnue seule et chaque clip demande « c'est lui ».
+
+**Clip**
+
+```json
+{"id": "a1b2c3d4e5f6", "name": "episode 12.mkv", "size": 734003200, "received": 734003200,
+ "created": 1798700000.0, "duration_s": 1420.5,
+ "state": "question", "step": "speakers", "error": null,
+ "speakers": null, "track": null, "recognized": null,
+ "result": null, "question": {"...": "voir Question"},
+ "actions": ["delete"]}
+```
+
+- `name` : nom du fichier d'origine, pour l'affichage seulement.
+- `duration_s` : `null` tant que le dépôt n'est pas terminé.
+- `speakers` : nombre de personnes, donné au dépôt ou en réponse ; `null` s'il est inconnu. `track` : piste audio choisie en réponse (chaîne, comme `value`), ou `null`.
+- `recognized` : `"user"` (tu as dit qui c'est), `"auto"` (reconnu seul) ou `null`.
+- `result` (clip `done`) : `{"accepted": 41, "doubts": 12, "rejected": 7, "warnings": ["phrase"]}`, comptes de la fin du découpage.
+- `actions` : ce que la page peut proposer, parmi `complete`, `retry`, `redo`, `delete`.
+
+| `state` | `step` | Sens | `actions` |
+|---|---|---|---|
+| `uploading` | `upload` | dépôt en cours, `received` < `size` | `delete` |
+| `uploading` | `upload` | tout reçu (`received` = `size`), pas encore vérifié | `complete`, `delete` |
+| `waiting` | `analysis`, `separation`, `speakers` | dans la file (ou file en pause, carte prise : voir l'événement `queue`) | aucune |
+| `running` | idem | en cours de calcul | aucune |
+| `question` | `analysis` (piste), `speakers` (nombre, personne) | attend ta réponse, sans retenir les autres clips | `delete` |
+| `done` | `null` | fini | `redo` |
+| `failed` | l'étape en échec | `error` dit pourquoi ; les autres clips continuent | `retry`, `delete` |
+| `cancelled` | `null` | calculs annulés ; les fichiers faits restent | `retry`, `delete` |
+
+La vidéo déposée est effacée du serveur dès que son audio est extrait et enregistré (fin de `analysis`), jamais avant. Aucune image n'en est extraite.
+
+**Question**
+
+```json
+{"id": "17-1798700300", "kind": "target", "text": "Quel groupe est la personne à apprendre ? ...",
+ "max": null,
+ "choices": [{"value": "1-3fa9c0", "passages": 14, "speech_s": 61.4,
+              "examples": [{"n": 0, "duration_s": 4.2}, {"n": 1, "duration_s": 6.0}]}],
+ "examples": []}
+```
+
+| `kind` | `choices` | `examples` (de la question) | Réponse attendue |
+|---|---|---|---|
+| `track` | une par piste : `{value: "0", language: "jpn", codec: "aac", channel_layout: "stereo", title: "", examples}` | vide | `{"track": value}` |
+| `speakers` | vide | jusqu'à 8 extraits du clip | `{"speakers": N}`, de 1 à `max`. Jamais deviné |
+| `target` | une par personne : `{value: "1-3fa9c0", passages, speech_s, examples}` | vide | `{"target": value}` (« C'est lui ») ou `{"target": "none"}` (« Personne de ce clip »), toujours accepté |
+
+Un extrait est `{n, duration_s}` et s'écoute par la route `audio` du clip.
+
+**Passage** (un morceau découpé de 3 à 10 s)
+
+```json
+{"id": "9f86d081_000012340_000018900", "clip": "a1b2c3d4e5f6", "start_s": 12.34, "end_s": 18.9,
+ "duration_s": 6.56, "validated": null, "by": "auto", "emotion": null,
+ "reason": "ressemblance moyenne (0.52)", "similarity": 0.52, "pitch_hz": 182.0, "applied": true}
+```
+
+- `validated` : `true` retenu, `false` rejeté, `null` douteux (à écouter).
+- `by` : `auto` (la machine) ou `manual` (toi).
+- `emotion` : un nom de `emotions` ou `null` (« non précisée »).
+- `applied` : `false` tant que ta réponse, déjà enregistrée et comptée, n'est pas encore écrite dans le jeu de données. « Comptée » : les compteurs et les statistiques la prennent en compte dès la réponse, même file en pause. Une émotion donnée seule à un passage douteux le laisse douteux : il n'entre dans les émotions qu'une fois retenu (`validated: true`).
+- `clip` : `null` pour un passage d'un extrait ajouté au terminal.
+- Les répliques réservées au test ne sont jamais listées ; elles sont comptées dans les statistiques.
+
+**Statistiques**
+
+```json
+{"clean_minutes": 3.2, "target_minutes": 15,
+ "passages": {"kept": 41, "doubt": 12, "rejected": 7, "held_for_test": 0},
+ "emotions": [{"name": "neutre", "minutes": 1.1, "target": 5}, {"name": "colère", "minutes": 0, "target": 2},
+              {"name": "non précisée", "minutes": 2.1, "target": null}],
+ "pitches": [{"name": "grave", "minutes": 0.4}, {"name": "moyenne", "minutes": 2.8},
+             {"name": "non mesurée", "minutes": 0}],
+ "discarded": {"rejected_minutes": 0.6, "too_short_minutes": 0.3},
+ "references": {"count": 2, "needed": 5, "missing": 3},
+ "advice": "Écoute les 12 passages douteux : ils peuvent ajouter 1,2 min."}
+```
+
+Seuls les passages retenus comptent dans `clean_minutes`, `emotions` et `pitches`. Les noms et objectifs viennent de la configuration du moteur voix. `advice` est une seule phrase, la première qui s'applique : aucun clip ; question en attente ; passages douteux ; références manquantes ; minutes manquantes ; émotion la plus en retard ; objectifs atteints.
+
+### Routes des voix
+
+| Méthode et adresse | Demande | Réponse |
+|---|---|---|
+| `GET /api/voices` | | 200 `{usage, voices, emotions, limits, disk}` |
+| `POST /api/voices` | `{name, lang}` | 201 voix |
+| `GET /api/voices/{id}` | | 200 voix, où `clips` est ici la liste des clips (du plus ancien au plus récent) au lieu des comptes |
+| `PATCH /api/voices/{id}` | `{name}` | 200 voix |
+| `DELETE /api/voices/{id}` | | 200 `{ok}` ; efface ses clips, passages et références. La page demande confirmation |
+| `POST /api/voices/{id}/cancel` | | 200 `{ok}` |
+| `POST /api/voices/{id}/clips` | `{name, size, head, speakers?}` | 201 clip (nouveau dépôt) ou 200 clip (dépôt à reprendre), plus `chunk_bytes` |
+| `PUT /api/voices/{id}/clips/{clip}/chunk?offset=N` | octets bruts | 200 `{received, size}` |
+| `POST /api/voices/{id}/clips/{clip}/complete` | | 200 clip, `state: "waiting"` |
+| `POST /api/voices/{id}/clips/{clip}/answer` | `{question, track}` ou `{question, speakers}` ou `{question, target}` | 200 clip |
+| `POST /api/voices/{id}/clips/{clip}/retry` | | 200 clip |
+| `POST /api/voices/{id}/clips/{clip}/redo` | | 200 voix, plus `clips` |
+| `DELETE /api/voices/{id}/clips/{clip}` | | 200 `{ok}` |
+| `GET /api/voices/{id}/clips/{clip}/audio?example=N` | `choice=VALEUR` pour un extrait d'un choix | 200 `audio/wav` |
+| `GET /api/voices/{id}/passages` | `state=doubt` (défaut), `kept` ou `rejected` ; `limit` (1 à 200, 50) ; `after` | 200 `{items, next, total}` |
+| `PATCH /api/voices/{id}/passages/{passage}` | `{validated?: bool, emotion?: nom ou null}`, au moins un des deux | 200 passage |
+| `GET /api/voices/{id}/passages/{passage}/audio` | | 200 `audio/wav` |
+| `GET /api/voices/{id}/statistics` | | 200 statistiques |
+
+- `GET /api/voices` : `voices` du plus récent au plus ancien ; `emotions` : noms proposés ; `limits` : `{file_bytes: 8000000000, clip_seconds: 2700, chunk_bytes: 8000000, extensions: [".mp4", ".mkv", ".mov"]}` ; `disk` : `{free_bytes, reserve_bytes: 10000000000, available_bytes}`, où `available_bytes` = libre moins la réserve moins ce qui reste à recevoir des dépôts ouverts, au moins 0.
+- `name` d'une voix : 1 à 60 caractères après retrait des espaces autour. Le couple nom et langue est unique par compte. La langue ne change pas.
+
+### Dépôt d'un clip
+
+1. La page calcule `head` : SHA-256, en 64 caractères hexadécimaux minuscules, des octets du **premier Mo suivis de ceux du dernier Mo** (1 Mo = 1 048 576 octets ; fichier plus petit : tout le fichier à chaque fois, donc deux fois).
+2. `POST .../clips` avec `name` (1 à 200 caractères), `size` en octets, `head`, et `speakers` (1 à 20) si tu le connais. S'il y a un dépôt ouvert de même `size` et `head` dans la voix, le serveur le rend (200) au lieu d'en ouvrir un autre : **c'est la reprise**, après coupure, redémarrage ou rechargement.
+3. Envoyer des morceaux de `chunk_bytes` au plus, un à la fois, à partir de `received`, avec `offset` = position du premier octet. Un morceau n'est écrit que reçu en entier. La taille du fichier sur le disque fait foi.
+4. `offset` différent de la taille reçue : **409** `{detail, received}` ; repartir de `received`.
+5. Quand `received` = `size` : `POST .../complete`. Le serveur vérifie `head`, calcule le SHA-256 entier et contrôle le contenu (Matroska ou MOV réel, au moins une piste audio, durée connue de 45 min au plus). Peut prendre une minute. Rejouable : un clip déjà vérifié rend 200.
+
+**Refus au `complete`** : le dépôt est supprimé avec son fichier (il faudrait le refaire de toute façon).
+
+### Disque
+
+10 Go restent toujours libres sur le disque du moteur voix. Vérifié à l'ouverture (libre, moins ce qui reste à recevoir des autres dépôts ouverts, comparé à la taille), à chaque morceau, puis avant chaque étape (environ 1 Mo par seconde de clip). Refus au dépôt : **507** `{detail, free_bytes, needed_bytes, reserve_bytes}` ; le dépôt ouvert est gardé, à reprendre après avoir libéré de la place. Étape sans place : le clip passe `failed` avec la phrase, à relancer ; la file des films continue.
+
+### Actions
+
+- **Répondre** : `question` = `question.id`. Une question remplacée ou déjà répondue rend 409 : relire le clip. La demande retourne dans la file, à la fin.
+- **Relancer** (`retry`, clip `failed` ou `cancelled`) : reprend à la première étape non faite. Rien de fini n'est recalculé.
+- **Refaire** (`redo`, clip `done`) : oublie la personne choisie pour ce clip et les références qui en viennent, puis recalcule aussi les clips reconnus seuls après lui. Tes réponses sur les passages sont gardées.
+- **Supprimer un clip** (`uploading`, `question`, `failed`, `cancelled`) : efface son fichier et ce qui en a été tiré.
+- **Annuler** (`cancel`) : même effet que `animeforge voice cancel ID`, calcul en cours compris. Les clips non finis passent `cancelled`. Tes réponses sur les passages restent enregistrées et seront écrites quand même. Sans rien à annuler : 200 aussi.
+- **Supprimer juste après avoir annulé** : la réponse est 200 et la voix ou le clip disparaît aussitôt de l'API ; si l'étape annulée n'est pas encore arrêtée, les fichiers sont effacés à sa fin (ou au redémarrage du service).
+- **Passage** : `validated` accepte `true` ou `false` (pas de retour à « douteux ») ; `emotion` se change aussi sur un passage retenu, `null` l'efface. La réponse est enregistrée aussitôt, puis écrite dans le jeu de données par une étape de la file.
+
+### Erreurs
+
+Sur toutes ces routes : 401, 403 et 507 comme partout ; 404 « Cette voix n'existe plus. Reviens à la liste des voix. », « Ce clip n'existe plus. Recharge la voix. » ou « Ce passage n'existe plus. Recharge la liste. » ; 422 avec une liste si un champ a un mauvais type.
+
+| Route | Code | Phrase (`detail`) |
+|---|---|---|
+| créer, renommer | 422 | « Donne un nom à la voix, de 60 caractères au plus. » |
+| créer | 422 | « Choisis la langue : japonais ou français. » |
+| créer, renommer | 409 | « Une voix porte déjà ce nom dans cette langue. Choisis un autre nom. » |
+| supprimer la voix | 409 | « Un calcul de cette voix est en cours. Annule-le, puis réessaie. » |
+| ouvrir un dépôt | 415 | « Format refusé. Dépose un fichier .mp4, .mkv ou .mov. » |
+| ouvrir un dépôt | 413 | « Ce fichier dépasse 8 Go. Découpe-le, puis dépose les morceaux. » |
+| ouvrir un dépôt | 422 | « Ce fichier est vide ou mal décrit. Choisis-le à nouveau. » ; « Indique de 1 à 20 personnes, ou laisse vide. » |
+| ouvrir un dépôt | 409 | « Ce fichier est déjà dans la voix. » |
+| ouvrir, morceau | 507 | « Pas assez de place : il faut X, il n'en reste que Y d'utilisables, car 10 Go libres sont toujours gardés (X et Y en Mo sous 1 Go). Supprime une voix ou un dépôt inachevé, puis réessaie. » ; disque réellement plein pendant l'écriture : « Le disque du moteur voix est plein. Supprime une voix ou un dépôt inachevé, puis réessaie. » (le morceau n'est pas gardé) |
+| morceau | 409 | « Ce morceau n'est pas à la bonne place. Le dépôt reprend à partir de ce qui est reçu. » avec `received` ; « Ce dépôt est déjà terminé. » |
+| morceau | 413 | « Morceau trop gros : 8 Mo au plus. » |
+| morceau | 422 | « Morceau vide ou plus long que le fichier annoncé. Recharge la page et redépose le fichier. » |
+| terminer | 409 | « Le dépôt n'est pas complet. Reprends l'envoi. » avec `received` |
+| terminer | 422 | « Le fichier reçu n'est pas celui annoncé. Dépose-le à nouveau. » ; « Ce clip dure plus de 45 min. Découpe-le, puis dépose les morceaux. » ; « La durée de ce fichier est illisible. Réexporte-le, puis dépose-le à nouveau. » |
+| terminer | 415 | « Ce fichier n'est pas une vidéo MP4, MKV ou MOV lisible. » ; « Ce fichier n'a aucune piste audio. » |
+| terminer | 409 | « Ce fichier est déjà dans la voix. » |
+| répondre | 409 | « Cette question n'attend plus de réponse. Recharge la voix. » |
+| répondre | 422 | « Cette réponse ne fait pas partie des choix. » ; « Indique de 1 à N personnes. » |
+| relancer | 409 | « Ce clip n'a rien à relancer. » |
+| refaire | 409 | « Seul un clip terminé peut être refait. » ; « Un calcul de cette voix est en cours. Annule-le, puis réessaie. » |
+| supprimer un clip | 409 | « Ce clip est terminé : refais-le, ou supprime la voix. » ; « Ce clip est dans la file. Annule les calculs de la voix, puis réessaie. » |
+| extrait, audio d'un passage | 404 | « Cet extrait n'est plus disponible. Recharge la voix. » |
+| réponse sur un passage | 422 | « Émotion inconnue. Choisis-la dans la liste. » ; « Indique une réponse ou une émotion. » |
+
+Le champ `error` d'un clip `failed` est une phrase du même genre : ce qui s'est passé et quoi faire.
+
+### File et événements
+
+- L'entrée `voice` de [`GET /api/queue`](#file-commune) porte `voice` (identifiant) et le vrai nom : `name` = « Voix NOM ». `voice` vaut `null` sur les autres entrées. Une voix du terminal a aussi `voice`, et la route `cancel` marche pour elle.
+- L'identifiant d'une voix **de la page** est toujours « v » suivi de 12 caractères hexadécimaux minuscules (`^v[0-9a-f]{12}$`) ; seule celle-là a une page. `voice.py new` refuse cette forme au terminal. Un tel identifiant inconnu (voix supprimée) répond 404 avec sa phrase : la page l'affiche.
+- Événements SSE, envoyés au seul propriétaire :
+
+| Événement | Données | Quand |
+|---|---|---|
+| `voice` | `{id}` | tout changement d'une voix, d'un de ses clips ou passages, création et suppression comprises : relire la liste et la voix (404 : elle est supprimée) |
+| `voice_live` | `{id, clip, step, value, max, elapsed, pause}` ; `{id, clip: null, step: null, value: 0, max: 0, elapsed: 0, pause: null}` à la fin | pendant une étape ; `max` vaut 0 quand l'avancement n'est pas connu (seule la séparation le donne). `step` : `analysis`, `separation`, `speakers`, `review` ou `drop` (`clip` vaut alors `null`, comme pour `review`). `pause` : `null`, ou la phrase à afficher tant que le calcul est figé par la chaleur (« Pause, carte trop chaude (92 °C) », « Pause, la carte refroidit (65 °C) ») ; redite toutes les 2 s, puis `null` à la reprise |
+
+L'avancement d'un envoi se suit dans la page, à partir de `received`.
+
+### Base
+
+Tables ajoutées : `voices`, `voice_clips`, `voice_work` (étapes `analysis`, `review` et `drop`, le retrait d'un clip supprimé), `voice_answers` (réponses sur les passages). `voice_requests` garde les séparations et découpages. Aucune table existante n'est modifiée : d08b8da ouvre la base et ignore les nouvelles. Ses clips pas encore analysés attendent alors le retour de la nouvelle version ; un découpage qu'elle aurait fini est repris sur son clip au démarrage suivant. Les voix, leurs passages et leurs vidéos sont dans `moteur-voix/`, hors de la base.
 
 ## File d'attente
 

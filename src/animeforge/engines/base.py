@@ -40,7 +40,7 @@ class Cancelled(RuntimeError):
 
 @dataclass
 class Job:
-    step: str  # storyboard, shot, voice, image, qc-image, video, qc-video, upscale, music, separate, segment
+    step: str  # storyboard, shot, voice, image, qc-image, video, qc-video, upscale, music, et les étapes des voix
     prompt: str
     seed: int = 0
     out: Path | None = None  # fichier à écrire
@@ -98,8 +98,11 @@ class Engines:
     video: Engine
     upscale: Engine | None
     music: Engine | None
-    # Étapes du moteur voix, pour une scène ; leur rapport JSON est dans Result.text.
+    # Étapes du moteur voix ; leur rapport JSON est dans Result.text.
+    analysis: Engine | None = None
     separation: Engine | None = None
     speakers: Engine | None = None
+    review: Engine | None = None
+    drop: Engine | None = None
     # Arrête le calcul laissé par un AnimeForge tué net et libère sa VRAM. À appeler avec le verrou du GPU.
     reclaim: Callable[[], None] = field(default=lambda: None, repr=False)

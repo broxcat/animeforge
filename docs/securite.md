@@ -17,6 +17,7 @@ Protégé :
 - Les essais répétés font attendre.
 - Une image importée est décodée puis réencodée, sans ses métadonnées.
 - ComfyUI et llama-server n'écoutent que sur `127.0.0.1`.
+- Page Voix : réservée à l'administrateur, et filtrée par propriétaire. Le navigateur n'envoie que des identifiants. Un clip n'est accepté que si son contenu est réellement un MP4, MKV ou MOV avec une piste audio ; la vidéo est effacée dès que son audio est extrait. Les effacements restent dans le dossier du moteur voix et ne suivent aucun lien. Usage privé : aucune route ne partage ni ne fait télécharger une voix, un jeu de données ou un modèle.
 
 **Pas** protégé :
 
@@ -27,6 +28,7 @@ Protégé :
 - La séparation entre comptes est celle du **site**. Les fichiers et la base sont communs : qui a un terminal `forge` ou un accès au container lit et change les créations de tous, et les sauvegardes les contiennent toutes.
 - Seule la place des images d'un utilisateur est limitée (1 Go). Le nombre de ses projets et personnages ne l'est pas, ni le trafic qu'il peut provoquer.
 - La durée d'une réponse n'a pas été mesurée : elle pourrait, en théorie, distinguer un objet d'un autre d'un objet inexistant. Les identifiants sont tirés au hasard, sauf les numéros de prise.
+- Un clip déposé est lu par FFmpeg : une faille de FFmpeg face à un fichier piégé n'est pas exclue. Ne dépose que des fichiers dont tu connais l'origine.
 - La place libre du disque est commune : un disque plein se voit de tous (message « Le disque des projets est plein »).
 - Aucune alerte en cas d'attaque : il faut lire le journal.
 - Aucune sauvegarde automatique.

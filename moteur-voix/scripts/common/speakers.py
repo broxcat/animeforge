@@ -4,19 +4,25 @@ Tout tourne sur le processeur : silero-vad et ECAPA y sont plus rapides que sur 
 
 Rangement : segment accepté dans voices/ID/dataset/, à écouter dans data/04_speaker/ID/, rejeté dans
 data/03_segments/ID/. Les heures du manifeste sont celles de la piste extraite, marges comprises.
+
+Références : quand une personne choisit le groupe d'une scène, ou confirme un passage à l'écoute, de bons passages sont
+copiés dans references/ avec l'empreinte de leur scène. Rien n'est appris d'une reconnaissance automatique.
 """
 from __future__ import annotations
 
+import csv
 import hashlib
+import io
 import json
 import math
 import re
+import shutil
 from pathlib import Path
 
 from .runtime import ROOT
 from .separation import finished, track
 from .step import Question, base_name, read_json, rel, write_json
-from .voices import Voice, VoiceError, file_sha256, read_csv, seconds, versions, voices_root, write_text
+from .voices import REFERENCES_HEADER, Voice, VoiceError, file_sha256, read_csv, seconds, versions, voices_root, write_text
 
 VERSION = 2  # à augmenter si le découpage ou les empreintes changent de méthode
 # Une seconde voix dans un segment : ressemblance la plus basse sur des fenêtres de 1,5 s. Mesuré sur 3 personnes (AF-42) :
@@ -25,7 +31,13 @@ WINDOW_S, MIXED = 1.5, 0.30
 NONE = "none"  # réponse « la personne n'est pas dans cette scène »
 AUTO, MANUAL = "auto", "manual"  # auteur d'un verdict
 IN_TEST = "recouvre une réplique de test"
+FORGOTTEN = "personne à choisir de nouveau"
 OURS = re.compile(r"[0-9a-f]{8}_\d{9}_\d{9}\.wav")  # fichiers écrits par cette étape, et eux seuls
+
+
+def fr(value: float, form: str) -> str:
+    """Nombre écrit avec une virgule, pour une phrase lue par une personne."""
+    return format(value, form).replace(".", ",")
 
 
 def digest_of(*parts) -> str:
@@ -201,7 +213,7 @@ def references(voice, config) -> tuple[list[tuple[Path, float, float | None]], l
             continue
         length = min(end if end is not None else total, total) - start
         if length < config["segments"]["min_duration_s"]:
-            notes.append(f"{where} : passage de {max(0, length):.1f} s, trop court pour une empreinte fiable")
+            notes.append(f"{where} : passage de {fr(max(0, length), '.1f')} s, trop court pour une empreinte fiable")
             continue
         content, stop = file_sha256(path), start + length
         if any(content == known and start < b and stop > a for known, a, b in taken):
@@ -210,6 +222,95 @@ def references(voice, config) -> tuple[list[tuple[Path, float, float | None]], l
         taken.append((content, start, stop))
         usable.append((path, start, end))
     return usable, notes
+
+
+def cited(clips) -> list[list]:
+    """Ce qui distingue chaque référence, comparable à ce qu'un résultat a gardé."""
+    return [[file_sha256(path), start, end] for path, start, end in clips]
+
+
+def missing(clips, config) -> dict:
+    needed = config["speaker_id"]["min_reference_clips"]
+    return {"usable": len(clips), "needed": needed, "missing": max(0, needed - len(clips))}
+
+
+def eligible(rows, digest, done, config) -> list[dict]:
+    """Passages d'une scène dont une personne a dit « c'est lui », en choisissant leur groupe ou à l'écoute."""
+    chosen = (done or {}).get("target")  # un choix humain ; une reconnaissance automatique le laisse vide
+    limits = config["thresholds"]
+    return [row for row in rows if row.get("scene_id") == digest and row["validated"] is True and not row.get("test")
+            and (chosen != NONE and row.get("group") == done["target_group"] if chosen else by_hand(row))
+            and row.get("sha256") and row.get("silence_ratio") is not None
+            and row["duration_s"] >= config["segments"]["min_duration_s"]
+            # Propre et une seule voix, même si une personne l'a accepté malgré un défaut.
+            and judge(row, limits, 1.0, True, lowest=row.get("similarity_min"))[0]]
+
+
+def varied(found, kept, count) -> list[dict]:
+    """Complète `kept` jusqu'à `count` passages : chacun le plus loin possible des hauteurs déjà prises."""
+    tone = lambda row: math.log2(row["f0_hz"])
+    kept, left = list(kept), [row for row in found if row not in kept]
+    voiced = sorted((row for row in left if row.get("f0_hz")), key=tone)
+    others = [row for row in left if not row.get("f0_hz")]
+    while (voiced or others) and len(kept) < count:
+        tones = [tone(row) for row in kept if row.get("f0_hz")]
+        if not voiced:
+            pick = others.pop(0)
+        elif not tones:
+            pick = voiced.pop(len(voiced) // 2)
+        else:
+            pick = max(voiced, key=lambda row: min(abs(tone(row) - t) for t in tones))
+            voiced.remove(pick)
+        kept.append(pick)
+    return kept
+
+
+def learn(voice, registry, config, rows):
+    """Accorde references/ aux choix humains en vigueur : ajoute ce qui manque, retire ce qui ne vaut plus.
+
+    Refaisable à tout moment. Les lignes et les fichiers mis là à la main ne sont jamais touchés.
+    """
+    root = voice.path / "references"
+    root.mkdir(parents=True, exist_ok=True)
+    before = read_csv(root / "references.csv")
+    lines = [line for line in before if not line.get("scene_id")]
+    for digest, entry in registry.items():
+        if not entry.get("extracted"):
+            continue
+        found = {Path(row["file"]).name: row for row in
+                 eligible(rows, digest, read_json(result_path(voice, entry, config)), config)}
+        kept = [found[line["fichier"]] for line in before if line.get("scene_id") == digest and line["fichier"] in found]
+        for row in varied(found.values(), kept, config["speaker_id"]["min_reference_clips"]):
+            name = Path(row["file"]).name
+            source, target = ROOT / row["file"], root / name
+            if not target.is_file() or file_sha256(target) != row["sha256"]:
+                if not source.is_file() or file_sha256(source) != row["sha256"]:
+                    continue
+                shutil.copyfile(source, tmp := target.with_name(name + ".tmp"))
+                tmp.replace(target)
+            lines.append({"fichier": name, "émotion": row.get("emotion") or "", "scene_id": digest})
+    header = list(dict.fromkeys([*REFERENCES_HEADER, *(key for line in before for key in line), "scene_id"]))
+    full = lambda found: [{key: line.get(key, "") for key in header} for line in found]
+    if full(lines) != full(before):
+        out = io.StringIO()
+        writer = csv.DictWriter(out, header, delimiter=";", lineterminator="\n")
+        writer.writeheader()
+        writer.writerows(full(lines))
+        write_text(root / "references.csv", out.getvalue(), "utf-8-sig")
+    names = {line.get("fichier") for line in lines}
+    for path in root.glob("*.wav"):
+        if OURS.fullmatch(path.name) and path.name not in names:
+            path.unlink()  # après la liste : elle ne cite jamais un fichier absent
+
+
+def outdated(voice, registry, config, clips) -> list[str]:
+    """Scènes reconnues seules avec une référence retirée depuis : leur résultat est à redemander."""
+    now, found = cited(clips), []
+    for digest, entry in registry.items():
+        done = entry.get("extracted") and read_json(result_path(voice, entry, config))
+        if done and any(clip not in now for clip in done.get("clips") or []):
+            found.append(digest)
+    return found
 
 
 # --- Jugement ---------------------------------------------------------------------------
@@ -223,20 +324,20 @@ def judge(quality: dict, limits: dict, similarity: float | None, in_group: bool,
     elif similarity is None:
         listen.append("seul segment de son groupe, rien à comparer")
     elif similarity < limits["speaker_similarity_review"]:
-        no.append(f"autre personne (ressemblance {similarity:.2f})")
+        no.append(f"autre personne (ressemblance {fr(similarity, '.2f')})")
     elif similarity < limits["speaker_similarity_accept"]:
-        listen.append(f"ressemblance moyenne ({similarity:.2f})")
+        listen.append(f"ressemblance moyenne ({fr(similarity, '.2f')})")
     elif not in_group:
-        listen.append(f"ressemble à la cible ({similarity:.2f}), mais rangé dans un autre groupe")
+        listen.append(f"ressemble à la cible ({fr(similarity, '.2f')}), mais rangé dans un autre groupe")
     elif lowest is not None and lowest < MIXED:
-        listen.append(f"une autre voix par moments ({lowest:.2f} au plus bas)")
+        listen.append(f"une autre voix par moments ({fr(lowest, '.2f')} au plus bas)")
     if quality["silence_ratio"] > limits["max_silence_ratio"]:
         no.append(f"trop de silence ({quality['silence_ratio']:.0%})")
     if quality["clipping_ratio"] > limits["max_clipping_ratio"]:
-        no.append(f"saturation ({quality['clipping_ratio']:.2%})")
+        no.append(f"saturation ({fr(quality['clipping_ratio'], '.2%')})")
     # Estimation trop grossière pour rejeter seule : elle demande une écoute.
     if (quality["rt60_s"] or 0) > limits["max_reverb_rt60_s"]:
-        listen.append(f"réverbération possible (environ {quality['rt60_s']:.1f} s)")
+        listen.append(f"réverbération possible (environ {fr(quality['rt60_s'], '.1f')} s)")
     return False if no else None if listen else True, " ; ".join(no + listen)
 
 
@@ -250,6 +351,10 @@ def by_hand(row: dict) -> bool:
 def places(voice, config) -> dict:
     return {True: voice.path / "dataset", None: ROOT / config["paths"]["speaker"] / voice.id,
             False: ROOT / config["paths"]["segments"] / voice.id}
+
+
+def result_path(voice, entry, config) -> Path:
+    return ROOT / config["paths"]["speaker"] / voice.id / f"{base_name(entry)}.resultat.json"
 
 
 def save_manifest(voice, rows):
@@ -382,20 +487,22 @@ def analyse(voice, entry, config) -> dict:
     return found
 
 
-def target_of(args, analysis, groups, token, clips, config):
-    """(groupe cible ou None, empreinte de comparaison ou None, avertissements). Pose la question s'il le faut."""
+def target_of(choice, ask, analysis, groups, token, clips, config):
+    """(groupe cible ou None, références [(empreinte, nom du fichier)] ou None, avertissements).
+
+    `choice` : ce qu'une personne a répondu. `ask` : poser la question même si les références suffisent."""
     segments, count = analysis["segments"], max(groups)
     ids = {k: f"{k}-{token}" for k in range(1, count + 1)}
-    if args.target:
-        if args.target == NONE:
+    if choice:
+        if choice == NONE:
             return None, None, []
-        chosen = next((k for k, name in ids.items() if name == args.target), None)
+        chosen = next((k for k, name in ids.items() if name == choice), None)
         if chosen is None:
-            raise VoiceError(f"groupe inconnu : {args.target}. Le découpage, les réglages ou le nombre de personnes ont "
+            raise VoiceError(f"groupe inconnu : {choice}. Le découpage, les réglages ou le nombre de personnes ont "
                              "changé depuis la question : relancez sans --target pour la reposer.")
         return chosen, None, []
-    enough = config["speaker_id"]["min_reference_clips"]
-    if len(clips) < enough:
+    state = missing(clips, config)
+    if ask or state["missing"]:
         choices = []
         for k, name in ids.items():
             mine = [s for s, g in zip(segments, groups) if g == k]
@@ -403,9 +510,10 @@ def target_of(args, analysis, groups, token, clips, config):
             choices.append({"id": name, "segments": len(mine), "speech_s": round(sum(s["speech_s"] for s in mine), 1),
                             "examples": [{"start_s": s["start_s"], "end_s": s["end_s"],
                                           "duration_s": round(s["end_s"] - s["start_s"], 2)} for s in longest]})
-        raise Question("target", f"Quel groupe est la personne à apprendre ? ({len(clips)} passage(s) de référence "
-                       f"utilisable(s), {enough} nécessaires pour la reconnaître seul)",
-                       [*choices, {"id": NONE}], audio=analysis["voice"])
+        why = (f" ({len(clips)} passage(s) de référence utilisable(s), {state['needed']} nécessaires pour la "
+               "reconnaître seul)" if state["missing"] else "")
+        raise Question("target", "Quel groupe est la personne à apprendre ?" + why, [*choices, {"id": NONE}],
+                       audio=analysis["voice"], references=state)
     from .speech_vad import VAD_SR, load_16k
     sounds = [load_16k(path)[0][int(start * VAD_SR):None if end is None else int(end * VAD_SR)]
               for path, start, end in clips]
@@ -414,15 +522,22 @@ def target_of(args, analysis, groups, token, clips, config):
     for i, vector in enumerate(vectors):
         others = likeness(vector, mean_print(vectors[:i] + vectors[i + 1:]))
         if others < config["thresholds"]["speaker_similarity_review"]:
-            notes.append(f"référence {clips[i][0].name} peu ressemblante aux autres ({others:.2f}) : est-ce la même personne ?")
+            notes.append(f"référence {clips[i][0].name} peu ressemblante aux autres ({fr(others, '.2f')}) : est-ce la même personne ?")
     middle = mean_print(vectors)
     scores = {k: sum(v := [likeness(s["print"], middle) for s, g in zip(segments, groups) if g == k]) / len(v)
               for k in ids}
     best = max(scores, key=scores.get)
     if scores[best] < config["thresholds"]["speaker_similarity_review"]:
-        notes.append(f"aucun groupe ne ressemble aux références (au mieux {scores[best]:.2f})")
+        notes.append(f"aucun groupe ne ressemble aux références (au mieux {fr(scores[best], '.2f')})")
         best = None
-    return best, middle, notes
+    return best, [(vector, path.name) for vector, (path, _, _) in zip(vectors, clips)], notes
+
+
+def same_passage(name: str, digest: str, start: float, end: float) -> bool:
+    """La référence `name` a été copiée de ce passage de cette scène."""
+    if not OURS.fullmatch(name) or name[:8] != digest[:8]:
+        return False
+    return int(name[9:18]) / 1000 < end and int(name[19:28]) / 1000 > start
 
 
 def export(path: Path, sound, rate: int, config):
@@ -434,49 +549,78 @@ def export(path: Path, sound, rate: int, config):
     tmp.replace(path)
 
 
+def withdraw(rows, digest):
+    """Passages acceptés d'après un choix peut-être faux : à écouter, donc hors du dataset, jusqu'au nouveau jugement."""
+    for row in rows:
+        if row.get("scene_id") == digest and not by_hand(row) and row["auto"] is True:
+            row.update(auto=None, validated=False if row.get("test") else None, reason=FORGOTTEN)
+
+
 def process(voice, digest, entry, args, config) -> dict:
     registry = voice.registry()
     ranges, warnings = test_ranges(voice, registry)
     rows = voice.segments()
+    done_path = result_path(voice, entry, config)
+    done = read_json(done_path)
+    ask = args.forget and args.target is None  # avec une réponse, elle remplace simplement l'ancienne
+    if ask:
+        done = None
+        done_path.unlink(missing_ok=True)
+        withdraw(rows, digest)
     # Avant tout : une réplique de test ajoutée depuis sort tout de suite, un verdict donné à la main est rangé.
     found = tidy(voice, registry, config, rows, ranges) if rows else []
+    learn(voice, registry, config, rows)
     analysis = analyse(voice, entry, config)
     segments = analysis["segments"]
     clips, notes = references(voice, config)
-    warnings += notes
-    done_path = ROOT / config["paths"]["speaker"] / voice.id / f"{base_name(entry)}.resultat.json"
-    key = digest_of(VERSION, analysis["key"], config["thresholds"], config["speaker_id"], config["audio"],
-                    [(file_sha256(path), start, end) for path, start, end in clips])
-    done = read_json(done_path)
-    if (done and done["key"] == key and args.speakers in (None, done["speakers"])
-            and args.target in (None, done["target"])):
-        return summary(digest, analysis, warnings + found, rows, done, skipped=True)
+    # Les références ne comptent que pour une reconnaissance automatique : le choix d'une personne n'en dépend pas.
+    base = digest_of(VERSION, analysis["key"], config["thresholds"], config["speaker_id"], config["audio"])
+    if (done and done.get("base") == base and args.speakers in (None, done["speakers"])
+            and args.target in (None, done["target"]) and done["clips"] in (None, cited(clips))):
+        return summary(digest, analysis, warnings + notes + found, rows, done, True, clips,
+                       outdated(voice, registry, config, clips), config)
+    if done and digest in outdated(voice, registry, config, clips):  # reconnue d'après une référence retirée
+        withdraw(rows, digest)
+        tidy(voice, registry, config, rows, ranges)
 
+    known = target = token = None
+    choice = args.target
     if segments:
         if args.speakers is None:
             raise Question("speakers", "Combien de personnes parlent dans cette scène ? Ne compter que celles qui disent "
-                           f"au moins une phrase de {config['segments']['min_duration_s']:g} s "
+                           f"au moins une phrase de {fr(config['segments']['min_duration_s'], 'g')} s "
                            f"({len(segments)} au plus).", max=len(segments))
         if not 1 <= args.speakers <= len(segments):
             raise VoiceError(f"{args.speakers} personnes demandées pour {len(segments)} segment(s) utilisable(s) : "
                              f"le nombre doit aller de 1 à {len(segments)}")
         groups = grouped([s["print"] for s in segments], args.speakers)
         token = digest_of(analysis["key"], groups)[:6]
-        target, middle, notes = target_of(args, analysis, groups, token, clips, config)
+        if choice is None and done and done["target"]:
+            if done.get("token") == token:
+                choice = done["target"]  # mêmes groupes : le choix fait par une personne vaut toujours
+            else:  # il ne désigne plus rien, et ce qui en a été appris non plus
+                done_path.unlink()
+                learn(voice, registry, config, rows)
+                clips, notes = references(voice, config)
         warnings += notes
-        rows = judged(voice, digest, entry, config, rows, analysis, groups, token, target, middle)
+        target, known, notes = target_of(choice, ask, analysis, groups, token, clips, config)
+        rows = judged(voice, digest, entry, config, rows, analysis, groups, token, target, known)
     else:
         rows = [row for row in rows if row.get("scene_id") != digest or by_hand(row)]
         warnings.append("aucun passage de parole assez long dans cette scène")
-        target = None
-    done = {"key": key, "speakers": args.speakers, "target": args.target,
-            "target_group": f"{target}-{token}" if target else None, "notes": notes}
+        notes = []
+    done = {"base": base, "speakers": args.speakers, "target": choice, "token": token,
+            "target_group": f"{target}-{token}" if target else None,
+            "clips": None if known is None else cited(clips), "notes": notes}
     warnings += tidy(voice, registry, config, rows, ranges)
-    write_json(done_path, done)  # en dernier : tout le reste est en place
-    return summary(digest, analysis, warnings, rows, done, skipped=False)
+    write_json(done_path, done)  # tout le reste est en place
+    learn(voice, registry, config, rows)  # refait au prochain passage s'il est coupé
+    clips, notes = references(voice, config)
+    return summary(digest, analysis, warnings + notes, rows, done, False, clips,
+                   outdated(voice, registry, config, clips), config)
 
 
-def judged(voice, digest, entry, config, rows, analysis, groups, token, target, middle) -> list[dict]:
+def judged(voice, digest, entry, config, rows, analysis, groups, token, target, known) -> list[dict]:
     """Nouvelles lignes du manifeste, WAV écrits hors de dataset/. Les verdicts d'une personne sont gardés."""
     import soundfile as sf
     from .quality import measure, pitch_hz
@@ -492,8 +636,11 @@ def judged(voice, digest, entry, config, rows, analysis, groups, token, target, 
             name = f"{digest[:8]}_{round(start * 1000):09d}_{round(end * 1000):09d}.wav"
             if name not in kept and any(start < row["end_s"] and end > row["start_s"] for row in kept.values()):
                 continue  # passage déjà jugé par une personne, avec un autre découpage
-            wanted = middle
-            if wanted is None and target is not None:  # sans lui-même : un segment se ressemble toujours
+            wanted = None
+            if known is not None:  # sans lui-même : un segment se ressemble toujours
+                others = [vector for vector, name_of in known if not same_passage(name_of, digest, start, end)]
+                wanted = mean_print(others or [vector for vector, _ in known])
+            elif target is not None:
                 others = [s["print"] for k, (s, g) in enumerate(zip(segments, groups)) if g == target and k != i]
                 wanted = mean_print(others) if others else None
             similarity = lowest = None
@@ -503,7 +650,7 @@ def judged(voice, digest, entry, config, rows, analysis, groups, token, target, 
             sound = passage(voice_file, start, end)
             quality = measure(sound, passage(source_file, start, end), voice_file.samplerate, limits)
             auto, reason = judge(quality, limits, similarity, group == target,
-                                 absent=target is None and middle is None, lowest=lowest)
+                                 absent=target is None and known is None, lowest=lowest)
             before = old.get(name, {})
             row = {"file": rel(waiting / name), "scene": entry["file"], "start_s": start, "end_s": end,
                    "duration_s": round(end - start, 3), "emotion": before.get("emotion"), "text": before.get("text"),
@@ -525,20 +672,28 @@ def judged(voice, digest, entry, config, rows, analysis, groups, token, target, 
                   key=lambda row: (row["scene"], row["start_s"]))
 
 
-def summary(digest, analysis, warnings, rows, done, skipped) -> dict:
+def counts(rows, digest) -> dict:
+    """Où en sont les passages d'une scène."""
     mine = [row for row in rows if row.get("scene_id") == digest]
     ready = [row for row in mine if row["validated"] is True and not row["test"]]
-    return {"skipped": skipped, "segments": len(mine), "accepted": len(ready),
+    return {"segments": len(mine), "accepted": len(ready),
             "review": sum(row["validated"] is None and not row["test"] for row in mine),
             "rejected": sum(row["validated"] is False or row["test"] for row in mine),
             "held_for_test": sum(row["test"] for row in mine), "manual": sum(row["validated_by"] == MANUAL for row in mine),
+            "accepted_s": round(sum(row["duration_s"] for row in ready), 2)}
+
+
+def summary(digest, analysis, warnings, rows, done, skipped, clips, recheck, config) -> dict:
+    return {"skipped": skipped, **counts(rows, digest),
             "speech_s": analysis["speech_s"], "lost_s": analysis["lost_s"], "too_short": analysis["too_short"],
             "lost_ratio": round(analysis["lost_s"] / analysis["speech_s"], 3) if analysis["speech_s"] else 0.0,
-            "accepted_s": round(sum(row["duration_s"] for row in ready), 2),
-            "speakers": done["speakers"], "target_group": done["target_group"],
+            "speakers": done["speakers"], "target_group": done["target_group"], "recognized": done["clips"] is not None,
+            "references": missing(clips, config), "recheck": recheck,
             "warnings": list(dict.fromkeys(warnings + done.get("notes", [])))}
 
 
 def options(parser):
     parser.add_argument("--speakers", type=int, metavar="N", help="nombre de personnes qui parlent dans la scène")
     parser.add_argument("--target", metavar="GROUPE", help="réponse à la question « target » : id d'un groupe, ou none")
+    parser.add_argument("--forget", action="store_true",
+                        help="oublier le choix de la personne et ses références pour cette scène, puis reposer la question")

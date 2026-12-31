@@ -1,5 +1,6 @@
 """Moteur voix et son lanceur : arbre de processus tué ou figé, codes, refus, rapports. Faux capteurs, vrais processus."""
 
+import argparse
 import dataclasses
 import importlib.util
 import json
@@ -325,10 +326,11 @@ def test_environment_of_animeforge_is_hidden(run, tmp_path, monkeypatch):
 
 STEP = """
 import json, sys, time
-args = dict(zip(sys.argv[1::2], sys.argv[2::2]))
+args = dict(item.partition("=")[::2] for item in sys.argv[1:])
+open("recu", "w").write(json.dumps(sys.argv[1:]))
 open("vu", "w").write(json.dumps(args))
 open("departs", "a").write("x")
-report = {"status": "ok", "voice": args["--voice"], "scene": args["--scene"], "question": None, "error": None,
+report = {"status": "ok", "voice": args.get("--voice"), "scene": args.get("--scene"), "question": None, "error": None,
           "result": {}}
 """
 ENDINGS = {
@@ -357,7 +359,7 @@ def step(settings, tmp_path, monkeypatch, heat):
 
 
 def job(**more):
-    params = {"voice": "essai", "scene": "abc", "speakers": 3, "target": None}
+    params = {"voice": "essai", "scene": "a" * 64, "speakers": 3, "target": None}
     return Job("segment", "", params=params | more.pop("params", {}), **more)
 
 
@@ -368,6 +370,46 @@ def test_a_step_returns_its_report_and_its_measures(step, tmp_path):
     assert seen["--speakers"] == "3" and "--target" not in seen
     step("fini", voice.SeparationEngine).run(job())
     assert "--speakers" not in json.loads((tmp_path / "voix/vu").read_text())
+
+
+def test_a_free_name_is_never_an_option(step, tmp_path):
+    """Lu par argparse comme le fera voice.py : le nom entier, et rien d'autre."""
+    name = "--track=9 --lang=fra; $(rm) « Élise »"
+    chosen = step("fini", voice.AnalysisEngine)
+    chosen.run(job(params={"lang": "jpn", "name": name, "source": "/tmp/-x.mkv", "track": "0"}))
+    seen = json.loads((tmp_path / "voix/recu").read_text())
+    assert seen[:2] == ["take", "essai"]
+    parser = argparse.ArgumentParser()
+    for option in ("--lang", "--character", "--source", "--digest", "--track", "--report"):
+        parser.add_argument(option)
+    found = parser.parse_args(seen[2:])
+    assert (found.lang, found.character, found.source, found.digest, found.track) == (
+        "jpn", name, "/tmp/-x.mkv", "a" * 64, "0")
+    chosen.run(job(params={"lang": "jpn", "name": "", "source": "/tmp/x.mkv"}))
+    assert not any(item.startswith("--track") for item in json.loads((tmp_path / "voix/recu").read_text()))
+
+
+@pytest.mark.parametrize("wrong", [{"voice": "../x"}, {"voice": "-x"}, {"scene": "a" * 63}, {"scene": "../" + "a" * 61},
+                                   {"name": "a\nb"}, {"name": "a\0b"}, {"lang": "--x"}, {"track": "1;2"}])
+def test_a_wrong_value_starts_nothing(step, tmp_path, wrong):
+    with pytest.raises(ValueError):
+        step("fini", voice.AnalysisEngine).run(
+            job(params={"lang": "jpn", "name": "Mika", "source": "/tmp/x.mkv", "track": None} | wrong))
+    assert not (tmp_path / "voix/recu").exists()
+
+
+def test_verdicts_and_forgetting_reach_the_script(step, tmp_path):
+    verdicts = [{"segment": "aaaaaaaa_000005000_000009000", "validated": None, "emotion": "colère"}]
+    step("fini", voice.ReviewEngine).run(Job("review", "", params={"voice": "essai", "verdicts": verdicts}))
+    seen = json.loads((tmp_path / "voix/vu").read_text())
+    assert json.loads(Path(seen["--verdicts"]).read_text()) == verdicts and "--scene" not in seen
+    step("fini", voice.DropEngine).run(job())
+    seen = json.loads((tmp_path / "voix/recu").read_text())
+    assert seen[:3] == ["drop", "essai", f"--digest={'a' * 64}"] and len(seen) == 4
+    step("fini").run(job(params={"forget": True}))
+    assert "--forget" in json.loads((tmp_path / "voix/vu").read_text())
+    step("fini").run(job())
+    assert "--forget" not in json.loads((tmp_path / "voix/vu").read_text())
 
 
 def test_a_question_is_not_a_failure(step):

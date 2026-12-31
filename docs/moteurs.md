@@ -2,7 +2,7 @@
 
 Ce qui calcule dans AnimeForge, avec quelle version, quels réglages et quelle licence. Chiffres détaillés : [mesures](mesures.md). Assemblage : [architecture](architecture.md).
 
-## État au 30/12/2026
+## État au 31/12/2026
 
 | Rôle | Modèle | État |
 |---|---|---|
@@ -23,6 +23,53 @@ Ce qui calcule dans AnimeForge, avec quelle version, quels réglages et quelle l
 
 `engines/voice.py` lance les étapes de `moteur-voix/` dans leur propre environnement, une scène à la fois, sous le verrou de la carte. Pause thermique : l'étape est figée. Coupure à 109 °C : elle est arrêtée et n'est pas relancée. L'étape 06 pose une question au lieu de deviner le nombre de personnes ou, sans références, la personne cible.
 
+### Étapes d'une voix (AF-43)
+
+Une étape porte le nom de son moteur dans `Engines`. Seule la séparation utilise la carte ; les autres gardent quand même son verrou. Chaque étape rend un rapport JSON dans `Result.text` : `{status: "ok" | "question", voice, scene, question, error, result, measures}`.
+
+| Étape | `Job.params` | Commande dans `moteur-voix/` |
+|---|---|---|
+| `analysis` | `voice`, `lang`, `name`, `source`, `scene`, `track` facultatif | `voice.py take` |
+| `separation` | `voice`, `scene` | `05_separate.py` |
+| `speakers` | `voice`, `scene`, `speakers`, `target`, `forget` | `06_segment.py` |
+| `review` | `voice`, `verdicts` : liste de `{segment, validated, emotion}` | `06_review.py` |
+| `drop` | `voice`, `scene` | `voice.py drop` |
+
+`scene` est le SHA-256 du clip. Chaque valeur est collée à son option (`--character=NOM`), sans shell : un nom libre n'est jamais pris pour une option.
+
+**Passage** : son identifiant est le nom de son WAV sans extension, `[0-9a-f]{8}_[0-9]{9}_[0-9]{9}` : début de l'empreinte du clip, début et fin en millisecondes. Il reste le même tant que le découpage ne change pas.
+
+**Reconnaître la personne seule** demande 5 passages de référence (`min_reference_clips`), distincts et propres.
+
+- `target` ne vient que d'une personne. Il fait copier dans `references/` jusqu'à 5 passages de ce groupe : acceptés, sans défaut, une seule voix, de hauteurs aussi écartées que possible, jamais une réplique de test.
+- Un passage validé à l'écoute (`review`) convient aussi, dans la même limite de 5 par clip. Un passage refusé à l'écoute n'est plus une référence.
+- Une reconnaissance automatique n'apprend rien.
+- Tant qu'il en manque, la question « target » revient au clip suivant. `references` dit où l'on en est : `{usable, needed, missing}`.
+- `forget` sans `target` : oublie le choix et les références de ce clip, sort du dataset ce qui en venait, et repose la question. Un nouveau `target` remplace l'ancien sans cela.
+- `recheck` : clips reconnus seuls avec une référence retirée depuis. Ils sont à redemander ; leurs passages acceptés sortent du dataset au nouveau passage.
+- Le choix fait par une personne ne dépend pas des références : en ajouter ne recalcule pas ce clip. Un clip reconnu seul est recalculé, s'il est redemandé, dès qu'elles changent.
+
+**Verdicts à l'écoute** : `validated` vaut `true` (dataset), `null` (à écouter) ou `false` (rejeté). Ils sont gardés aux découpages suivants. Un passage inconnu est ignoré et rendu dans `unknown` ; un verdict mal formé les fait tous refuser. Une réplique de test n'entre jamais dans le dataset, même validée.
+
+### Voix simulées
+
+`fake_engines(voice_dir=DOSSIER)` (`engines/fakevoice.py`) joue les cinq étapes sans carte, avec les mêmes dossiers et de vrais WAV : une note par personne. `DOSSIER` ne peut pas être celui du vrai moteur. Le scénario se choisit par le nom du fichier déposé, et les mots se combinent (`episode-pistes-doutes.mkv`) :
+
+| Mot dans le nom | Effet |
+|---|---|
+| `pistes` | deux pistes audio : la question « track » est posée |
+| `panne-analyse`, `panne-separation`, `panne-decoupage` | cette étape échoue ; avec `une-fois`, la première fois seulement |
+| `doutes` | presque tous les passages de la personne sont à écouter |
+| `silence` | aucun passage assez long |
+| `absent` | la personne n'est reconnue nulle part |
+| `reserve` | un passage de la personne est une réplique de test |
+
+Avec 2 personnes, un seul clip donne les 5 références ; avec 3, il en faut deux.
+
+### Régler les seuils
+
+`scripts/calibrate-voice.py EXTRAIT PERSONNES DOSSIER` essaie plusieurs `min_duration_s` et `min_silence_ms` sur un extrait, et dépose un tableau et des sons à écouter. Il ne change ni `config.yaml` ni aucune voix, et efface son travail même s'il échoue.
+
 ## VRAM
 
 La carte a 25,75 Go. Un seul gros modèle y tient à la fois.
@@ -31,7 +78,7 @@ La carte a 25,75 Go. Un seul gros modèle y tient à la fois.
 |---|---|---|
 | Anima, jusqu'à 1248x720 | 12,4 Go | 13,0 Go |
 | Anima, 1080p | 14,4 à 24,5 Go selon le format | 15 à 24,3 Go, avant chaque image |
-| Séparation de la voix, 108 s | 3,9 Go | 8 Go |
+| Séparation de la voix, de 2 à 45 min | 4,2 Go | 8 Go |
 | Qwen4, contexte de 16384 tokens | 21,3 Go | 20,8 Go |
 | AniSora, 832x480, 65 images | 19,5 Go | 21,0 Go |
 | AniSora, 832x480, 81 images (5 s) | 20,2 Go | 21,0 Go |

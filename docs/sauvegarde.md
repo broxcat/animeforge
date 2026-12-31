@@ -10,6 +10,7 @@
 | `~/.config/animeforge` | comptes (`access.db`), autorité et certificat (`tls/`) | **secret** : avec `tls/ca.key`, on peut imiter le site |
 | le code | dépôt privé sur GitHub | ce qui n'est pas commité et envoyé n'y est pas |
 | `/srv/models` | modèles | pas à copier : ils se retéléchargent ([installation](installation.md)) |
+| `moteur-voix/voices`, `moteur-voix/data` (dans le dépôt) | voix : clips déposés, audio extrait, jeux de données, références | **pas sauvegardées** par les commandes ci-dessous ; la seule copie |
 
 La sauvegarde n'est pas chiffrée. Garde-la dans un endroit que toi seul peux lire, ou chiffre-la. Elle contient les créations de **tous** les comptes.
 
@@ -18,6 +19,10 @@ La sauvegarde n'est pas chiffrée. Garde-la dans un endroit que toi seul peux li
 ### La copie faite par AnimeForge (une seule fois)
 
 Juste avant de séparer les créations par compte (AF-37), AnimeForge copie lui-même les deux bases dans `~/sauvegardes/af37-<date>-…/` (dossier 0700, fichiers 0600, contrôle `integrity_check`). Si la copie échoue, rien n'est changé. Elle ne contient **que les bases**, pas les images : ce n'est pas une sauvegarde complète. `ANIMEFORGE_BACKUPS` change le dossier pour une commande du terminal.
+
+## Les voix ne sont pas sauvegardées
+
+La procédure de cette page ne copie **pas** les voix : leurs fichiers sont dans `moteur-voix/`, ignorés par git, et absents de GitHub. La base `animeforge.db` garde leur nom, leurs clips et tes réponses, mais sans les fichiers elles sont inutilisables. Pour les garder, copie aussi `moteur-voix/voices` et `moteur-voix/data` dans la sauvegarde, aucune voix en cours de calcul (copie non essayée).
 
 ## Pourquoi ne pas copier la base avec `cp`
 

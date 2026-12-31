@@ -168,6 +168,18 @@ Code de sortie 78 : compte ou certificat manquant ou illisible. systemd ne relan
 | « projet inconnu : … », « plan inconnu : … » | identifiant faux | `animeforge status` |
 | « Interrompu. Ce qui était terminé est gardé… » | Ctrl+C | `resume` |
 
+## Dans l'interface : voix
+
+| Message | Cause | Solution |
+|---|---|---|
+| « Pas assez de place : … car 10 Go libres sont toujours gardés… » | le disque du moteur voix (celui du dépôt, pas `/srv/projects`) doit garder 10 Go | supprimer une voix ou un dépôt inachevé, puis reprendre l'envoi ou « Relancer » le clip |
+| « Le disque du moteur voix est plein… » | disque plein pendant une écriture | libérer de la place, puis reprendre ou « Relancer » |
+| « Ce morceau n'est pas à la bonne place… » | envoi coupé ou repris ailleurs | la page repart de ce qui est reçu ; sinon recharger et redéposer le même fichier |
+| « Ce fichier n'est pas une vidéo MP4, MKV ou MOV lisible. » ou « … aucune piste audio. » | contenu refusé, quel que soit le nom | réexporter le fichier ; le dépôt refusé est déjà supprimé |
+| Clip « en échec » | la phrase dit pourquoi ; les autres clips continuent | corriger, puis « Relancer » ; journal dans `moteur-voix/logs/` |
+| Clip « annulé » | calculs annulés | « Relancer » |
+| Clip arrêté sur une question | la machine ne devine ni la piste, ni le nombre de personnes, ni la voix | répondre dans la page |
+
 ## Voix (terminal)
 
 | Message | Cause | Solution |
@@ -195,6 +207,8 @@ Code de sortie 78 : compte ou certificat manquant ou illisible. systemd ne relan
 ## Revenir à la version précédente
 
 Le site tourne depuis `/home/forge/animeforge`. Revenir en arrière, c'est reprendre un ancien commit, puis réinstaller. **Garde cette page ouverte** : l'ancien commit peut ne pas la contenir.
+
+Avant la page Voix (AF-43), une ancienne version ouvre la base et ignore les tables des voix : les clips pas encore analysés attendent la nouvelle version.
 
 Avant : aucune création en cours, et une [sauvegarde](sauvegarde.md). Une ancienne version devant une base plus récente n'a pas été essayée.
 

@@ -23,7 +23,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, Validation
 from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
 
-from animeforge import activity, catalog, cleanup, credits, filmapi, films, owned, pictures
+from animeforge import activity, catalog, cleanup, credits, filmapi, films, owned, pictures, voiceapi
 from animeforge.accounts import (REMEMBER_SECONDS, AccountError, Accounts, SessionLost, Taken, TooMany,
                                  UnknownAccount, WrongPassword)
 from animeforge.auth import COOKIE, Guard, cookie_token, full_rights
@@ -37,7 +37,7 @@ from animeforge.studio import DISK_FULL, ImportGate, Refused, Studio, censored, 
 from animeforge.vram import DEVICE, read_vram
 
 STATIC = Path(__file__).parent / "static"
-PAGES = ("/", "/connexion", "/generer", "/canvas", "/ressources", "/compte", "/films", "/films/{ident}",
+PAGES = ("/", "/connexion", "/generer", "/canvas", "/ressources", "/compte", "/films", "/films/{ident}", "/voix", "/voix/{ident}",
          "/espace/{ident}", "/administration")
 PAGE_SIZE = 60
 PAGE_SIZE_ACTIVITY = 50
@@ -275,7 +275,8 @@ def create_app(settings: Settings | None = None, engine: Engine | Engines | None
         return True
 
     app.add_middleware(Guard, accounts=accounts, names=settings.names, open_paths={("POST", "/api/session")},
-                       upload_path="/api/imports", upload_limit=settings.import_bytes, activated=activated)
+                       upload_path="/api/imports", upload_limit=settings.import_bytes, activated=activated,
+                       chunk_limit=settings.voice_chunk_bytes)
 
     @app.exception_handler(Refused)
     async def refused(request, error):
@@ -956,6 +957,7 @@ def create_app(settings: Settings | None = None, engine: Engine | Engines | None
         return cleaner.journal(limit, after)
 
     filmapi.add_routes(app, settings, studio, hub.publish)
+    voiceapi.add_routes(app, settings, studio)
 
     @app.api_route("/api/{path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"])
     def unknown(path: str):

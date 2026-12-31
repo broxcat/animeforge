@@ -24,6 +24,12 @@ class Settings:
     name: str = "animeforge.local"
     # Moteur voix isolé (AF-42) : ses scripts, ses voix et ses environnements.
     voice_dir: Path = _env_path("ANIMEFORGE_VOICE_DIR", str(Path(__file__).resolve().parents[2] / "moteur-voix"))
+    # Page Voix (AF-43). La réserve reste toujours libre sur le disque du moteur voix.
+    voice_file_bytes: int = 8_000_000_000
+    voice_clip_seconds: int = 45 * 60
+    voice_chunk_bytes: int = 8_000_000
+    voice_reserve_bytes: int = 10_000_000_000
+    voice_second_bytes: int = 1_000_000  # audio extrait, séparé et découpé : 0,63 à 0,76 Mo mesurés (AF-42)
     llama_port: int = 8190
     comfy_url: str = "http://127.0.0.1:8188"
     https_port: int = 8443
@@ -67,6 +73,11 @@ class Settings:
     def voice_lock(self) -> Path:
         """Tenu avec `queue_lock` par une version qui sait calculer les voix."""
         return self.projects_dir / "voix.lock"
+
+    @property
+    def voice_step_lock(self) -> Path:
+        """Tenu pendant une étape de voix : rien de la voix n'est effacé tant qu'elle écrit."""
+        return self.projects_dir / "voix-etape.lock"
 
     @property
     def media_dir(self) -> Path:

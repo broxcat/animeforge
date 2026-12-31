@@ -12,6 +12,7 @@ import signal
 import subprocess
 import threading
 import time
+import unicodedata
 from pathlib import Path
 
 from animeforge import thermal, vram
@@ -27,6 +28,7 @@ SPILL = 5  # secondes de débordement en RAM tolérées
 COLUMNS = ("vram_carte", "vram_programme", "deborde", "processus")
 OFFLINE = {"HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1", "UV_OFFLINE": "1"}
 OK, FAILED, ASK = 0, 1, 3  # codes de sortie des étapes
+VOICE, SCENE = re.compile(r"[a-z0-9]+(_[a-z0-9]+)*"), re.compile(r"[0-9a-f]{64}")
 STEP_DONE = re.compile(r"(\d+)/(\d+) \[")  # barre d'avancement de la séparation
 
 
@@ -272,8 +274,14 @@ def protect(program: Program, command: list[str], cwd: Path, guard: thermal.Guar
     return code, result
 
 
+def checked(name: str, value, rule: re.Pattern) -> str:
+    if not isinstance(value, str) or not rule.fullmatch(value):
+        raise ValueError(f"étape voix : « {name} » incorrect")
+    return value
+
+
 class VoiceStep(Program):
-    """Une étape de moteur-voix/ pour une scène. `Job.params` : voice, scene, speakers et target s'il y a lieu.
+    """Une étape de moteur-voix/. `Job.params` : voice, scene, et ce que `answers` transmet.
 
     Rend le rapport JSON de l'étape dans `Result.text`, avec ses mesures dans « measures ». Une question à poser n'est
     pas un échec : status vaut « question ». Une scène déjà faite est sautée par l'étape elle-même.
@@ -287,13 +295,11 @@ class VoiceStep(Program):
         self.folder = settings.voice_dir
 
     def command(self, job: Job, report: Path) -> list[str]:
+        """Sans shell, et chaque valeur collée à son option : un texte libre n'est jamais pris pour une option."""
         params = job.params
-        command = ["python3", f"scripts/{self.script}", "--voice", params["voice"], "--scene", params["scene"],
-                   "--report", str(report)]
-        for name in self.answers:
-            if params.get(name) is not None:
-                command += [f"--{name}", str(params[name])]
-        return command
+        return ["python3", f"scripts/{self.script}", f"--voice={checked('voice', params['voice'], VOICE)}",
+                f"--scene={checked('scene', params['scene'], SCENE)}", f"--report={report}",
+                *(f"--{name}={params[name]}" for name in self.answers if params.get(name) is not None)]
 
     def run(self, job: Job) -> Result:
         logs = self.folder / "logs"
@@ -334,13 +340,61 @@ class Progress(Watch):
             self.job.progress(*map(int, self.seen))
 
 
+class AnalysisEngine(VoiceStep):
+    """Piste, extraction du son et zones de parole d'un clip déposé. Processeur seulement, sous le verrou de la carte.
+
+    `Job.params` : voice, lang, name (texte libre), source, scene, et track quand la question a été posée.
+    """
+
+    script = "voice.py"
+
+    def command(self, job, report):
+        params = job.params
+        name, source = params["name"], str(Path(params["source"]).absolute())
+        if not isinstance(name, str) or any(unicodedata.category(char) == "Cc" for char in name):
+            raise ValueError("étape voix : le nom contient un caractère interdit")
+        track = params.get("track")
+        return ["python3", f"scripts/{self.script}", "take", checked("voice", params["voice"], VOICE),
+                f"--lang={checked('lang', params['lang'], re.compile('[a-z]{3}'))}", f"--character={name}",
+                f"--source={source}", f"--digest={checked('scene', params['scene'], SCENE)}",
+                *([] if track is None else [f"--track={int(track)}"]), f"--report={report}"]
+
+
 class SeparationEngine(VoiceStep):
     script = "05_separate.py"
-    needed = 8_000_000_000  # mesuré : 3,9 Go sur la carte pour 108 s ; croît d'environ 1,4 Mo par seconde de scène
+    needed = 8_000_000_000  # mesuré : 4,2 Go sur la carte à 2 min, 15 min et 45 min (AF-43)
 
 
 class SpeakersEngine(VoiceStep):
-    """Sur processeur, donc sans VRAM exigée ; elle garde quand même le verrou de la carte."""
+    """Sur processeur, donc sans VRAM exigée ; elle garde quand même le verrou de la carte.
+
+    `target` ne vient que d'une personne : l'étape en apprend les références. `forget` : oublier ce choix et le reposer.
+    """
 
     script = "06_segment.py"
     answers = ("speakers", "target")
+
+    def command(self, job, report):
+        return super().command(job, report) + (["--forget"] if job.params.get("forget") else [])
+
+
+class ReviewEngine(VoiceStep):
+    """Verdicts donnés à l'écoute. `Job.params` : voice, verdicts [{segment, validated, emotion}]."""
+
+    script = "06_review.py"
+
+    def command(self, job, report):
+        voice = checked("voice", job.params["voice"], VOICE)
+        verdicts = report.with_suffix(".verdicts.json")
+        verdicts.write_text(json.dumps(job.params["verdicts"], ensure_ascii=False), encoding="utf-8")
+        return ["python3", f"scripts/{self.script}", f"--voice={voice}", f"--verdicts={verdicts}", f"--report={report}"]
+
+
+class DropEngine(VoiceStep):
+    """Retire un clip d'une voix, avec ses passages et ses références. `Job.params` : voice, scene."""
+
+    script = "voice.py"
+
+    def command(self, job, report):
+        return ["python3", f"scripts/{self.script}", "drop", checked("voice", job.params["voice"], VOICE),
+                f"--digest={checked('scene', job.params['scene'], SCENE)}", f"--report={report}"]

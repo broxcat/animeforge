@@ -15,7 +15,7 @@ Tout ce qui a été mesuré sur la carte, avec les commandes et les preuves. Ré
 - **Même graine, même fichier** : vérifié à l'octet pour Anima et AniSora.
 - **Chaleur** : point chaud à 107 °C au plus pendant les 20 plans du banc, sans pause ni coupure.
 - **Qualité** : des défauts restent à chaque étape. Ils sont décrits dans chaque section.
-- **Voix** : séparation et découpage passent par la file, sur un extrait fabriqué ([AF-42](#séparation-et-découpage-des-voix-af-42-30122026)) ; entraînement et conversion éprouvés seuls ([AF-28](#composants-de-la-page-voix-af-28-29122026)).
+- **Voix** : séparation et découpage passent par la file, sur un extrait fabriqué ([AF-42](#séparation-et-découpage-des-voix-af-42-30122026)), jusqu'à 45 min ([AF-43](#clips-longs-références-et-calibrage-des-voix-af-43-31122026)) ; entraînement et conversion éprouvés seuls ([AF-28](#composants-de-la-page-voix-af-28-29122026)).
 - **Jamais mesurés** : synthèse vocale, bruitages, agrandissement d'une vidéo, et interpolation. Musique : un seul essai, son non jugé.
 
 Conditions communes, sauf mention contraire : RX 7900 XTX, ComfyUI v0.50.0, PyTorch 2.14.1 pour ROCm 7.2, llama.cpp b13708. Limite de puissance de la carte : 303 W, sauf dans les sections qui disent 272 W. Les chemins sous `/srv/projects` désignent les preuves gardées sur la machine, hors du dépôt.
@@ -42,6 +42,7 @@ Conditions communes, sauf mention contraire : RX 7900 XTX, ComfyUI v0.50.0, PyTo
 - [Composants de la page Voix (AF-28, 29/12/2026)](#composants-de-la-page-voix-af-28-29122026)
 - [Moteur voix sous ROCm (AF-42, 30/12/2026)](#moteur-voix-sous-rocm-af-42-30122026)
 - [Séparation et découpage des voix (AF-42, 30/12/2026)](#séparation-et-découpage-des-voix-af-42-30122026)
+- [Clips longs, références et calibrage des voix (AF-43, 31/12/2026)](#clips-longs-références-et-calibrage-des-voix-af-43-31122026)
 
 ## llama-server avec Vulkan (AF-04, 25/12/2026)
 
@@ -970,3 +971,45 @@ Reprise, avec l'accord de Lucas : nouveau plafond de 150 Mo et coupure automatiq
 | 1,2 s | 0,80 s, 100 % | 0,59 s, 95 % |
 
 Elle classe à peu près, mais sa valeur est fausse au-delà de 0,5 s et elle signale à tort une phrase propre sur 12. Elle demande donc une écoute et ne rejette jamais seule.
+
+## Clips longs, références et calibrage des voix (AF-43, 31/12/2026)
+
+Mêmes extraits fabriqués qu'en AF-42 : **toujours aucun vrai extrait d'anime**, et aucun son n'a été écouté. Limite de 272 W, ComfyUI au repos, verrou de la carte tenu. Clips longs : l'extrait de 108 s répété.
+
+### Clip de 45 min
+
+| | 108 s | 15 min | 45 min |
+|---|---|---|---|
+| Séparation, chargement compris | 50 s | 388 s | 1150 s |
+| VRAM au plus haut, toute la carte | 4,20 Go | 4,20 Go | 4,20 Go |
+| Débordement en RAM | aucun | aucun | aucun |
+| Point chaud | 91 °C | 92 °C | 93 °C |
+
+- **La VRAM ne dépend pas de la durée** : la croissance de 1,4 Mo par seconde supposée en AF-42 était fausse. Le besoin annoncé de 8 Go tient donc à 45 min, avec 3,8 Go de marge. Il n'a pas changé.
+- **Puissance** : relevés jusqu'à 373 W à 45 min, limite toujours à 272 W, aucune pause ni coupure.
+- **Sur processeur, à 45 min** : analyse par `voice.py add` 31 s ; parole et empreintes 290 s et 2,2 Go de RAM ; jugement de 400 passages 90 s ; clip déjà fait, sauté en 1 s ; réponses d'écoute 0,4 s.
+- **Disque, à 45 min en stéréo 44,1 kHz** : 1,6 Go (682 Mo extraits, 682 Mo séparés, 250 Mo de passages). Un 5.1 en 48 kHz prendra plus.
+- **Non mesurés** : la RAM de la séparation à 45 min, et un vrai clip de cette durée.
+
+### Références apprises
+
+Deux clips de la même scène, stéréo puis 5.1, trois personnes, par les vrais moteurs.
+
+- Un seul choix « c'est lui » donne 5 références, de 178 à 193 Hz. Le second clip est alors reconnu seul : 8 passages acceptés, tous de la bonne personne.
+- **C'est un cas très facile** : même scène, mêmes phrases, même micro. Reconnaître quelqu'un d'un épisode à l'autre n'est pas prouvé.
+- Un passage refusé à l'écoute quitte les références, et le clip reconnu grâce à lui est signalé à refaire. Les mêmes réponses envoyées deux fois donnent le même rapport.
+- Parcours complet par les vrais moteurs : clip déposé avec un nom de voix piégé (`--track=9 ; $(id)`), gardé tel quel ; question de piste ; séparation ; choix ; second clip de 40 s reconnu seul ; premier clip retiré sans reste, et question reposée pour le second.
+- Choix oublié : les passages automatiques de ce clip sortent du dataset, la question revient. Autre choix : les références sont remplacées.
+
+### Outil de calibrage
+
+`scripts/calibrate-voice.py`, 9 réglages, 85 s pour 108 s de scène. Version 5.1 :
+
+| Durée minimale | Silence | Parole écartée, trop courte | Passages | Acceptés sans écoute | Passages à deux voix |
+|---|---|---|---|---|---|
+| 1,5 s | 300 ms | 3,4 % | 19 | 73 % de la parole | 1 |
+| **3 s** | **300 ms** (actuel) | 10,0 % | 16 | 68 % | 1 |
+| 2 s | 500 ms | 2,7 % | 17 | 59 % | 2 |
+| 1,5 s | 800 ms | 0 % | 13 | 16 % | 10 |
+
+Sur cet extrait, allonger le silence réunit deux personnes dans un même passage, alors que baisser la durée minimale perd moins de parole. **Aucun seuil n'a été changé** : à refaire sur un vrai extrait, à l'écoute. Arrêté pendant la séparation, ou avec une piste inexistante, l'outil n'a rien laissé derrière lui. Tué net (`SIGKILL`), il laisserait son dossier.

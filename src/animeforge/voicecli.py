@@ -44,7 +44,8 @@ def add_parser(commands):
 def engines_for(settings: Settings, simulate: bool) -> Engines:
     if not simulate:
         return real_engines(settings)
-    engines = fake_engines()
+    real = (settings.voice_dir / ".venv-prep").exists()  # les moteurs simulés n'y écrivent jamais
+    engines = fake_engines(voice_dir=None if real else settings.voice_dir)
     if terminal.service_runs(settings, engines):
         raise Refused("--simulate est impossible quand le service tourne : arrête-le, ou retire l'option.")
     return engines
@@ -82,7 +83,7 @@ def show(settings: Settings, voice: str | None) -> int:
               f"Aucune demande pour {voice}. Lance « animeforge voice prepare {voice} ».")
         return 0
     separations = {(r["voice"], r["scene"]): r["status"] for r in rows if r["step"] == "separation"}
-    for row in sorted(rows, key=lambda r: (r["voice"], r["name"], r["scene"], voicejobs.STEPS.index(r["step"]))):
+    for row in sorted(rows, key=lambda r: (r["voice"], r["name"], r["scene"], voicejobs.ORDER.index(r["step"]))):
         state = STATES[row["status"]]
         if row["step"] == "speakers" and row["status"] == "queued":
             before = separations.get((row["voice"], row["scene"]))

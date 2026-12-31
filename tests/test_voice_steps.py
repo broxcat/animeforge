@@ -91,6 +91,14 @@ def test_verdict_and_reason(speakers, similarity, in_group, change, verdict, rea
     assert found is verdict and reason in text and bool(text) is (verdict is not True)
 
 
+def test_numbers_in_sentences_use_a_comma(speakers):
+    poor = {"silence_ratio": 0.4, "clipping_ratio": 0.0012, "rt60_s": 0.9}
+    assert speakers.judge(poor, LIMITS, 0.52, True)[1] == (
+        "trop de silence (40%) ; saturation (0,12%) ; ressemblance moyenne (0,52) ; réverbération possible (environ 0,9 s)")
+    assert "(ressemblance 0,30)" in speakers.judge(GOOD, LIMITS, 0.3, True)[1]
+    assert "(0,20 au plus bas)" in speakers.judge(GOOD, LIMITS, 0.7, True, lowest=0.2)[1]
+
+
 def test_a_second_voice_asks_for_a_listen(speakers):
     assert speakers.judge(GOOD, LIMITS, 0.7, True, lowest=0.35) == (True, "")
     verdict, text = speakers.judge(GOOD, LIMITS, 0.7, True, lowest=0.2)
@@ -289,8 +297,8 @@ def test_only_distinct_references_count(cited):
     assert count == 1 and len(notes) == 2
 
 
-def arguments(speakers=None, target=None):
-    return types.SimpleNamespace(speakers=speakers, target=target)
+def arguments(speakers=None, target=None, forget=False):
+    return types.SimpleNamespace(speakers=speakers, target=target, forget=forget)
 
 
 @pytest.fixture
@@ -379,6 +387,229 @@ def test_a_finished_scene_is_tidied_when_a_test_line_is_added(speakers, voice, s
     lines(voice, "t;scene.mkv;4,9;8;")
     result = scene.run(voice)
     assert result["skipped"] and result["held_for_test"] == 1 and dataset(voice) == []
+
+
+# --- Références apprises, verdicts à l'écoute (AF-43)
+
+OTHER = "b" * 64
+
+
+@pytest.fixture
+def library(speakers, voice, tmp_path, monkeypatch):
+    """Deux clips de deux personnes, six passages de 4 s chacun. Tout est vrai sauf les sons et leurs empreintes."""
+    near, far = [1.0, 0.0], [0.0, 1.0]
+    registry = {digest: {"file": name, "state": "analysée", "track": {"offset_s": 0.0},
+                         "extracted": {"mix": f"data/01_extracted/essai/{name[0]}.wav"}}
+                for digest, name in ((SCENE, "a.mkv"), (OTHER, "b.mkv"))}
+    shared = types.SimpleNamespace(cut="cle", registry=registry, tests=[])
+    monkeypatch.setattr(type(voice), "registry", lambda self: registry)
+    monkeypatch.setattr(speakers, "test_ranges", lambda *_: (shared.tests, []))
+    monkeypatch.setattr(speakers, "analyse", lambda voice, entry, config: {
+        "key": shared.cut + entry["file"], "voice": "voix.wav", "speech_s": 48.0, "lost_s": 0.0, "too_short": 0,
+        "segments": [{"start_s": 5.0 * i, "end_s": 5.0 * i + 4, "speech_s": 3.8, "print": far if i in (0, 7) else near}
+                     for i in range(9)]})
+    monkeypatch.setattr(speakers, "grouped", lambda vectors, n: [1 if v == far else 2 for v in vectors])
+    monkeypatch.setitem(sys.modules, "soundfile", types.SimpleNamespace(
+        info=lambda path: types.SimpleNamespace(duration=4.0) if Path(path).is_file() else (_ for _ in ()).throw(OSError())))
+    monkeypatch.setitem(sys.modules, "common.speech_vad",
+                        types.SimpleNamespace(VAD_SR=1, load_16k=lambda path: ([0] * 9, 9.0)))
+    monkeypatch.setattr(speakers, "encoder", lambda config: None)
+    monkeypatch.setattr(speakers, "prints", lambda model, sounds: [near] * len(sounds))
+
+    def judged(voice, digest, entry, config, rows, analysis, groups, token, target, known):
+        kept = {Path(r["file"]).name: r for r in rows if r["scene_id"] == digest and speakers.by_hand(r)}
+        fresh = []
+        for i, (s, group) in enumerate(zip(analysis["segments"], groups)):
+            name = f"{digest[:8]}_{round(s['start_s'] * 1000):09d}_{round(s['end_s'] * 1000):09d}.wav"
+            sound = f"{digest}{i}".encode()
+            row = GOOD | {"file": f"data/03_segments/essai/{name}", "scene": entry["file"], "scene_id": digest,
+                          "start_s": s["start_s"], "end_s": s["end_s"], "duration_s": 4.0, "emotion": None,
+                          "similarity": 0.8, "similarity_min": 0.5, "f0_hz": 100.0 + 20 * i, "group": f"{group}-{token}",
+                          "reason": "", "auto": group == target, "validated": group == target, "validated_by": "auto",
+                          "test": False, "sha256": hashlib.sha256(sound).hexdigest()}
+            if name in kept:
+                row.update({key: kept[name][key] for key in ("validated", "validated_by", "emotion")})
+            for place in speakers.places(voice, config).values():
+                (place / name).unlink(missing_ok=True)
+            (tmp_path / row["file"]).parent.mkdir(parents=True, exist_ok=True)
+            (tmp_path / row["file"]).write_bytes(sound)
+            fresh.append(row)
+        return [r for r in rows if r["scene_id"] != digest] + fresh
+    monkeypatch.setattr(speakers, "judged", judged)
+    shared.run = lambda digest, *args, **more: speakers.process(voice, digest, registry[digest],
+                                                                arguments(2, *args, **more), CONFIG)
+
+    def group(digest, number=1):
+        """Le groupe `number` (1 : deux passages, 2 : sept) tel que la question le propose."""
+        with pytest.raises(speakers.Question) as asked:
+            shared.run(digest, forget=True)
+        assert asked.value.content["kind"] == "target"
+        return asked.value.content["choices"][number - 1]["id"]
+    shared.group = group
+    shared.learned = lambda: sorted(path.name for path in (voice.path / "references").glob("*.wav"))
+    shared.row = lambda name: next(row for row in voice.segments() if Path(row["file"]).stem == name)
+    from common import review
+    shared.review = lambda **verdicts: review.apply(voice, {
+        name: {"validated": value, "emotion": None} for name, value in verdicts.items()}, CONFIG)
+    return shared
+
+
+def test_a_human_choice_teaches_five_varied_passages(speakers, voice, library):
+    result = library.run(SCENE, library.group(SCENE, 2))
+    assert result["references"] == {"usable": 5, "needed": 5, "missing": 0} and not result["recognized"]
+    from common.voices import read_csv
+    lines = read_csv(voice.path / "references/references.csv")
+    assert {line["scene_id"] for line in lines} == {SCENE} and {line["fichier"] for line in lines} == set(library.learned())
+    pitches = sorted(library.row(Path(name).stem)["f0_hz"] for name in library.learned())
+    assert pitches[0] == 120 and pitches[-1] == 260  # la plus grave et la plus aiguë en sont
+    # Le clip suivant est reconnu seul, et n'apprend rien.
+    second = library.run(OTHER)
+    assert second["recognized"] and second["accepted"] == 7 and second["references"]["usable"] == 5
+    assert all(name.startswith("aaaaaaaa") for name in library.learned())
+
+
+def test_the_question_comes_back_until_there_are_enough(speakers, library):
+    result = library.run(SCENE, library.group(SCENE, 1))
+    assert result["references"]["missing"] == 3
+    with pytest.raises(speakers.Question) as asked:
+        library.run(OTHER)
+    assert asked.value.content["references"] == {"usable": 2, "needed": 5, "missing": 3}
+
+
+def test_a_human_choice_is_never_redone_by_its_own_references(library):
+    library.run(SCENE, library.group(SCENE, 2))
+    again = library.run(SCENE)
+    assert again["skipped"] and not again["recognized"]
+    library.run(OTHER)
+    assert library.run(OTHER)["skipped"]
+
+
+def test_a_new_cut_makes_the_old_choice_void(speakers, library):
+    library.run(SCENE, library.group(SCENE, 2))
+    library.cut = "autre découpage"
+    with pytest.raises(speakers.Question):  # ni l'ancien groupe, ni ses références ne servent
+        library.run(SCENE)
+    assert library.learned() == []
+
+
+def test_another_choice_replaces_the_references(speakers, voice, library):
+    library.run(SCENE, library.group(SCENE, 2))
+    library.run(OTHER)
+    before = library.learned()
+    result = library.run(SCENE, library.row("aaaaaaaa_000000000_000004000")["group"])
+    assert len(library.learned()) == 2 and not set(before) & set(library.learned())
+    assert result["recheck"] == [OTHER]  # reconnu avec des références retirées
+    assert any(name.startswith("bbbbbbbb") for name in dataset(voice))
+    with pytest.raises(speakers.Question):  # plus assez de références : la question, et rien de douteux ne reste
+        library.run(OTHER)
+    assert not any(name.startswith("bbbbbbbb") for name in dataset(voice))
+
+
+def test_forgetting_empties_the_dataset_and_asks_again(speakers, voice, library):
+    library.run(SCENE, library.group(SCENE, 2))
+    library.review(aaaaaaaa_000005000_000009000=True)
+    for _ in range(2):  # refaisable
+        with pytest.raises(speakers.Question) as asked:
+            library.run(SCENE, forget=True)
+        assert asked.value.content["kind"] == "target"
+        assert dataset(voice) == ["aaaaaaaa_000005000_000009000.wav"]  # confirmé à l'écoute : gardé
+        assert library.learned() == ["aaaaaaaa_000005000_000009000.wav"]
+    assert library.run(SCENE, "none")["accepted"] == 1 and library.learned() == []
+
+
+def test_a_forced_question_even_with_enough_references(speakers, library):
+    library.run(SCENE, library.group(SCENE, 2))
+    assert library.run(OTHER)["recognized"]
+    with pytest.raises(speakers.Question) as asked:
+        library.run(OTHER, forget=True)
+    assert asked.value.content["references"]["missing"] == 0
+
+
+def test_a_confirmed_passage_teaches_and_a_refused_one_no_longer_does(voice, library):
+    library.run(SCENE, library.group(SCENE, 2))
+    library.run(OTHER)
+    result = library.review(bbbbbbbb_000005000_000009000=True, aaaaaaaa_000005000_000009000=False)
+    assert "bbbbbbbb_000005000_000009000.wav" in library.learned()
+    assert "aaaaaaaa_000005000_000009000.wav" not in library.learned() and result["recheck"] == [OTHER]
+    assert result["references"]["usable"] == 6 and result["applied"] == 2
+
+
+def test_a_test_line_never_becomes_a_reference(voice, library):
+    library.run(SCENE, library.group(SCENE, 2))
+    library.tests = [(SCENE, 0, 24)]
+    library.review()
+    assert not any(int(name[9:18]) < 24000 for name in library.learned()) and len(library.learned()) == 3
+
+
+def test_a_poor_passage_is_never_learned(speakers, library):
+    row = segment(None, 1, 5, validated_by="manual", f0_hz=100.0, similarity_min=0.5) | GOOD
+    assert speakers.eligible([row], SCENE, None, CONFIG) == [row]
+    for change in ({"clipping_ratio": 0.01}, {"silence_ratio": 0.5}, {"rt60_s": 0.9}, {"similarity_min": 0.1},
+                   {"test": True}, {"validated": None}, {"validated_by": "auto"}):
+        assert speakers.eligible([row | change], SCENE, None, CONFIG) == []
+
+
+def test_references_put_by_hand_are_left_alone(voice, library):
+    root = voice.path / "references"
+    (root / "a-moi.wav").write_bytes(b"son")
+    (root / "references.csv").write_text("fichier;début;fin;émotion\na-moi.wav;0;4;joie\n", "utf-8-sig")
+    library.run(SCENE, library.group(SCENE, 2))
+    library.run(SCENE, "none")
+    from common.voices import read_csv
+    assert (root / "a-moi.wav").is_file() and library.learned() == ["a-moi.wav"]
+    assert [(line["fichier"], line["début"], line["émotion"]) for line in read_csv(root / "references.csv")] == [
+        ("a-moi.wav", "0", "joie")]
+
+
+def test_a_damaged_reference_is_copied_again(voice, library):
+    library.run(SCENE, library.group(SCENE, 2))
+    path = voice.path / "references" / library.learned()[0]
+    path.write_bytes(b"une autre personne")
+    library.review()
+    assert hashlib.sha256(path.read_bytes()).hexdigest() == library.row(path.stem)["sha256"]
+
+
+def test_a_reference_is_not_compared_with_itself(speakers):
+    name = "aaaaaaaa_000005000_000009000.wav"
+    assert speakers.same_passage(name, SCENE, 5, 9) and speakers.same_passage(name, SCENE, 8, 12)
+    assert not speakers.same_passage(name, SCENE, 9, 12) and not speakers.same_passage(name, OTHER, 5, 9)
+    assert not speakers.same_passage("a-moi.wav", SCENE, 5, 9)
+
+
+def test_verdicts_are_stored_and_replayed_without_harm(voice, library):
+    library.run(SCENE, library.group(SCENE, 2))
+    chosen = {"aaaaaaaa_000005000_000009000": False, "aaaaaaaa_000000000_000004000": True,
+              "aaaaaaaa_000010000_000014000": None, "cccccccc_000010000_000014000": True}
+    first = library.review(**chosen)
+    manifest = (voice.path / "dataset/manifest.jsonl").read_bytes()
+    assert library.review(**chosen) == first and (voice.path / "dataset/manifest.jsonl").read_bytes() == manifest
+    assert first["unknown"] == ["cccccccc_000010000_000014000"] and first["applied"] == 3
+    assert first["scenes"][SCENE] == {"segments": 9, "accepted": 6, "review": 1, "rejected": 2, "held_for_test": 0,
+                                      "manual": 3, "accepted_s": 24.0}
+    assert "04_speaker" in library.row("aaaaaaaa_000010000_000014000")["file"]
+    library.run(SCENE, "none")  # nouveau calcul : les verdicts restent, douteux compris
+    assert dataset(voice) == ["aaaaaaaa_000000000_000004000.wav"]
+    assert library.row("aaaaaaaa_000010000_000014000")["validated"] is None
+
+
+def test_an_accepted_test_line_never_enters_the_dataset(voice, library):
+    library.run(SCENE, library.group(SCENE, 2))
+    library.tests = [(SCENE, 5.5, 6)]
+    result = library.review(aaaaaaaa_000005000_000009000=True)
+    assert result["scenes"][SCENE]["held_for_test"] == 1
+    assert "aaaaaaaa_000005000_000009000.wav" not in dataset(voice) + library.learned()
+
+
+@pytest.mark.parametrize("wrong", ["{", "{}", "[1]", '[{"segment": "x"}]',
+                                   '[{"segment": "../../aaaaaaaa_000005000_000009000", "validated": true, "emotion": null}]',
+                                   '[{"segment": "aaaaaaaa_000005000_000009000", "validated": 1, "emotion": null}]',
+                                   '[{"segment": "aaaaaaaa_000005000_000009000", "validated": true, "emotion": "faim"}]',
+                                   '[{"segment": "aaaaaaaa_000005000_000009000", "validated": true, "emotion": ["joie"]}]'])
+def test_a_wrong_verdict_refuses_them_all(speakers, tmp_path, wrong):
+    from common import review
+    (tmp_path / "v.json").write_text(wrong)
+    with pytest.raises(speakers.VoiceError):
+        review.read(tmp_path / "v.json", {"joie": 1})
 
 
 @pytest.mark.skipif(not PREP.exists(), reason=".venv-prep absent")

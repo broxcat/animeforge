@@ -99,16 +99,17 @@ def reorder(db: Database, idents: list[str]):
 
 
 def public(db: Database, summary=None, viewer: str | None = None, own: bool = False,
-           names: dict[str, str] | None = None) -> dict:
+           names: dict[str, str] | None = None, label=None) -> dict:
     """Avec `viewer`, les demandes des autres comptes n'ont ni nom, ni texte, ni identifiant de film. Avec `own`, la
     file d'un utilisateur : les siennes seulement, sans aucun numéro commun aux comptes.
 
-    `names` (uid -> identifiant) ajoute `owner` à la file de l'administrateur, jamais à celle d'un utilisateur."""
+    `names` (uid -> identifiant) ajoute `owner` à la file de l'administrateur, jamais à celle d'un utilisateur.
+    `label(db, voix)` donne le nom d'une voix."""
     with db.reading():
-        return _public(db, summary, viewer, own, None if own else names)
+        return _public(db, summary, viewer, own, None if own else names, label)
 
 
-def _public(db: Database, summary, viewer: str | None, own: bool, names: dict[str, str] | None) -> dict:
+def _public(db: Database, summary, viewer: str | None, own: bool, names: dict[str, str] | None, label) -> dict:
     """Sans écrire : une entrée pas encore placée apparaît au prochain calcul ou à la prochaine demande."""
     now, found, before, holding, ahead = state(db), [], 0, None, 0
     for entry in entries(db):
@@ -125,8 +126,8 @@ def _public(db: Database, summary, viewer: str | None, own: bool, names: dict[st
             if not rows:
                 continue
             seconds = 0  # durée jamais mesurée par scène : aucune estimation
-            shown = {"film": None, "batch": None, "name": f"Voix {entry['ref']}", "paused": False,
-                     "running": any(r["status"] == "running" for r in rows)}
+            shown = {"film": None, "batch": None, "name": f"Voix {label(db, entry['ref']) if label else entry['ref']}",
+                     "paused": False, "running": any(r["status"] == "running" for r in rows)}
         else:
             rows = db.conn.execute("SELECT * FROM media WHERE batch = ? AND status IN ('queued', 'running')",
                                    (entry["ref"],)).fetchall()
@@ -135,9 +136,12 @@ def _public(db: Database, summary, viewer: str | None, own: bool, names: dict[st
             seconds = round(sum(catalog.seconds(r["model"], r["resolution"], r["ratio"]) for r in rows))
             shown = {"film": None, "batch": entry["ref"], "name": rows[0]["prompt"][:80], "paused": False,
                      "running": any(r["status"] == "running" for r in rows)}
-        shown = {"id": str(entry["id"]), "kind": entry["kind"], **shown, "estimate": seconds, "starts_in": before}
-        if entry["kind"] == "voice":  # sans compte : les voix sont à l'administrateur
-            shown["mine"], owner = True, viewer
+        shown = {"id": str(entry["id"]), "kind": entry["kind"], "voice": None, **shown, "estimate": seconds,
+                 "starts_in": before}
+        if entry["kind"] == "voice":  # créée au terminal, sans ligne : elle est à l'administrateur
+            found_voice = db.conn.execute("SELECT owner FROM voices WHERE id = ?", (entry["ref"],)).fetchone()
+            owner = found_voice["owner"] if found_voice else viewer
+            shown.update(voice=entry["ref"], mine=viewer is None or owner == viewer)
         else:
             project = entry["ref"] if entry["kind"] == "film" else rows[0]["project"]
             owner = owned.project_owner(db, project)
@@ -145,12 +149,13 @@ def _public(db: Database, summary, viewer: str | None, own: bool, names: dict[st
         if names is not None:
             shown["owner"] = names.get(owner)
         if not shown["mine"]:
-            shown.update(film=None, batch=None, name="")
+            shown.update(film=None, batch=None, voice=None, name="")
         if not (shown["paused"] or now["paused"]):
             before += seconds
         if not own:
             found.append(shown)
         elif shown["mine"] and entry["kind"] != "voice":  # son identifiant : celui de sa propre demande
+            del shown["voice"]  # les voix ne sont pas dans la file d'un utilisateur
             found.append({**shown, "id": entry["ref"], "ahead": ahead})
         ahead += 1
         if not own and entry["id"] == now["holder"] and not shown["paused"] and entry["kind"] != "voice":

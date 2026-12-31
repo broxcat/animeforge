@@ -15,6 +15,7 @@ LOCAL = [ipaddress.ip_network(n) for n in
          ("127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "::1/128", "fe80::/10", "fc00::/7")]
 SAFE = {"GET", "HEAD"}
 SMALL_BODY = 64 * 1024
+CHUNK = "/api/voices/[a-z0-9_]+/clips/[0-9a-z-]+/chunk"  # un morceau de clip (AF-43)
 
 # Tout ce qu'un compte sans les droits d'administrateur peut appeler. Liste fermée : une route oubliée ou
 # ajoutée plus tard est refusée.
@@ -94,8 +95,8 @@ class Guard:
     """Passe avant toute route. La session trouvée est rangée dans scope["animeforge.session"]."""
 
     def __init__(self, app, accounts: Accounts, names: set[str], open_paths: set[tuple[str, str]],
-                 upload_path: str, upload_limit: int, activated=lambda uid: False):
-        self.activated = activated
+                 upload_path: str, upload_limit: int, activated=lambda uid: False, chunk_limit: int = 0):
+        self.activated, self.chunk_limit = activated, chunk_limit
         self.app, self.accounts, self.names = app, accounts, names
         self.open_paths, self.upload_path, self.upload_limit = open_paths, upload_path, upload_limit
 
@@ -142,10 +143,15 @@ class Guard:
             return 403, "Requête venue d'un autre site."
         if method not in SAFE:
             limit = self.upload_limit if path == self.upload_path else SMALL_BODY
+            chunk = method == "PUT" and re.fullmatch(CHUNK, path)
+            if chunk:
+                limit = self.chunk_limit
             length = headers.get(b"content-length", b"")
             if b"transfer-encoding" in headers or (length and not length.isdigit()):
                 return 411, "Taille de la requête inconnue."
             if int(length or 0) > limit:
+                if chunk:
+                    return 413, f"Morceau trop gros : {limit // 1_000_000} Mo au plus."
                 return 413, f"Fichier trop lourd : {limit // 1_000_000} Mo au plus." if limit > SMALL_BODY \
                     else "Requête trop longue."
         if path.startswith("/api") and (method, path) not in self.open_paths:

@@ -79,19 +79,21 @@ class Voice:
     @classmethod
     def create(cls, voice_id, lang, character) -> "Voice":
         voice = cls(voice_id)
-        if voice.path.exists():
+        if (voice.path / "voice.yaml").exists():
             raise VoiceError(f"{voice_id} existe déjà, rien n'a été modifié")
         for name in FOLDERS:
-            (voice.path / name).mkdir(parents=True)
+            (voice.path / name).mkdir(parents=True, exist_ok=True)
+        for name, header in (("references/references.csv", REFERENCES_HEADER),
+                             ("test/repliques.csv", TEST_HEADER)):
+            if not (voice.path / name).exists():
+                # utf-8-sig et « ; » : ouverture directe dans Excel en français.
+                write_text(voice.path / name, ";".join(header) + "\n", "utf-8-sig")
+        # En dernier : une création coupée se rejoue.
         write_text(voice.path / "voice.yaml", yaml.safe_dump(
             {"format": 1, "id": voice_id, "personnage": character, "langue": lang,
              "usage": "private",
              # Fixée une fois pour toutes les versions, après mesure des aigus.
              "sample_rate": None}, allow_unicode=True, sort_keys=False))
-        for name, header in (("references/references.csv", REFERENCES_HEADER),
-                             ("test/repliques.csv", TEST_HEADER)):
-            # utf-8-sig et « ; » : ouverture directe dans Excel en français.
-            write_text(voice.path / name, ";".join(header) + "\n", "utf-8-sig")
         return voice
 
     @classmethod

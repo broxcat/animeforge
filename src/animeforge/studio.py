@@ -1,7 +1,7 @@
 """Bibliothèque de l'interface, et le fil qui calcule la file commune : un calcul à la fois.
 
 La file (filmqueue) mêle les images de la page Générer (table `media`), les calculs des films (table `tasks`) et les
-étapes des voix (table `voice_requests`).
+étapes des voix (tables `voice_requests` et `voice_work`).
 Après un arrêt, ce qui était `running` repasse en attente ; sa graine est déjà choisie, le résultat sera donc le même.
 Un seul processus calcule : celui qui tient `file.lock`, le service, ou le terminal quand le service est arrêté.
 """
@@ -20,7 +20,7 @@ from contextlib import closing, contextmanager
 
 from starlette.concurrency import run_in_threadpool
 
-from animeforge import catalog, credits, filmqueue, films, owned, pictures, thermal, voicejobs
+from animeforge import catalog, credits, filmqueue, films, owned, pictures, thermal, voicejobs, voices
 from animeforge.comfy import ComfyDown
 from animeforge.config import Settings
 from animeforge.db import Database
@@ -221,6 +221,7 @@ class Studio:
         self.current: str | None = None  # image de la page Générer en cours
         self.task = None  # calcul de film en cours
         self.voicing = None  # étape de voix en cours
+        self.voiced: str | None = None  # compte de la voix en cours, à qui dire son avancement
         self.cancel = threading.Event()
         self.live: dict = {}
         self.resumed: str | None = None
@@ -247,6 +248,8 @@ class Studio:
             else:
                 db.conn.execute("INSERT OR IGNORE INTO projects (id, idea, name) VALUES (?, '', ?)",
                                 (DEFAULT_PROJECT, owned.DEFAULT_NAME))
+        with self.db() as db:
+            voices.recover(db, self.settings)
         self.sync_accounts()  # une coupure a pu tomber entre les deux bases
 
     def _retire(self, db: Database) -> list[str]:
@@ -683,7 +686,7 @@ class Studio:
                 if found is None:
                     return None
                 kind, row = found
-                table = {"images": "media", "film": "tasks", "voice": "voice_requests"}[kind]
+                table = voicejobs.table(row) if kind == "voice" else {"images": "media", "film": "tasks"}[kind]
                 db.conn.execute(f"UPDATE {table} SET status = 'running' WHERE id = ?", (row["id"],))
                 if kind == "film":
                     films.touch(db, row["project"])
@@ -811,18 +814,35 @@ class Studio:
             self._publish_film_live(task["project"], None)
 
     def _voice(self, row):
-        """Une étape de voix pour une scène. Comme un film : la carte sous le verrou, jamais pendant un rendu."""
-        engine = getattr(self.engines, row["step"])  # une étape porte le nom de son moteur
-        job = Job(row["step"], "", params={"voice": row["voice"], "scene": row["scene"], "speakers": row["speakers"],
-                                           "target": row["target"]},
-                  progress=self._progress, paused=self._paused, cancelled=self._voice_cancelled(row["id"]))
-        outcome, stop = {"status": "queued"}, None
+        """Une étape de voix, puis les effacements qu'elle retenait."""
         try:
+            with voices.computing(self.settings, row["voice"]):
+                self._voice_step(row)
+        finally:
+            with self.db() as db:
+                voices.sweep(db, self.settings)  # la vidéo analysée s'efface
+
+    def _voice_step(self, row):
+        """Comme un film : la carte sous le verrou, jamais pendant un rendu."""
+        outcome, stop, sent = {"status": "queued"}, None, {}
+        try:
+            with self.db() as db:
+                if not voicejobs.exists(db, row):  # annulée avant d'avoir commencé
+                    raise Cancelled("demande annulée")
+                found = db.conn.execute("SELECT owner FROM voices WHERE id = ?", (row["voice"],)).fetchone()
+                self.voiced = found and found["owner"]
+                self._voice_live(0, 0)
+                params, sent = voices.prepare_job(db, self.settings, row)
+            engine = getattr(self.engines, row["step"], None)  # une étape porte le nom de son moteur
             if engine is None:
                 raise RuntimeError("Le moteur voix n'est pas disponible dans cette installation.")
+            job = Job(row["step"], "", params=params, progress=self._progress, paused=self._paused,
+                      cancelled=self._voice_cancelled(row))
             self._use(engine)
             outcome = voicejobs.outcome(engine.run(job).text)
             self._set_queue(waiting=None)
+        except Refused as error:  # la place manque, ou le clip n'est plus là
+            outcome = voicejobs.failure(str(error))
         except Cancelled:
             pass  # annulation (la demande n'existe plus) ou arrêt : elle reprendra au redémarrage
         except Exception as error:
@@ -834,6 +854,8 @@ class Studio:
             if waiting:
                 with self.lock:
                     self._wait(waiting)
+            elif disk_full(error) and self.voiced:  # un clip de la page : la file des films continue
+                outcome = voicejobs.failure(voices.DISK_FULL)
             elif is_general(error):
                 stop = explain(error)[0]
             else:
@@ -842,14 +864,50 @@ class Studio:
             with self.lock:
                 self.voicing, self.live = None, {}
             try:
-                with self.db() as db, db.transaction():
-                    voicejobs.finish(db, row["id"], **outcome)  # sans effet si la demande a été annulée
-                    filmqueue.sync(db)
+                with self.db() as db:
+                    with db.transaction():
+                        if voicejobs.exists(db, row):  # une demande annulée n'a aucune suite
+                            voicejobs.finish(db, row, **voices.after(db, row, outcome, sent))
+                        filmqueue.sync(db)
+                if self.voiced:
+                    self.publish("voice_live", {"id": row["voice"], "clip": None, "step": None, "value": 0, "max": 0,
+                                                "elapsed": 0, "pause": None}, self.voiced)
             finally:  # l'arrêt ne s'annonce qu'une fois la demande remise en attente
                 if stop:
                     self._set_queue(error=stop)
 
-    def _voice_cancelled(self, ident: int):
+    def _voice_paused(self, said: str | None):
+        """La pause d'une étape de voix, redite toutes les 2 s : une page ouverte entre-temps l'apprend aussi."""
+        if self.cancel.is_set() or (not said and not self.live.get("pause")):
+            return
+        if said == self.live.get("pause") and time.monotonic() - self.live.get("said", 0) < 2:
+            return
+        self.live.update(pause=said, said=time.monotonic())
+        self._voice_live(self.live.get("value", 0), self.live.get("max", 0))
+
+    def _voice_live(self, value: int, maximum: int):
+        row = self.voicing
+        if not (row and self.voiced):
+            return
+        self.live.update(value=value, max=maximum)
+        with self.db() as db:
+            clip = db.conn.execute("SELECT id FROM voice_clips WHERE voice = ? AND digest = ? AND deleted = 0",
+                                   (row["voice"], row["scene"])).fetchone()
+        self.publish("voice_live", {"id": row["voice"], "clip": clip and clip["id"], "step": row["step"],
+                                    "value": value, "max": maximum, "pause": self.live.get("pause"),
+                                    "elapsed": round(time.monotonic() - self.live.get("started", time.monotonic()), 1)},
+                     self.voiced)
+
+    def cancel_voice(self, ident: str):
+        """Après le retrait des demandes : le calcul en cours s'arrête, et ce qui attendait la carte le quitte."""
+        with self.lock:
+            if self.voicing and self.voicing["voice"] == ident and self.voicing["step"] in ("analysis", *voicejobs.STEPS):
+                self.cancel.set()
+            if self.voicing is None:
+                self.retry_at = 0.0
+        self.wake.set()
+
+    def _voice_cancelled(self, row):
         """Annulée : sa ligne a disparu, qu'elle l'ait été par ce processus ou par le terminal."""
         looked = [0.0]
 
@@ -860,7 +918,7 @@ class Studio:
                 return False
             looked[0] = time.monotonic()
             with self.db() as db:
-                if not voicejobs.exists(db, ident):
+                if not voicejobs.exists(db, row):
                     self.cancel.set()
             return self.cancel.is_set()
         return cancelled
@@ -917,7 +975,8 @@ class Studio:
     def queue_view(self, db: Database, user: str | None = None) -> dict:
         """La file de l'administrateur, ou celle d'un utilisateur."""
         names = None if user or not self.names else self.names()
-        found = filmqueue.public(db, viewer=user or self.admin(), own=bool(user), names=names)
+        found = filmqueue.public(db, viewer=user or self.admin(), own=bool(user), names=names,
+                                 label=voices.label(self.settings))
         fault = self.fault and (filmqueue.STOPPED if user else self.fault)
         return {**found, "error": found["error"] or fault}
 
@@ -971,9 +1030,11 @@ class Studio:
         self._film_live()
 
     def _progress(self, value: int, maximum: int):
+        if self.voicing:
+            return self._voice_live(value, maximum)
         with self.lock:
             if (self.current is None and self.task is None) or self.cancel.is_set():
-                return  # une étape de voix n'a pas d'avancement à montrer
+                return
             step = "Dessin" if self.task is None or self.task["kind"] == "image" else "Calcul"
             self.live.update(step=step if value < maximum else "Finition", value=value, max=maximum)
             ident = self.current
@@ -981,13 +1042,16 @@ class Studio:
 
     def _paused(self, cause: str | None, degrees: float):
         """Appelé sans cesse pendant que la carte refroidit, puis avec None à la reprise."""
+        hot = cause and degrees >= thermal.guard().limits.cool
+        said = cause and f"Pause, {'carte trop chaude' if hot else 'la carte refroidit'} ({degrees:.0f} °C)"
+        if self.voicing:
+            return self._voice_paused(said)
         with self.lock:
             if (self.current is None and self.task is None) or self.cancel.is_set():
                 return  # « Annulation » reste affiché
             if cause:
                 self.resumed = self.resumed or self.live["step"]
-                hot = degrees >= thermal.guard().limits.cool
-                step = f"Pause, {'carte trop chaude' if hot else 'la carte refroidit'} ({degrees:.0f} °C)"
+                step = said
                 if cause == "coupure":  # le calcul coupé sera refait depuis le début
                     self.live.update(value=0, max=0)
             else:

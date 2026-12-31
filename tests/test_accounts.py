@@ -107,7 +107,7 @@ def test_every_route_is_refused_unless_listed(app, store, temporary):
             else:
                 assert reply.status_code == 403, (method, path, reply.status_code)
                 computing = (path.startswith(("/api/films", "/api/takes", "/api/creations")) and path != "/api/{path:path}"
-                             or path.endswith(("/redo", "/retry", "/cancel")))
+                             or path.endswith(("/redo", "/retry", "/cancel")) and not path.startswith("/api/voices"))
                 wanted = "provisoire" if temporary else "bientôt" if computing else "administrateur"
                 assert wanted in reply.json()["detail"], (method, path)
     with browser(app) as admin:

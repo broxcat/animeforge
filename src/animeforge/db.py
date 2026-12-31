@@ -155,6 +155,63 @@ CREATE TABLE IF NOT EXISTS voice_requests (
     updated REAL NOT NULL,
     UNIQUE (voice, scene, step)
 );
+-- Page Voix (AF-43). Tables à part : une version précédente les ignore, et ne voit donc jamais les étapes qu'elle
+-- ne sait pas calculer (`voice_work`).
+CREATE TABLE IF NOT EXISTS voices (
+    id TEXT PRIMARY KEY,                        -- dossier de moteur-voix/voices
+    owner TEXT NOT NULL,                        -- uid du compte
+    name TEXT NOT NULL,
+    lang TEXT NOT NULL,
+    refs TEXT,                                  -- JSON {usable, needed, missing}, dernier rapport du moteur
+    deleted INTEGER NOT NULL DEFAULT 0,         -- ses fichiers restent à effacer
+    created REAL NOT NULL,
+    updated REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS voice_clips (
+    id TEXT PRIMARY KEY,
+    voice TEXT NOT NULL,
+    name TEXT NOT NULL,                         -- nom d'origine, pour l'affichage
+    ext TEXT NOT NULL,
+    size INTEGER NOT NULL,
+    head TEXT NOT NULL,                         -- SHA-256 du premier et du dernier Mo, calculée par la page
+    digest TEXT,                                -- SHA-256 entier : le dépôt est terminé et vérifié
+    duration REAL,
+    speakers INTEGER,
+    track INTEGER,
+    analysed INTEGER NOT NULL DEFAULT 0,        -- audio extrait et enregistré : la vidéo n'a plus à rester
+    cleared INTEGER NOT NULL DEFAULT 0,         -- la vidéo est effacée
+    finished INTEGER NOT NULL DEFAULT 0,
+    chosen_by TEXT,                             -- user ou auto
+    forget INTEGER NOT NULL DEFAULT 0,          -- « Refaire » : oublier la personne choisie
+    result TEXT,                                -- JSON
+    deleted INTEGER NOT NULL DEFAULT 0,         -- sa vidéo reste à effacer
+    created REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS voice_clips_voice ON voice_clips (voice);
+CREATE TABLE IF NOT EXISTS voice_work (         -- étapes analysis, review et drop
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    voice TEXT NOT NULL,
+    scene TEXT NOT NULL,                        -- empreinte du clip ; vide pour review
+    name TEXT NOT NULL,
+    step TEXT NOT NULL,
+    track INTEGER,
+    status TEXT NOT NULL DEFAULT 'queued',
+    question TEXT,
+    error TEXT,
+    result TEXT,
+    created REAL NOT NULL,
+    updated REAL NOT NULL,
+    UNIQUE (voice, scene, step)
+);
+CREATE TABLE IF NOT EXISTS voice_answers (      -- réponses sur les passages : l'état voulu, en entier
+    voice TEXT NOT NULL,
+    segment TEXT NOT NULL,
+    validated INTEGER,                          -- 1, 0 ou NULL (à écouter)
+    emotion TEXT,
+    applied INTEGER NOT NULL DEFAULT 0,         -- écrite dans le jeu de données
+    updated REAL NOT NULL,
+    PRIMARY KEY (voice, segment)
+);
 -- Crédits (AF-38). Tables à part, et colonnes ajoutées avec une valeur par défaut : une version précédente les ignore.
 CREATE TABLE IF NOT EXISTS credit_accounts (    -- la ligne existe dès que l'administrateur a réglé ce compte
     uid TEXT PRIMARY KEY,

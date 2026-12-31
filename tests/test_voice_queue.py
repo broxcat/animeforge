@@ -352,7 +352,7 @@ def test_with_the_simulated_engines_of_the_lab(world):
     with closing(Database(world.settings.db_path)) as db:
         asked = voicejobs.question_of(voicejobs.requests(db, "sukuna_vo")[-1])
     assert asked["kind"] == "target" and asked["audio"] and voicejobs.choice_ids(asked)[-1] == "none"
-    assert voicecli.described(asked["choices"][0]).endswith("par exemple 0:00.0 à 0:05.0")
+    assert "par exemple 0:00.0 à 0:05.0" in voicecli.described(asked["choices"][0])
     world.change(voicejobs.answer, "sukuna_vo", target=voicejobs.choice_ids(asked)[0])
     drain(studio)
     assert set(world.states().values()) == {"done"}
@@ -398,7 +398,7 @@ def test_only_the_administrator_sees_the_voices_in_the_queue(world, account, tmp
 @pytest.fixture
 def terminal(world, monkeypatch):
     monkeypatch.setattr(voicecli, "real_engines", lambda settings: world.engines())
-    monkeypatch.setattr(voicecli, "fake_engines", world.engines)
+    monkeypatch.setattr(voicecli, "fake_engines", lambda **_: world.engines())
     monkeypatch.setattr(voicecli.terminal, "WAIT", 0.01)
     return world
 

@@ -1,7 +1,8 @@
-"""Demandes du moteur voix (AF-42) : une par voix, scène et étape, dans la file commune.
+"""Demandes du moteur voix (AF-42, AF-43) : une par voix, scène et étape, dans la file commune.
 
-La séparation (étape 05) puis le découpage (étape 06) d'une scène. Une question sort la demande de la file sans
-retenir les autres ; la réponse l'y remet. Fonctions appelées dans une transaction.
+La séparation (étape 05) puis le découpage (étape 06) d'une scène sont dans `voice_requests` ; l'analyse d'un clip
+déposé, l'écriture des réponses d'écoute et le retrait d'une scène sont dans `voice_work`. Une question sort la demande
+de la file sans retenir les autres ; la réponse l'y remet. Fonctions appelées dans une transaction.
 """
 
 import json
@@ -13,11 +14,23 @@ from animeforge.db import Database
 from animeforge.films import Refused
 
 STEPS = ("separation", "speakers")
-STEP_NAMES = {"separation": "séparation", "speakers": "découpage"}
+WORK = ("drop", "review", "analysis")
+ORDER = (*WORK, *STEPS)  # dans une voix : les étapes courtes, les analyses, les séparations, puis les découpages
+STEP_NAMES = {"separation": "séparation", "speakers": "découpage", "analysis": "analyse",
+              "review": "réponses d'écoute", "drop": "retrait d'un clip"}
 VOICE = re.compile(r"[a-z0-9]+(_[a-z0-9]+)*")  # même règle que moteur-voix/scripts/common/voices.py
+# Les deux tables vues comme une seule ; `work` dit de laquelle vient la ligne.
+ALL = ("WITH voice_all AS (SELECT id, voice, scene, name, step, speakers, target, NULL AS track, status, question, "
+       "error, result, created, updated, 0 AS work FROM voice_requests UNION ALL SELECT id, voice, scene, name, step, "
+       "NULL, NULL, track, status, question, error, result, created, updated, 1 FROM voice_work) ")
 # Attend et peut être calculée : le découpage d'une scène attend sa séparation.
-ELIGIBLE = ("(r.status = 'queued' AND (r.step = 'separation' OR NOT EXISTS (SELECT 1 FROM voice_requests s "
+ELIGIBLE = ("(r.status = 'queued' AND (r.step != 'speakers' OR NOT EXISTS (SELECT 1 FROM voice_requests s "
             "WHERE s.voice = r.voice AND s.scene = r.scene AND s.step = 'separation' AND s.status != 'done')))")
+RANK = "CASE step " + " ".join(f"WHEN '{step}' THEN {i}" for i, step in enumerate(ORDER)) + " END"
+
+
+def table(row) -> str:
+    return "voice_work" if row["work"] else "voice_requests"
 
 
 def scenes(settings: Settings, voice: str) -> list[tuple[str, str]]:
@@ -44,7 +57,7 @@ def scenes(settings: Settings, voice: str) -> list[tuple[str, str]]:
 
 def requests(db: Database, voice: str | None = None) -> list:
     where, args = ("WHERE voice = ?", [voice]) if voice else ("", [])
-    return db.conn.execute(f"SELECT * FROM voice_requests {where} ORDER BY voice, name, scene, id", args).fetchall()
+    return db.conn.execute(f"{ALL}SELECT * FROM voice_all {where} ORDER BY voice, name, scene, id", args).fetchall()
 
 
 def prepare(db: Database, voice: str, found: list[tuple[str, str]], speakers: int | None = None) -> int:
@@ -84,7 +97,7 @@ def answer(db: Database, voice: str, scene: str | None = None, speakers: int | N
     """Répond aux questions en attente de cette voix (ou d'une scène, par le début de son empreinte ou son nom)."""
     kind, column, value = ("speakers", "speakers", speakers) if target is None else ("target", "target", target)
     asked = [r for r in requests(db, voice)
-             if r["status"] == "question" and question_of(r)["kind"] == kind
+             if not r["work"] and r["status"] == "question" and question_of(r)["kind"] == kind
              and (scene is None or r["name"] == scene or r["scene"].startswith(scene))]
     if not asked:
         what = "le nombre de personnes" if kind == "speakers" else "le choix de la voix"
@@ -106,36 +119,39 @@ def answer(db: Database, voice: str, scene: str | None = None, speakers: int | N
 
 
 def cancel(db: Database, voice: str) -> int:
-    """Retire toutes les demandes de la voix ; les fichiers déjà produits restent."""
-    return db.conn.execute("DELETE FROM voice_requests WHERE voice = ?", (voice,)).rowcount
+    """Retire les calculs demandés pour la voix ; les fichiers déjà produits restent. Les réponses d'écoute et le
+    retrait d'un clip supprimé ne sont pas des calculs à annuler."""
+    return (db.conn.execute("DELETE FROM voice_requests WHERE voice = ?", (voice,)).rowcount
+            + db.conn.execute("DELETE FROM voice_work WHERE voice = ? AND step = 'analysis'", (voice,)).rowcount)
 
 
 def waiting(db: Database) -> list[str]:
     """Les voix qui ont quelque chose à calculer, dans l'ordre de leur demande."""
     return [r["voice"] for r in db.conn.execute(
-        f"SELECT voice, MIN(updated) FROM voice_requests r WHERE status = 'running' OR {ELIGIBLE} "
+        f"{ALL}SELECT voice, MIN(updated) FROM voice_all r WHERE status = 'running' OR {ELIGIBLE} "
         "GROUP BY voice ORDER BY 2, 1")]
 
 
 def pending(db: Database, voice: str, step: str | None = None):
-    """La prochaine demande à calculer : toutes les séparations, puis les découpages."""
+    """La prochaine demande à calculer, dans l'ordre `ORDER`."""
     return db.conn.execute(
-        f"SELECT * FROM voice_requests r WHERE voice = ? AND {ELIGIBLE} AND (? IS NULL OR step = ?) "
-        "ORDER BY step != 'separation', id LIMIT 1", (voice, step, step)).fetchone()
+        f"{ALL}SELECT * FROM voice_all r WHERE voice = ? AND {ELIGIBLE} AND (? IS NULL OR step = ?) "
+        f"ORDER BY {RANK}, id LIMIT 1", (voice, step, step)).fetchone()
 
 
 def open_requests(db: Database, voice: str) -> list:
-    return db.conn.execute(f"SELECT * FROM voice_requests r WHERE voice = ? AND (status = 'running' OR {ELIGIBLE})",
+    return db.conn.execute(f"{ALL}SELECT * FROM voice_all r WHERE voice = ? AND (status = 'running' OR {ELIGIBLE})",
                            (voice,)).fetchall()
 
 
 def requeue(db: Database):
     """Après un arrêt, ce qui était en cours repasse en attente. L'étape saute ce qu'elle avait déjà écrit."""
-    db.conn.execute("UPDATE voice_requests SET status = 'queued' WHERE status = 'running'")
+    for name in ("voice_requests", "voice_work"):
+        db.conn.execute(f"UPDATE {name} SET status = 'queued' WHERE status = 'running'")
 
 
-def exists(db: Database, ident: int) -> bool:
-    return db.conn.execute("SELECT 1 FROM voice_requests WHERE id = ?", (ident,)).fetchone() is not None
+def exists(db: Database, row) -> bool:
+    return db.conn.execute(f"SELECT 1 FROM {table(row)} WHERE id = ?", (row["id"],)).fetchone() is not None
 
 
 def failure(error: str) -> dict:
@@ -154,7 +170,7 @@ def outcome(report: str | None) -> dict:
             asked = found["question"]
             # « kind » en tête ; le reste (nombre maximal, fichier à écouter) est gardé pour le terminal.
             question = {"kind": asked["kind"], **asked, "text": str(asked["text"]), "choices": asked.get("choices") or []}
-            if question["kind"] in ("speakers", "target"):
+            if question["kind"] in ("speakers", "target", "track"):
                 return {"status": "question", "question": json.dumps(question, ensure_ascii=False)}
         elif status == "error" and found.get("error"):
             return failure(str(found["error"]))
@@ -164,9 +180,25 @@ def outcome(report: str | None) -> dict:
                    "l'erreur revient, lance « journalctl -u animeforge-web » dans le container.")
 
 
-def finish(db: Database, ident: int, **values):
+def finish(db: Database, row, **values):
     values["updated"] = time.time()
     if values["status"] == "queued":
         del values["updated"]  # elle garde sa place
-    db.conn.execute(f"UPDATE voice_requests SET {', '.join(f'{k} = ?' for k in values)} WHERE id = ?",
-                    [*values.values(), ident])
+    db.conn.execute(f"UPDATE {table(row)} SET {', '.join(f'{k} = ?' for k in values)} WHERE id = ?",
+                    [*values.values(), row["id"]])
+
+
+def request(db: Database, voice: str, scene: str, name: str, step: str, speakers: int | None = None):
+    """Met l'étape en attente, neuve ou déjà là : son erreur, sa question et son choix sont oubliés."""
+    now = time.time()
+    if step in WORK:
+        db.conn.execute(
+            "INSERT INTO voice_work (voice, scene, name, step, created, updated) VALUES (?, ?, ?, ?, ?, ?) "
+            "ON CONFLICT (voice, scene, step) DO UPDATE SET status = 'queued', error = NULL, question = NULL, "
+            "name = excluded.name, updated = excluded.updated", (voice, scene, name, step, now, now))
+    else:
+        db.conn.execute(
+            "INSERT INTO voice_requests (voice, scene, name, step, speakers, created, updated) VALUES "
+            "(?, ?, ?, ?, ?, ?, ?) ON CONFLICT (voice, scene, step) DO UPDATE SET status = 'queued', error = NULL, "
+            "question = NULL, target = NULL, speakers = COALESCE(excluded.speakers, speakers), "
+            "updated = excluded.updated", (voice, scene, name, step, speakers, now, now))
