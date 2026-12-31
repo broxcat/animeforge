@@ -188,6 +188,14 @@ def set_prices(conn: sqlite3.Connection, wanted: dict[str, int], author: str) ->
     return prices(conn)
 
 
+def moves(conn: sqlite3.Connection, below: int | None, limit: int, unspent: tuple[str, str]) -> list:
+    """Le registre, du dernier au premier, sous ce numéro. `unspent` : les comptes dont les débits et les
+    remboursements, toujours à 0, ne sont pas montrés (terminal et administrateur)."""
+    return conn.execute("SELECT id, at, uid, kind, amount, balance, render, author FROM credit_moves "
+                        "WHERE (? IS NULL OR id < ?) AND NOT (kind IN ('débit', 'remboursement') AND uid IN (?, ?)) "
+                        "ORDER BY id DESC LIMIT ?", (below, below, *unspent, limit)).fetchall()
+
+
 def shown(conn: sqlite3.Connection, uid: str | None, admin: bool = False) -> dict:
     """Ce qu'un compte voit des siens."""
     if admin:

@@ -183,7 +183,9 @@ def test_evenements_a_leur_seul_proprietaire(bank):
         assert {"media", "film", "film_live", "shot", "storyboard", "film_removed", "queue", "credits"} <= names, names
         assert not {"gpu", "certificate", "cleanup"} & (names | {n for n, _ in heard(a)}), names
         assert not {"film", "film_live", "shot", "storyboard", "film_removed", "media"} & {n for n, _ in heard(boss)}
-        told_nothing(bank, "".join(boss) + "".join(a), bob)
+        owned = f'"owner": "{bob.name}"'  # AF-39 : la file de l'administrateur nomme le compte, là et nulle part ailleurs
+        assert owned in "".join(boss) and '"owner"' not in "".join(a) + "".join(b)
+        told_nothing(bank, "".join(boss).replace(owned, "") + "".join(a), bob)
         for _, view in heard(b, "queue"):
             assert view["holding"] is None and all(e.get("mine", True) for e in view["entries"])
 

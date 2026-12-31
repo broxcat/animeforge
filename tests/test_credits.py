@@ -783,7 +783,7 @@ def test_the_price_of_upscaling_is_ready(world):
 def test_routes_of_credits(settings, account, tmp_path):
     from animeforge.api import create_app
     from animeforge.engines.fake import FakeImage
-    from test_access import browser, login
+    from test_access import SECRET, browser, login
     from test_accounts import FRIEND, FRIEND_SECRET, make_user
 
     app = create_app(settings, FakeImage([]), account, device=tmp_path)
@@ -796,7 +796,7 @@ def test_routes_of_credits(settings, account, tmp_path):
                                                                             "unlimited": False}
         add = {"action": "add", "amount": 2, "request": "recharge-0001"}
         assert [admin.put(url, json=add).json()["balance"] for _ in range(2)] == [7, 7]
-        assert admin.put(url, json={"action": "unlimited"}).json()["unlimited"] is True
+        assert admin.put(url, json={"action": "unlimited", "password": SECRET}).json()["unlimited"] is True
         assert admin.get("/api/accounts").json()[0]["credits"] == {"balance": 7, "unlimited": True}
         for body in ({"action": "set"}, {"action": "add", "amount": 1}, {"action": "set", "amount": -1},
                      {"action": "set", "amount": 1.5}, {"action": "offrir"}):

@@ -89,7 +89,49 @@ Ces routes ne voient que les comptes **utilisateurs**. Le compte administrateur 
 - 404 « Ce compte n'existe plus. »
 - Désactiver ou supprimer un compte ne touche à aucune création : elles sont gardées (voir « Espace d'un autre compte »).
 - Corps JSON, y compris pour `DELETE`. Un corps mal formé est traité comme des champs vides.
-- Chaque action est tracée dans la base (date, auteur, action, compte visé, adresse), sans secret. Aucune route ne lit ce journal.
+- Chaque action est tracée dans la base (date, auteur, action, compte visé, adresse), sans secret. [`GET /api/activity`](#activité-administrateur-lecture-seule-af-39) la lit.
+
+### Activité (administrateur, lecture seule, AF-39)
+
+| Méthode et adresse | Demande | Réponse |
+|---|---|---|
+| `GET /api/activity` | `limit` (1 à 200, 50 par défaut), `after` (le `next` de la page précédente) | 200 `{items, next}` ; 422 si `limit` ou `after` est mal formé |
+
+`items` va du plus récent au plus ancien. `next` vaut `null` à la fin ; sinon c'est une chaîne opaque à renvoyer telle quelle dans `after`. La pagination ne perd ni ne répète rien, même à dates égales. Ce qui arrive après la première page n'apparaît pas dans les suivantes : relire sans `after` pour le voir. Rien n'est poussé en direct (aucun événement).
+
+Une entrée a **toujours** ces neuf champs, `null` quand ils ne s'appliquent pas :
+
+| Champ | Contenu |
+|---|---|
+| `id` | chaîne unique et stable (clé de liste) |
+| `at` | secondes Unix |
+| `type` | voir ci-dessous |
+| `account` | compte visé : `{uid, username, deleted}`, ou `null`. `deleted` vrai : compte supprimé ; `username` est alors son dernier nom connu, ou `null` s'il est perdu |
+| `by` | l'administrateur qui a agi, même forme ; `null` pour `debit` et `refund` |
+| `amount` | crédits, signés : négatif pour `debit`, positif pour `refund` ; pour `credits_set`, l'écart avec l'ancien solde |
+| `balance` | solde du compte après le mouvement |
+| `item` | clé de [prix](#prix) (`image`, `writing`, `video`, `upscale`, `film_short`, `film_normal`) pour `debit`, `refund`, `price_changed` |
+| `value` | le nouveau prix (`price_changed`) ou le nouveau nombre de base (`base_changed`) |
+
+| `type` | Sens | Champs remplis, en plus de `id`, `at`, `type` |
+|---|---|---|
+| `account_created` | compte créé | `account`, `by` |
+| `password_reset` | nouveau mot de passe provisoire | `account`, `by` |
+| `account_disabled`, `account_enabled` | désactivé, réactivé | `account`, `by` |
+| `account_deleted` | supprimé | `account`, `by` |
+| `space_opened` | espace du compte ouvert | `account`, `by` |
+| `credits_base` | crédits de base reçus à la création | `account`, `by`, `amount`, `balance` |
+| `credits_set`, `credits_added` | solde fixé, rechargé | `account`, `by`, `amount`, `balance` |
+| `credits_unlimited`, `credits_limited` | rendu illimité, limité | `account`, `by`, `balance` |
+| `price_changed` | prix changé | `by`, `item`, `value` |
+| `base_changed` | nombre de base changé | `by`, `value` |
+| `debit`, `refund` | calcul payé, remboursé | `account`, `amount`, `balance`, `item` |
+
+- Un `type` inconnu de l'écran doit s'afficher de façon neutre, pas faire échouer la liste.
+- Un `debit` à 0 est celui d'un compte illimité ou d'un prix à 0. Un lot de 4 images fait 4 lignes.
+- **Absents** : les débits et remboursements de l'administrateur et du terminal (toujours à 0) ; les connexions (le journal des connexions ne note que date, adresse et résultat, jamais le compte : on ne peut les rattacher à personne) ; les actions du terminal qui ne sont pas tracées (`account reset`, `rename`, `adopt`).
+- **Isolation** : aucun titre, texte, nom de projet, identifiant de création ni de demande, aucune adresse, aucun jeton.
+- Les actions sur les comptes ne sont gardées que pour les 1000 dernières ; le registre des crédits est gardé en entier.
 
 ## À qui sont les créations (AF-37)
 
@@ -203,10 +245,14 @@ Toute route du tableau ci-dessus peut rendre `402 {detail, cost, balance}`, et r
 
 | Méthode et adresse | Demande | Réponse |
 |---|---|---|
-| `PUT /api/accounts/{uid}/credits` (administrateur) | `action` : `set` (fixer), `add` (recharger), `unlimited`, `limited` ; `amount` (0 à 1 000 000) pour `set` et `add` ; `request` (`^[0-9a-z-]{8,40}$`, tiré par la page) pour `add` | 200 `{uid, balance, unlimited}` ; 404 « Ce compte n'existe plus. » (inconnu ou administrateur) ; 409 si `request` a déjà servi à une autre recharge ; 422 `amount` ou `request` manquant |
+| `PUT /api/accounts/{uid}/credits` (administrateur) | `action` : `set` (fixer), `add` (recharger), `unlimited`, `limited` ; `amount` (0 à 1 000 000) pour `set` et `add` ; `request` (`^[0-9a-z-]{8,40}$`, tiré par la page) pour `add` ; `password` (celui de l'administrateur) pour `unlimited` | 200 `{uid, balance, unlimited}` ; 403 « Ton mot de passe est incorrect. » (`unlimited`) ; 404 « Ce compte n'existe plus. » (inconnu ou administrateur) ; 409 si `request` a déjà servi à une autre recharge ; 422 `amount` ou `request` manquant ; 429 `{detail, retry_after}` (`unlimited`) |
 | `PUT /api/credits/prices` (administrateur) | une ou plusieurs clés de prix | 200, tous les prix |
 | `GET /api/credits/base` (administrateur) | | 200 `{amount}` : les crédits d'un nouveau compte (100 au départ) |
 | `PUT /api/credits/base` (administrateur) | `amount` (0 à 1 000 000), seul champ admis | 200 `{amount}` ; 422 sinon |
+
+**Illimité : mot de passe exigé** (AF-39). `unlimited` demande `password`, vérifié par le serveur comme pour la suppression d'un compte : faux, absent ou pas une chaîne, **403** « Ton mot de passe est incorrect. » ; essais répétés, **429** avec `Retry-After`, sur les mêmes compteurs que la connexion. En cas de refus, rien ne change (ni crédits, ni activation, ni registre). `set`, `add` et `limited` restent sans mot de passe, et `password` y est ignoré. Le mot de passe n'est renvoyé dans aucune réponse, 422 comprise, ni écrit dans un journal. Exemple : `{"action": "unlimited", "password": "…"}`.
+
+**Page Compte d'un utilisateur** : `GET /api/studio` (`credits`, `prices`) et l'événement `credits` suffisent, aucune route de plus.
 
 **Crédits de base.** Tout compte créé par `POST /api/accounts` reçoit ce nombre à sa création (mouvement `base` au registre) : il est activé d'emblée, même à 0, et le mot de passe provisoire bloque toujours jusqu'à son changement. Changer le nombre ne vaut que pour les comptes créés ensuite (mouvement `nombre de base`). Un compte créé avant AF-38 et jamais réglé reste non activé (`credits: null`). Au registre : un mouvement `base`, `amount` = le nombre reçu, `author` = l'uid de l'administrateur, sans `request` (`null`) ni `render` (vide). Le changement du nombre écrit un mouvement `nombre de base`, `uid` vide, `amount` 0, `render` `base=<n>`.
 
@@ -221,7 +267,7 @@ Toute route du tableau ci-dessus peut rendre `402 {detail, cost, balance}`, et r
 
 - **Activation** : un compte peut créer dès que ses crédits ont été réglés une première fois (`credits` non `null` chez l'administrateur), même à 0 ; un nouveau compte l'est dès sa création (crédits de base). Avant : `can_render` faux et **403** « La création arrive bientôt pour ton compte. » Après : `POST /api/creations`, `redo`, `retry`, `cancel`, toutes les routes `/api/films…` et `/api/takes…` et `GET /api/queue` lui sont ouvertes, sur ses seules créations (l'objet d'un autre compte répond comme un objet inexistant). Activer un compte coupe son flux SSE en 3 s au plus : la page se reconnecte et relit `GET /api/studio`.
 - **Toujours réservés à l'administrateur** : `PATCH /api/queue`, `PUT /api/queue/order`, les routes de crédits, les comptes. `resume` d'un utilisateur reprend son film mais ne relance pas une file arrêtée par une panne.
-- **File vue par un utilisateur** (`GET /api/queue`, événement `queue`) : `{paused, waiting, error, holding: null, entries}`. `entries` : les **siennes** seulement, mêmes champs que pour l'administrateur (`mine` vaut toujours vrai), plus `ahead` (nombre de demandes devant elle, tous comptes) ; `starts_in` est l'attente estimée en secondes. **`id` n'est pas le numéro de l'administrateur** : c'est l'identifiant de sa demande (`film` ou `batch`). Rien sur les autres. `waiting` et `error` valent `null` ou « La file attend : préviens l'administrateur. » / « La file est arrêtée : préviens l'administrateur. » Une page activée reçoit aussi `queue` à la connexion.
+- **File vue par un utilisateur** (`GET /api/queue`, événement `queue`) : `{paused, waiting, error, holding: null, entries}`. `entries` : les **siennes** seulement, mêmes champs que pour l'administrateur sauf `owner` (`mine` vaut toujours vrai), plus `ahead` (nombre de demandes devant elle, tous comptes) ; `starts_in` est l'attente estimée en secondes. **`id` n'est pas le numéro de l'administrateur** : c'est l'identifiant de sa demande (`film` ou `batch`). Rien sur les autres. `waiting` et `error` valent `null` ou « La file attend : préviens l'administrateur. » / « La file est arrêtée : préviens l'administrateur. » Une page activée reçoit aussi `queue` à la connexion.
 - **Erreurs** (`error` d'une image, d'un plan, d'un film, `failures` d'un projet, événements compris) : un utilisateur ne lit ni commande ni mémoire graphique. Une phrase qui vient d'une panne ou de la carte dit « préviens l'administrateur » ; les autres (storyboard refusé, plan sans image) sont inchangées. L'administrateur lit le texte entier, y compris dans l'espace d'un autre. L'erreur 500 d'un utilisateur dit aussi de prévenir l'administrateur.
 - **Événements** : `film`, `film_live`, `shot`, `storyboard`, `film_removed`, `queue` partent à leur seul propriétaire ; un utilisateur ne reçoit jamais `gpu`, `certificate`, `cleanup`.
 - **Quota** : `POST /api/creations` et `redo` d'un utilisateur dont l'espace est plein : **413** `{detail, quota: true}`, comme un import, avant tout débit. Les films sont hors quota.
@@ -315,7 +361,7 @@ Un commentaire part après 10 s de silence. Le flux se ferme en 3 s au plus si l
 
 Chaque événement ne part qu'à son destinataire : le propriétaire pour `media`, `removed`, `projects`, `characters` (et les films) ; l'administrateur pour `gpu`, `certificate`, `cleanup` ; `queue` à l'administrateur (la sienne) et à chaque utilisateur activé (la sienne). Un utilisateur ne reçoit que `hello`, `media`, `removed`, `projects`, `characters`, `credits`, `film`, `film_live`, `shot`, `storyboard`, `film_removed`, `queue`. Le flux se ferme aussi si le droit du compte change.
 
-Pages de l'interface servies sans session (AF-10 ajoute `/films` et `/films/{id}`) : `/`, `/connexion`, `/generer`, `/canvas`, `/ressources`, `/compte`, `/espace/{uid}` (AF-37), ainsi que leurs fichiers (scripts, styles, polices). Interface non compilée : 503.
+Pages de l'interface servies sans session (AF-10 ajoute `/films` et `/films/{id}`) : `/`, `/connexion`, `/generer`, `/canvas`, `/ressources`, `/compte`, `/espace/{uid}` (AF-37), `/administration` (AF-39), ainsi que leurs fichiers (scripts, styles, polices). Interface non compilée : 503.
 
 ## Films (AF-10)
 
@@ -401,7 +447,7 @@ Une seule file pour les films et les images de la page Générer, pour le site e
 | `PATCH /api/queue` | `paused` | file. `false` relance aussi après une panne générale |
 | `PUT /api/queue/order` | `ids` : toutes les entrées, dans le nouvel ordre | file ; 409 si la file a changé entre-temps |
 
-- Une entrée : `{id, kind, film, batch, name, running, paused, estimate, starts_in, mine}`, dans l'ordre. `mine` faux : la demande d'un autre compte ; `film` et `batch` valent alors `null` et `name` est vide. `id` : chaîne de chiffres. `kind` vaut `film` (`film` = identifiant) ou `images` (`batch`). `estimate` : toujours un nombre, les secondes de calcul jusqu'à sa sortie de la file (prochain arrêt ou fin) ; `starts_in` : celles des demandes placées avant. Un film qui attend ton accord sort de la file ; approuvé, il revient à la fin.
+- Une entrée : `{id, kind, film, batch, name, running, paused, estimate, starts_in, mine, owner}`, dans l'ordre. `mine` faux : la demande d'un autre compte ; `film` et `batch` valent alors `null` et `name` est vide. `owner` (AF-39, **administrateur seulement**, événement `queue` compris) : l'identifiant du compte à qui est la demande, le sien compris, ou `null` si le compte n'existe plus. `id` : chaîne de chiffres. `kind` vaut `film` (`film` = identifiant) ou `images` (`batch`). `estimate` : toujours un nombre, les secondes de calcul jusqu'à sa sortie de la file (prochain arrêt ou fin) ; `starts_in` : celles des demandes placées avant. Un film qui attend ton accord sort de la file ; approuvé, il revient à la fin.
 - Annuler une entrée `images` : `cancel` sur chaque média du lot (`GET /api/media?status=active`, champ `batch`) ; pas de route par lot.
 - `holding` : `null`, ou `{id, stage, left, seconds}` : la demande dont l'étape est commencée (`stage` : `storyboard`, `shot`, `image`, `video`, `film`, `images`), le nombre de calculs qui lui restent dans cette étape et leur durée estimée. **Une entrée placée avant elle ne commencera qu'à la fin de cette étape** : à dire à l'écran (mettre ce film en pause passe tout de suite à la suivante, après le calcul en cours).
 - **Un calcul à la fois**, une prise par calcul. La demande commencée finit son étape avant qu'une autre prenne son tour (tous les plans d'une étape avant de changer de modèle) : un changement d'ordre vaut à la fin de l'étape en cours.

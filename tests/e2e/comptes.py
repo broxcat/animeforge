@@ -4,6 +4,7 @@ import hashlib
 import hmac
 import io
 import json
+import os
 import re
 import secrets
 import sqlite3
@@ -14,6 +15,8 @@ from urllib.parse import quote
 from instance import PASSWORD
 
 SECRET = "la phrase du second compte"  # mot de passe définitif des utilisateurs d'essai
+# Page où l'administrateur gère les comptes, les crédits et les prix. ANIMEFORGE_E2E_GESTION=/compte : interface d'avant AF-39.
+MANAGE = os.environ.get("ANIMEFORGE_E2E_GESTION", "/administration")
 ADMIN = "127.0.0.200"  # l'administrateur agit d'ici : ses échecs et ceux des autres ne se mêlent pas
 
 # Recopiée du contrat d'AF-37, jamais du code : une route ouverte en trop doit se voir.
@@ -102,8 +105,6 @@ def alive(site, cookie, **options) -> int:
 
 def picture(shade: int = 0, size=(320, 180), noise: int = 0) -> bytes:
     """Un PNG propre à cette nuance ; `noise` : octets de bruit, pour un fichier lourd."""
-    import os
-
     from PIL import Image
     if noise:
         side = int((noise / 3) ** .5)

@@ -540,6 +540,12 @@ class Accounts:
             self._forget(db, address, key)
         return account
 
+    def confirm_admin(self, current: dict, password: str, address: str):
+        """L'administrateur retape son mot de passe avant un geste sensible hors de cette base."""
+        confirmed = self._confirm(current, password, address)
+        with self.database(write=True) as db:
+            self._still(db, current, confirmed, admin=True)  # la session a pu être fermée pendant le calcul
+
     def change_password(self, current: dict, old: str, new: str, address: str, agent: str) -> str:
         """Rend le jeton de la seule session qui reste."""
         account = self._confirm(current, old, address)
@@ -632,6 +638,17 @@ class Accounts:
     def uids(self) -> set[str]:
         with self.database() as db:
             return {row["uid"] for row in db.execute("SELECT uid FROM accounts")}
+
+    def names(self) -> dict[str, str]:
+        """uid -> identifiant des comptes qui existent, administrateur compris."""
+        with self.database() as db:
+            return {row["uid"]: row["username"] for row in db.execute("SELECT uid, username FROM accounts")}
+
+    def actions(self, below: int | None, limit: int) -> list[sqlite3.Row]:
+        """Les actions sur les comptes, de la dernière à la première, sous ce numéro."""
+        with self.database() as db:
+            return db.execute("SELECT id, at, actor, action, target FROM actions WHERE ? IS NULL OR id < ? "
+                              "ORDER BY id DESC LIMIT ?", (below, below, limit)).fetchall()
 
     def former_names(self, uids) -> dict[str, str]:
         """Le dernier identifiant connu de comptes supprimés, d'après le journal des actions."""

@@ -98,14 +98,17 @@ def reorder(db: Database, idents: list[str]):
         db.conn.execute("UPDATE queue SET position = ? WHERE id = ?", (position, int(ident)))
 
 
-def public(db: Database, summary=None, viewer: str | None = None, own: bool = False) -> dict:
+def public(db: Database, summary=None, viewer: str | None = None, own: bool = False,
+           names: dict[str, str] | None = None) -> dict:
     """Avec `viewer`, les demandes des autres comptes n'ont ni nom, ni texte, ni identifiant de film. Avec `own`, la
-    file d'un utilisateur : les siennes seulement, sans aucun numéro commun aux comptes."""
+    file d'un utilisateur : les siennes seulement, sans aucun numéro commun aux comptes.
+
+    `names` (uid -> identifiant) ajoute `owner` à la file de l'administrateur, jamais à celle d'un utilisateur."""
     with db.reading():
-        return _public(db, summary, viewer, own)
+        return _public(db, summary, viewer, own, None if own else names)
 
 
-def _public(db: Database, summary, viewer: str | None, own: bool) -> dict:
+def _public(db: Database, summary, viewer: str | None, own: bool, names: dict[str, str] | None) -> dict:
     """Sans écrire : une entrée pas encore placée apparaît au prochain calcul ou à la prochaine demande."""
     now, found, before, holding, ahead = state(db), [], 0, None, 0
     for entry in entries(db):
@@ -133,11 +136,14 @@ def _public(db: Database, summary, viewer: str | None, own: bool) -> dict:
             shown = {"film": None, "batch": entry["ref"], "name": rows[0]["prompt"][:80], "paused": False,
                      "running": any(r["status"] == "running" for r in rows)}
         shown = {"id": str(entry["id"]), "kind": entry["kind"], **shown, "estimate": seconds, "starts_in": before}
-        if entry["kind"] == "voice":  # sans compte : la file n'est montrée qu'à l'administrateur
-            shown["mine"] = True
+        if entry["kind"] == "voice":  # sans compte : les voix sont à l'administrateur
+            shown["mine"], owner = True, viewer
         else:
             project = entry["ref"] if entry["kind"] == "film" else rows[0]["project"]
-            shown["mine"] = viewer is None or owned.project_owner(db, project) == viewer
+            owner = owned.project_owner(db, project)
+            shown["mine"] = viewer is None or owner == viewer
+        if names is not None:
+            shown["owner"] = names.get(owner)
         if not shown["mine"]:
             shown.update(film=None, batch=None, name="")
         if not (shown["paused"] or now["paused"]):

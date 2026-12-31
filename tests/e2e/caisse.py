@@ -14,7 +14,7 @@ from contextlib import closing, contextmanager
 
 import films
 from comptes import Person, access, people, veteran
-from instance import HOST, Instance
+from instance import HOST, PASSWORD, Instance
 
 PRICES = {"image": 1, "writing": 1, "video": 5, "upscale": 5, "film_short": 20, "film_normal": 40}  # recopiés du cahier
 OPEN = ("queued", "running", "failed")
@@ -221,6 +221,10 @@ class Bank:
         return found
 
     def settle(self, user, **body):
+        """Illimité demande le mot de passe administrateur (AF-39) ; `password=None` l'envoie absent."""
+        if body.get("action") == "unlimited":
+            body = {"password": PASSWORD, **body}
+        body = {k: v for k, v in body.items() if (k, v) != ("password", None)}
         return self.admin.call("PUT", f"/api/accounts/{user.uid}/credits", body)
 
     def fix(self, user, amount):

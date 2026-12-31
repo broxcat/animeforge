@@ -16,13 +16,14 @@ from pathlib import Path
 from typing import Annotated, Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
 from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
 
-from animeforge import catalog, cleanup, credits, filmapi, films, owned, pictures
+from animeforge import activity, catalog, cleanup, credits, filmapi, films, owned, pictures
 from animeforge.accounts import (REMEMBER_SECONDS, AccountError, Accounts, SessionLost, Taken, TooMany,
                                  UnknownAccount, WrongPassword)
 from animeforge.auth import COOKIE, Guard, cookie_token, full_rights
@@ -37,8 +38,9 @@ from animeforge.vram import DEVICE, read_vram
 
 STATIC = Path(__file__).parent / "static"
 PAGES = ("/", "/connexion", "/generer", "/canvas", "/ressources", "/compte", "/films", "/films/{ident}",
-         "/espace/{ident}")
+         "/espace/{ident}", "/administration")
 PAGE_SIZE = 60
+PAGE_SIZE_ACTIVITY = 50
 CLEANUP_EVERY = 60
 ANNOUNCE_EVERY = 0.3
 ZIP_KEPT_SECONDS = 600  # un ZIP préparé et jamais demandé
@@ -195,9 +197,10 @@ def create_app(settings: Settings | None = None, engine: Engine | Engines | None
 
     studio = Studio(settings, engine, hub.publish, admin)
     studio.usable = accounts.active_uids
+    studio.names = accounts.names
     studio.owed = accounts.base_credits
     engine = studio.engine  # celui de la page Générer
-    announcer = filmapi.Announcer(settings, hub.publish, admin)
+    announcer = filmapi.Announcer(settings, hub.publish, admin, accounts.names)
     cleaner = studio.cleaner = cleanup.Cleaner(settings, studio, hub.publish, clock, admin)
     # (session, uid regardé) -> (fin à l'horloge monotone, fin affichée) ; un redémarrage ferme tout.
     grants: dict[tuple[str, str], tuple[float, float]] = {}
@@ -421,16 +424,34 @@ def create_app(settings: Settings | None = None, engine: Engine | Engines | None
         return found
 
     @app.put("/api/accounts/{uid}/credits")
-    def change_credits(uid: Ident, body: CreditChange, request: Request):
-        if uid not in {user["uid"] for user in accounts.users()}:  # l'administrateur n'y est pas
+    async def change_credits(uid: Ident, request: Request):
+        # Lu à la main : une erreur 422 de FastAPI répéterait le corps, mot de passe compris.
+        try:
+            body = CreditChange.model_validate(await fields(request))
+        except ValidationError as error:
+            found = error.errors(include_url=False, include_context=False, include_input=False)
+            raise RequestValidationError([{**one, "loc": ("body", *one["loc"])} for one in found]) from None
+        if uid not in {user["uid"] for user in await run_in_threadpool(accounts.users)}:  # l'administrateur n'y est pas
             raise UnknownAccount()
         if body.action in ("set", "add") and body.amount is None:
             raise Refused("Indique un nombre de crédits.")
         if body.action == "add" and body.request is None:
             raise Refused("Recharge la page, puis recommence la recharge.")
+        if body.action == "unlimited":
+            await managed(request, accounts.confirm_admin, "password")
         author = request.scope["animeforge.session"]["uid"]
-        with database() as db, db.transaction():
-            return credits.settle(db.conn, uid, body.action, author, body.amount or 0, body.request)
+
+        def apply():
+            with database() as db, db.transaction():
+                return credits.settle(db.conn, uid, body.action, author, body.amount or 0, body.request)
+
+        return await run_in_threadpool(apply)
+
+    @app.get("/api/activity")
+    def recent_activity(limit: int = Query(PAGE_SIZE_ACTIVITY, ge=1, le=200),
+                        after: str | None = Query(None, pattern=r"^[0-9]{1,18}-[0-9]{1,18}$")):
+        with database() as db:
+            return activity.page(accounts, db, admin(), limit, after)
 
     @app.get("/api/credits/base")
     def credit_base():

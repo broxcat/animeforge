@@ -114,8 +114,8 @@ class World:
     def activate(self):
         """Les crédits de l'ami réglés (illimités) : les routes de calcul lui sont ouvertes (AF-38)."""
         with self.client("admin") as admin:
-            assert admin.put(f"/api/accounts/{self.friend['uid']}/credits", json={"action": "unlimited"}).status_code \
-                == 200
+            assert admin.put(f"/api/accounts/{self.friend['uid']}/credits",
+                             json={"action": "unlimited", "password": SECRET}).status_code == 200
 
     def snapshot(self):
         rows = {table: sorted(sql(self.settings, f"SELECT * FROM {table}"), key=repr) for table in TABLES}
@@ -225,6 +225,7 @@ WITHOUT = {("POST", "/api/session"), ("GET", "/api/session"), ("DELETE", "/api/s
            ("PATCH", "/api/queue"), ("PUT", "/api/queue/order"), ("GET", "/api/cleanup"), ("PUT", "/api/cleanup"),
            ("GET", "/api/cleanup/preview"), ("POST", "/api/cleanup/confirm"), ("GET", "/api/cleanup/log"),
            ("PUT", "/api/credits/prices"), ("GET", "/api/credits/base"), ("PUT", "/api/credits/base"),
+           ("GET", "/api/activity"),  # administrateur seul (test_activity.py)
            *((m, "/api/{path:path}") for m in ("GET", "POST", "PUT", "PATCH", "DELETE"))}
 
 
@@ -323,7 +324,7 @@ def test_a_user_keeps_their_creations_but_computes_nothing(world):
             reply = friend.request(method, url, json={})
             assert (reply.status_code, reply.json()["detail"]) == (403, "La création arrive bientôt pour ton compte.")
         for method, url in (("GET", "/api/queue"), ("GET", "/api/cleanup"), ("GET", "/api/accounts/deleted"),
-                            ("GET", f"/api/spaces/{world.admin['uid']}")):
+                            ("GET", "/api/activity"), ("GET", f"/api/spaces/{world.admin['uid']}")):
             reply = friend.request(method, url)
             assert reply.json()["detail"] == "Cette page est réservée à l'administrateur."
     with world.client("admin") as admin:

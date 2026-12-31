@@ -1,6 +1,6 @@
 """Prouve que les essais de crédits trouvent de vraies fautes : le code est abîmé dans une COPIE jetable, jamais dans le dépôt.
 
-    python tests/e2e/mutations_credits.py DOSSIER_JETABLE [--src DOSSIER_SRC] [--port 10200] [--plus] [--seulement a,b]
+    python tests/e2e/mutations_credits.py DOSSIER_JETABLE [--src DOSSIER_SRC] [--port 10200] [--plus] [--admin] [--seulement a,b]
 
 Cahier d'AF-38, paragraphe 9, point 7 : (a) sans le CHECK du solde, (b) sans la condition `balance >= ?` du débit, (c) sans les deux.
 `--plus` ajoute d'autres fautes, celles du lot 2 comprises (droits, crédits de base, comptes fermés, file de chacun). Pour chacune : les essais de backend et de qualite qui échouent, avec leur message.
@@ -66,6 +66,28 @@ LEAKS = {
         r'''        credits.refund(db.conn, db.conn.execute("SELECT job FROM films WHERE project = ?", (ident,)).fetchone()[0])
 \1\2''')], FREE),
 }
+# AF-39 : mot de passe pour l'illimité, activité, nom du compte dans la file. `--plus` ne les lance pas : `--admin`.
+DESK = ["test_admin_api.py"]
+ADMIN = {
+    "39a": ("illimité sans mot de passe", [("api.py", r'await managed\(request, accounts\.confirm_admin, "password"\)', "pass")], DESK),
+    "39b": ("mot de passe vérifié après l'écriture", [("api.py", r'        if body\.action == "unlimited":\n            await managed\(request, accounts\.confirm_admin, "password"\)\n', ""),
+        ("api.py", r"return await run_in_threadpool\(apply\)", 'done = await run_in_threadpool(apply)\n        if body.action == "unlimited":\n            await managed(request, accounts.confirm_admin, "password")\n        return done')], DESK),
+    "39c": ("essais jamais comptés", [("accounts.py", r'        self\._attempt\(address, key, account\["uid"\]\)\n        if not self\.matches', "        if not self.matches")], DESK),
+    "39d": ("422 qui répète le corps", [("api.py", r"include_input=False", "include_input=True")], DESK),
+    "39e": ("mot de passe écrit au journal", [("accounts.py", r"(        confirmed = self\._confirm\(current, password, address\)\n)(        with self\.database\(write=True\) as db:\n            self\._still\(db, current, confirmed, admin=True\)  # la)",
+        r'\1        logging.getLogger("animeforge").warning("confirmation %s", password)\n\2')], DESK),
+    "39f": ("activité ouverte aux utilisateurs", [("auth.py", r'USER_ROUTES = \(', 'USER_ROUTES = (("GET", "/api/activity"), ')], [*DESK, "test_comptes.py"]),
+    "39g": ("route d'administration oubliée du contrat", [("api.py", r'(    @app\.get\("/api/activity"\)\n)', r'    @app.get("/api/activity/export")\n\1')], DESK),
+    "39h": ("identifiant de demande dans l'activité", [("credits.py", r"balance, render, author FROM credit_moves", "balance, render, author, request FROM credit_moves"),
+        ("activity.py", r"""f"\{'ac'\[source\]\}\{row\['id'\]\}\"""", """f"{'ac'[source]}{row['id']}-{row['request'] if source else ''}\"""")], DESK),
+    "39i": ("débits de l'administrateur montrés", [("activity.py", r'\("", admin or ""\)', '("", "")')], DESK),
+    "39j": ("page suivante qui répète", [("credits.py", r"\(\? IS NULL OR id < \?\)", "(? IS NULL OR id <= ?)")], DESK),
+    "39k": ("page suivante qui saute", [("activity.py", r'"next": f"\{below\[0\]\}', '"next": f"{max(below[0] - 1, 0)}')], DESK),
+    "39l": ("texte des autres dans la file", [("filmqueue.py", r'film=None, batch=None, name=""', "film=None, batch=None")], DESK),
+    "39m": ("nom des comptes dans la file d'un utilisateur", [("filmqueue.py", r"None if own else names", "names"), ("studio.py", r"names = None if user or not self\.names", "names = None if not self.names")], DESK),
+    "39n": ("compte neuf qui hérite de l'activité de son homonyme", [("activity.py", r'"username": None if name == UNKNOWN_NAME else name, "deleted": True', '"username": name, "deleted": name not in names.values()')], DESK),
+}
+ENDLESS = {"39j"}  # la pagination ne finit plus : nos essais s'arrêtent d'eux-mêmes, ceux de backend non
 # Ce que chaque mutation peut casser : l'outillage (base seule), les courses, les coupures, les remboursements.
 OURS = ["test_credits_outils.py", "test_credits_courses.py", "test_credits_remboursements.py"]
 
@@ -115,13 +137,16 @@ def main():
     parser.add_argument("--src", type=Path, default=ROOT / "src")
     parser.add_argument("--port", type=int, default=10200)
     parser.add_argument("--plus", action="store_true")
+    parser.add_argument("--admin", action="store_true", help="les fautes d'AF-39 seules")
     parser.add_argument("--seulement", default="")
     args = parser.parse_args()
     folder = args.folder.resolve()
     if folder.is_relative_to(ROOT):
         raise SystemExit("Dossier refusé : la copie mutée ne se fait jamais dans le dépôt.")
-    theirs = sorted((ROOT / "tests").glob("test_credits*.py")) + [ROOT / "tests" / f"test_{n}.py" for n in ("accounts", "films", "owned")]
-    known = MUTATIONS | (MORE | LOT2 | LEAKS if args.plus or args.seulement else {})
+    theirs = sorted((ROOT / "tests").glob("test_credits*.py")) + [ROOT / "tests" / f"test_{n}.py" for n in ("accounts", "films", "owned", "activity")]
+    known = MUTATIONS | (MORE | LOT2 | LEAKS if args.plus or args.seulement else {}) | (ADMIN if args.admin or args.seulement else {})
+    if args.admin and not args.seulement:
+        known = {"temoin": MUTATIONS["temoin"], **ADMIN}
     known = {k: v for k, v in known.items() if not args.seulement or k in ("temoin", *args.seulement.split(","))}
     if unknown := set(filter(None, args.seulement.split(","))) - known.keys():
         raise SystemExit(f"Mutation inconnue : {', '.join(sorted(unknown))}")
@@ -139,12 +164,12 @@ def judge(args, folder, known, theirs):
         shutil.rmtree(folder / key, ignore_errors=True)
         shutil.copytree(args.src, src, ignore=shutil.ignore_patterns("__pycache__", "*.egg-info"))
         mutate(src, changes)
-        jobs.append((key, "backend", folder / key, src, theirs, None))
-        for name in aimed[0] if aimed else OURS + [NEW, APART] * (key == "temoin") + FREE * (key == "temoin" and not known.keys().isdisjoint(LEAKS)):
+        jobs.append((key, "backend", folder / key, src, [] if key in ENDLESS else theirs, None))
+        for name in aimed[0] if aimed else (DESK + ["test_comptes.py"] if args.admin else OURS + [NEW, APART] * (key == "temoin") + DESK * any(k in ADMIN for k in known)) + FREE * (key == "temoin" and not known.keys().isdisjoint(LEAKS)):
             jobs.append((key, "qualite", folder / key, src, [ROOT / "tests/e2e" / name], port))
             port += 3
     with ThreadPoolExecutor(6) as pool:
-        done = list(pool.map(lambda j: (j[0], j[1], *(run(j[2], j[3], f"{j[1]}-{Path(j[4][0]).stem}", j[4], j[5]) if j[4] else ({}, 0))), jobs))
+        done = list(pool.map(lambda j: (j[0], j[1], *(run(j[2], j[3], f"{j[1]}-{Path(j[4][0]).stem if j[4] else ''}", j[4], j[5]) if j[4] else ({}, 0))), jobs))
     wrong = []
     for key, (what, *_) in known.items():
         print(f"\n({key}) {what}")

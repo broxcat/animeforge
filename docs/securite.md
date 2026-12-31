@@ -95,7 +95,9 @@ Un utilisateur qui a oublié le sien : l'administrateur lui en redonne un dans l
 
 ## Essais répétés et attaque
 
-Après 5 échecs depuis une adresse, ou 10 contre un compte, il faut attendre 30 s, puis 60, 120, 240, 480 et 900 s au plus. L'attente reste après un redémarrage. Retaper son mot de passe (changement, actions de l'administrateur) compte comme une connexion.
+Après 5 échecs depuis une adresse, ou 10 contre un compte, il faut attendre 30 s, puis 60, 120, 240, 480 et 900 s au plus. L'attente reste après un redémarrage. Retaper son mot de passe (changement, actions de l'administrateur) compte comme une connexion. Sont des actions de ce genre : créer un compte, lui redonner un mot de passe, le supprimer, ouvrir son espace et **le rendre illimité** (AF-39) ; une session ouverte et oubliée ne suffit donc pas à donner des calculs sans limite à un compte. Fixer ou recharger un solde ne le demande pas.
+
+L'écran d'activité de l'administrateur (`GET /api/activity`) ne montre ni création, ni texte, ni nom de projet, ni adresse, ni secret.
 
 Une réussite ne retire que les échecs faits **contre ce compte** : ceux de l'adresse contre d'autres comptes ou d'autres noms restent. Se connecter à son propre compte ne permet donc pas de recommencer à deviner celui d'un autre. Sinon, les compteurs s'oublient après 24 heures sans essai. Conséquence : après plusieurs identifiants mal tapés, une adresse peut encore devoir attendre 30 s ou plus après une connexion réussie.
 

@@ -230,6 +230,7 @@ class Studio:
         self.admin = admin  # uid de l'administrateur, à qui est le projet par défaut et qui voit la file
         self.usable = None  # () -> uid des comptes non désactivés (access.db) ; None : le terminal, les essais
         self.owed = None  # () -> {uid: crédits de base} (access.db)
+        self.names = None  # () -> {uid: identifiant}, pour la file de l'administrateur (access.db)
         self.cleaner = None  # suppression automatique, qui ajoute `keep` et `delete_at` à chaque média
         self.thread: threading.Thread | None = None
         self.reclaim_left = RECLAIM_TRIES  # zéro : le calcul d'un AnimeForge tué net est repris, ou abandonné
@@ -915,7 +916,8 @@ class Studio:
 
     def queue_view(self, db: Database, user: str | None = None) -> dict:
         """La file de l'administrateur, ou celle d'un utilisateur."""
-        found = filmqueue.public(db, viewer=user or self.admin(), own=bool(user))
+        names = None if user or not self.names else self.names()
+        found = filmqueue.public(db, viewer=user or self.admin(), own=bool(user), names=names)
         fault = self.fault and (filmqueue.STOPPED if user else self.fault)
         return {**found, "error": found["error"] or fault}
 

@@ -10,6 +10,7 @@ import pytest
 from caisse import image, ledger, refused, salvo, second, started
 from conftest import PORT
 from films import wait
+from instance import PASSWORD
 
 LAUNCH = ("POST", "/api/creations")
 
@@ -262,8 +263,8 @@ def test_reglages_simultanes(bank, sites):
     user = bank.join(f"reglages{len(sites)}", 5)
     path = f"/api/accounts/{user.uid}/credits"
     calls = [(user, *LAUNCH, {"prompt": "réglages"})] * 8 + [(bank.admin, "PUT", path, body) for body in (
-        {"action": "set", "amount": 4}, {"action": "unlimited"}, {"action": "limited"}, {"action": "add", "amount": 2, "request": f"reglages-{len(sites)}-1"},
-        {"action": "set", "amount": 9}, {"action": "unlimited"}, {"action": "limited"}, {"action": "add", "amount": 2, "request": f"reglages-{len(sites)}-2"})]
+        {"action": "set", "amount": 4}, {"action": "unlimited", "password": PASSWORD}, {"action": "limited"}, {"action": "add", "amount": 2, "request": f"reglages-{len(sites)}-1"},
+        {"action": "set", "amount": 9}, {"action": "unlimited", "password": PASSWORD}, {"action": "limited"}, {"action": "add", "amount": 2, "request": f"reglages-{len(sites)}-2"})]
     answers = salvo(spread(sites, calls))
     assert codes(answers).keys() <= {200, 201, 402} and codes(answers)[200] == 8, codes(answers)
     assert len(bank.debits(user)) == len(bank.media(user)) == codes(answers).get(201, 0)

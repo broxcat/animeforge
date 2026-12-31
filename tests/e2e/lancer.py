@@ -24,6 +24,7 @@ CUT = {"test_thermique": 6, "test_securite": 4, "test_connexion": 4, "test_netto
        "test_films_ecran": 2, "test_films_parcours": 2, "test_films_longs": 3, "test_films_lucas": 2, "test_resolutions": 4, "test_annulation": 3,
        "test_comptes": 6, "test_comptes_ecran": 4,
        "test_isolation": 5, "test_isolation_admin": 3, "test_isolation_base": 4, "test_isolation_ecran": 4,
+       "test_admin_api": 4, "test_admin_ecran": 4,
        "test_credits_courses": 2, "test_credits_coupures": 2, "test_credits_coupures_calcul": 2, "test_credits_prix": 2, "test_credits_corrections": 2,
        "test_credits_isolation": 3, "test_credits_nouveaux": 3, "test_credits_gratuits": 5, "test_credits_ecran": 8, "test_credits_coupes": 3, "test_credits_melange": 3}
 

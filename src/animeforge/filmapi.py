@@ -124,8 +124,8 @@ class QueueOrder(Body):
 class Announcer:
     """Publie ce qui a changé dans la base, que l'écriture vienne d'une page, de la file ou du terminal."""
 
-    def __init__(self, settings: Settings, publish, admin=lambda: None):
-        self.settings, self.publish, self.admin = settings, publish, admin
+    def __init__(self, settings: Settings, publish, admin=lambda: None, names=None):
+        self.settings, self.publish, self.admin, self.names = settings, publish, admin, names
         self.conn: sqlite3.Connection | None = None
         self.version = None
         self.seen: dict | None = None
@@ -156,7 +156,7 @@ class Announcer:
                 found["credits"][account["uid"]] = credits.shown(db.conn, account["uid"])
             def summary(db, ident):
                 return read[ident][1] if ident in read else films.summary(db, ident)
-            found["queue"] = filmqueue.public(db, summary, self.admin())
+            found["queue"] = filmqueue.public(db, summary, self.admin(), names=self.names and self.names())
             for uid in found["credits"]:  # les comptes activés : chacun sa file
                 found["queues"][uid] = filmqueue.public(db, summary, uid, own=True)
         return found
