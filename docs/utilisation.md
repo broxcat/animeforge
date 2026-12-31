@@ -42,7 +42,7 @@ La barre de gauche est présente partout. Sur téléphone, elle est en bas. Voic
 | **Ressources** | toutes les images et les personnages |
 | Cloche | créations terminées ou en échec, films qui attendent ton accord, finis ou arrêtés ; un clic les ouvre |
 | Carte graphique | mémoire utilisée et état : Libre, Calcul, Occupée ou Absente ; un clic donne le détail et **Voir la file**. Un utilisateur voit son solde de crédits à la place |
-| **…** | Compte, Réglages, Se déconnecter |
+| **…** | Compte, Administration (administrateur), Réglages, Se déconnecter |
 
 ## Accueil
 
@@ -367,17 +367,27 @@ Si l'heure de la machine change brusquement, ou après un arrêt de plus de deux
 
 Ouvre le menu **…** de la barre, puis **Compte**.
 
+- **Crédits restants** : ton solde, ou **Illimité**. Il suit tes dépenses.
 - **Mot de passe** : écris l'actuel, puis deux fois le nouveau (12 caractères au moins). Le changer ferme les autres sessions.
 - **Sessions ouvertes** : les appareils connectés. **Fermer** en déconnecte un, **Fermer les autres** ne garde que celui-ci.
-- **Certificat HTTPS** : sa date de fin. Il se renouvelle seul ; si cela échoue, une alerte s'affiche en haut de la page.
+
+L'administrateur a aussi un bouton **Administration**, en haut de la page.
 
 **Se déconnecter** est dans le même menu. Les textes en cours et le projet choisi sont alors oubliés par le navigateur, dans tous les onglets. Les images et la file restent. Si un autre compte se connecte ensuite, tes réglages d'affichage sont effacés aussi.
 
+### Administration
+
+Pour l'administrateur seulement : menu **…**, puis **Administration**. La page réunit les comptes, les crédits de base, les prix, le certificat, la file et l'activité.
+
+- **Certificat HTTPS** : sa date de fin. Il se renouvelle seul ; si cela échoue, une alerte s'affiche en haut de chaque page, et **Voir** mène ici.
+- **File d'attente** : la même que dans **Films**, avec le compte à qui est chaque demande. Le titre et le texte d'un autre ne s'affichent jamais. Voir [File d'attente](#file-dattente).
+- **Activité** : comptes créés, désactivés ou supprimés, espaces ouverts, crédits donnés, dépensés et rendus, prix changés. La plus récente d'abord ; **Afficher la suite** remonte plus loin. Les connexions n'y sont pas.
+
 ### Comptes des autres personnes
 
-Pour l'administrateur seulement, en bas de la page **Compte**.
+La carte **Comptes**, en haut de la page **Administration**. Le tien est le premier.
 
-- **Créer un compte** : choisis un identifiant et écris ton propre mot de passe. Un mot de passe provisoire s'affiche **une seule fois** : copie-le ou note-le, puis donne-le de la main à la main. Il est valable 7 jours. Le compte reçoit les [crédits de base](#donner-des-crédits) et peut créer dès que la personne a choisi son mot de passe.
+- **Créer un compte**, pour inviter quelqu'un : choisis un identifiant et écris ton propre mot de passe. Un mot de passe provisoire s'affiche **une seule fois** : copie-le ou note-le, puis donne-le de la main à la main. Il est valable 7 jours. Le compte reçoit les [crédits de base](#donner-des-crédits) et peut créer dès que la personne a choisi son mot de passe.
 - **Redonner un mot de passe** (menu **…** du compte) : s'il est perdu ou expiré. L'ancien ne marche plus et les sessions du compte se ferment.
 - **Désactiver** : la personne est déconnectée et ne peut plus entrer. Ses créations restent. **Réactiver** lui rend l'accès.
 - **Crédits** : donner, recharger ou rendre illimité. Voir [Donner des crédits](#donner-des-crédits).
@@ -399,9 +409,9 @@ Menu **…** du compte, puis **Crédits** :
 - **Activer** : seulement pour un compte créé avant les crédits, dont la ligne affiche **Pas encore activé**. Écris son premier solde. Accueil, Générer et Films s'ouvrent chez lui aussitôt. 0 est permis : il voit tout, mais ne peut rien lancer de payant.
 - **Recharger** : ajoute au solde. Le nouveau solde s'affiche avant de confirmer. Si la réponse se perd, renvoie la même recharge : elle ne compte qu'une fois.
 - **Fixer le solde** : remplace le solde.
-- **Rendre illimité** : tout devient gratuit pour lui. **Remettre la limite** lui rend le solde qu'il avait.
+- **Rendre illimité** : tout devient gratuit pour lui. Il faut ton mot de passe. **Remettre la limite** lui rend le solde qu'il avait.
 
-La carte **Prix, en crédits**, dessous, fixe ce que coûte chaque calcul, pour tous les comptes. Un changement vaut pour les prochaines demandes. 0 : gratuit. L'agrandissement est « À venir ».
+La carte **Prix, en crédits**, à côté, fixe ce que coûte chaque calcul, pour tous les comptes. Un changement vaut pour les prochaines demandes. 0 : gratuit. L'agrandissement est « À venir ».
 
 ### Première connexion
 
@@ -411,7 +421,7 @@ Connecte-toi avec l'identifiant et le mot de passe provisoire reçus. L'écran d
 
 - **Ressources** : ses images importées, ses personnages, ses favoris et ses projets. Il peut importer, ranger, télécharger et supprimer. L'onglet **Projets** crée, renomme et supprime les siens ; une image importée dans un projet ouvert y est rangée.
 - **La jauge**, en haut : la place prise, sur 1 Go. Espace plein : supprimer des images pour en créer ou en importer d'autres.
-- **Compte** : son mot de passe et ses sessions.
+- **Compte** : ses crédits, son mot de passe et ses sessions.
 - **Générer** et **Films** : ouverts dès son mot de passe choisi, avec ses crédits de base. Un compte créé avant les crédits les voit marqués « Bientôt » tant que l'administrateur ne l'a pas activé. Ils s'ouvrent alors sans recharger la page, avec l'**Accueil**, la cloche et son solde.
 
 Il ne voit rien des autres comptes. L'administrateur peut ouvrir son espace en lecture seule ; la page d'accueil le dit.

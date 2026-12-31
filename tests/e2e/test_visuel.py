@@ -5,7 +5,7 @@ from playwright.sync_api import expect
 
 SCREENS = {"accueil": ("/", {}), "grille": ("/generer", {}), "liste": ("/generer", {"view": "list"}), "projets": ("/generer", {"panel": True}),
            "echecs": ("/generer", {"project": "echecs"}), "vide": ("/generer", {"project": "vide"}), "ressources": ("/ressources", {}),
-           "personnages": ("/ressources", {"tab": "characters"}), "canvas": ("/canvas", {}), "compte": ("/compte", {})}
+           "personnages": ("/ressources", {"tab": "characters"}), "canvas": ("/canvas", {}), "compte": ("/compte", {}), "administration": ("/administration", {})}
 # Boutons actifs dont une partie sort de leur tuile, de leur zone ou de l'écran sans pouvoir défiler jusqu'à eux.
 CLIPPED = """() => [...document.querySelectorAll('button:not(:disabled), a, input')].filter(e => {
   const b = e.getBoundingClientRect(); if (!b.width || !b.height || e.closest('.shelf-row, .rail, .mentions')) return false;
@@ -298,7 +298,7 @@ def test_boutons_rouges_au_survol(alone, open_page, width):
     import re
     from pathlib import Path
 
-    from comptes import Admin
+    from comptes import MANAGE, Admin
     from films import Films
     alone.mode("flash")
     f = Films(alone)
@@ -344,6 +344,7 @@ def test_boutons_rouges_au_survol(alone, open_page, width):
     page.goto(alone.url + "/compte")
     page.get_by_role("button", name="Fermer les autres").click()
     red("sessions")
+    page.goto(alone.url + MANAGE)
     menu(page.get_by_role("button", name="Actions pour copain"), "Désactiver")
     red("desactiver")
     menu(page.get_by_role("button", name="Actions pour copain"), "Supprimer")

@@ -8,6 +8,7 @@ import subprocess
 import time
 
 import pytest
+from comptes import MANAGE
 from instance import AUTHORITY, HOST, USER
 from playwright.sync_api import expect
 
@@ -137,7 +138,7 @@ def test_renouvellement_rate(renewing, open_page):
     alert = c.page.get_by_text(re.compile("certificat n'a pas pu être renouvelé", re.I)).first
     expect(alert).to_be_visible(timeout=15_000)
     served(renewing)
-    c.go("/compte")
+    c.go(MANAGE)
     expect(c.page.get_by_role("region", name="Certificat HTTPS")).to_contain_text("n'a pas pu être renouvelé")
     assert "certificat non renouvelé" in (renewing.folder / "serveur.txt").read_text()
     (tls / "ca.bak").rename(tls / "ca.key")

@@ -8,6 +8,7 @@ import { CertificateNotice, Failure, Messages } from "./components/ui";
 import { Canvas } from "./lots/Canvas";
 import { FilmsProvider } from "./films";
 import { Account } from "./pages/Account";
+import { Administration } from "./pages/Administration";
 import { FilmPage } from "./pages/Film";
 import { Films } from "./pages/Films";
 import { Generate } from "./pages/Generate";
@@ -21,7 +22,7 @@ import { forget, forgetTab, isGone, keepOwner, owner, QuietProvider, StoreProvid
 import "./styles/variables.css";
 import "./styles/app.css";
 
-const TITLES: Record<string, string> = { "/generer": "Générer", "/films": "Films", "/canvas": "Canvas", "/ressources": "Ressources", "/compte": "Compte" };
+const TITLES: Record<string, string> = { "/generer": "Générer", "/films": "Films", "/canvas": "Canvas", "/ressources": "Ressources", "/compte": "Compte", "/administration": "Administration" };
 
 const Wait = () => <LoaderCircle size={24} className="spin" role="status" aria-label="Chargement" />;
 
@@ -29,7 +30,7 @@ const Wait = () => <LoaderCircle size={24} className="spin" role="status" aria-l
 const USER_PATHS = ["/", "/generer", "/films", "/ressources", "/compte"];
 
 /** L'app ouverte. L'arbre reste le même quand la création s'ouvre en direct : rien de saisi n'est perdu. */
-function Inside() {
+function Inside({ username }: { username: string }) {
   const { admin, canRender, notify } = useStore();
   const path = usePath();
   const allowed = admin || (canRender ? USER_PATHS.includes(path) || path.startsWith("/films/") : USER_PATHS.slice(-2).includes(path));
@@ -41,7 +42,7 @@ function Inside() {
     if (canRender && !before.current) notify("La création est ouverte pour ton compte : Générer et Films sont dans la barre.");
     before.current = canRender;
   }, [canRender, notify]);
-  const page = path === "/compte" ? <Account admin={admin} /> : path === "/ressources" || !canRender ? <Resources /> : path === "/films" ? <Films /> : path.startsWith("/films/") ? <FilmPage key={path} id={path.slice(7)} />
+  const page = path === "/compte" ? <Account /> : path === "/administration" && admin ? <Administration username={username} /> : path === "/ressources" || !canRender ? <Resources /> : path === "/films" ? <Films /> : path.startsWith("/films/") ? <FilmPage key={path} id={path.slice(7)} />
     : path === "/generer" ? <Generate /> : path === "/canvas" && admin ? <Canvas /> : <Home />;
   return <FilmsProvider><div className="app"><Sidebar />{admin && <CertificateNotice />}{admin && <CleanupNotice />}{page}<Messages /></div></FilmsProvider>;
 }
@@ -122,7 +123,7 @@ function App() {
   return <>
     <StoreProvider session={session} lapsed={lapsed} onSignedOut={signedOut} loading={<main className="alone"><Wait /></main>}
       failed={(text, again) => <main className="alone"><Failure text={text} retry={again} /></main>}>
-      <Inside />
+      <Inside username={session.username} />
     </StoreProvider>
     {over}
   </>;

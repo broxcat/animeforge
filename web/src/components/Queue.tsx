@@ -39,7 +39,8 @@ function useCancel() {
 /** Le film d'une demande. La boîte de la file se ferme en y allant. */
 const FilmLink = ({ id, name }: { id: string; name: string }) => <a href={`/films/${id}`} onClick={(ev) => { if (ev.ctrlKey || ev.metaKey) return; ev.preventDefault(); document.querySelector<HTMLDialogElement>("dialog.dialog[open]")?.dispatchEvent(new Event("cancel", { cancelable: true })); go(`/films/${id}`); }}>{name}</a>;
 
-export const Queue = (props: { heading?: boolean }) => useStore().admin ? <WholeQueue {...props} /> : <MyQueue {...props} />;
+/** `owners` : écrire aussi que les demandes de l'administrateur sont à lui, là où la file se lit compte par compte. */
+export const Queue = (props: { heading?: boolean; owners?: boolean }) => useStore().admin ? <WholeQueue {...props} /> : <MyQueue heading={props.heading} />;
 
 /** Les demandes d'un utilisateur : combien passent avant, dans combien de temps, et annuler. Rien sur les autres. */
 function MyQueue({ heading = true }: { heading?: boolean }) {
@@ -66,7 +67,7 @@ function MyQueue({ heading = true }: { heading?: boolean }) {
   </section>;
 }
 
-function WholeQueue({ heading = true }: { heading?: boolean }) {
+function WholeQueue({ heading = true, owners }: { heading?: boolean; owners?: boolean }) {
   const { queue, films } = useFilms();
   const actions = useFilmActions();
   const [busy, setBusy] = useState(false);
@@ -104,7 +105,7 @@ function WholeQueue({ heading = true }: { heading?: boolean }) {
         return <li key={e.id} data-entry={e.id} className={cx(e.running && "running", e.paused && "paused")}>
           <i className="queue-icon" aria-hidden>{e.running ? <LoaderCircle size={17} className="spin" /> : e.paused ? <Pause size={17} /> : <Icon size={17} />}</i>
           <div>{film ? <FilmLink id={film.id} name={name} /> : <b>{e.kind === "images" && e.mine !== false ? `Images : ${name}` : name}</b>}
-            <small>{[film ? label({ ...film, paused: e.paused }).text : e.running ? "En cours" : "En file", live && stepOf(live), e.estimate > 0 && about(e.estimate)].filter(Boolean).join(" · ")}</small>
+            <small>{[owners && (e.mine !== false ? `${e.owner ?? "Toi"} (toi)` : !e.owner && "Compte supprimé"), film ? label({ ...film, paused: e.paused }).text : e.running ? "En cours" : "En file", live && stepOf(live), e.estimate > 0 && about(e.estimate)].filter(Boolean).join(" · ")}</small>
             {held && <small className="queue-held">Commence quand l'étape en cours de « {entryName(held.entry)} » finit, dans {about(held.seconds)}</small>}</div>
           <span className="queue-actions">
             <button type="button" className="icon-button" data-step={-1} aria-label={`Monter : ${name}`} title="Monter" disabled={busy || i === 0} onClick={() => move(i, -1)}><ArrowUp size={16} /></button>

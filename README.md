@@ -21,6 +21,7 @@ Le projet est en construction. Aujourd'hui, il crée de vraies images et de vrai
 | Suppression automatique des anciennes créations | **Livrée désactivée** : à activer dans les Réglages après avoir vu la liste |
 | Comptes (un administrateur, des utilisateurs), créations séparées par compte, HTTPS, protection contre la chaleur | **Marche** |
 | Crédits par compte et file partagée : coût affiché avant de lancer, recharge et prix réglés par l'administrateur (AF-38) | **Marche** avec des moteurs simulés ; pas encore essayé sur la vraie carte |
+| Pages Administration (comptes, crédits, prix, file, activité) et Compte (AF-39) | **Marche** sur une instance d'essai |
 | Scène muette depuis une idée (Qwen4, Anima, AniSora) | **Marche**, dans l'écran Films. Tu valides le storyboard, puis choisis une image sur trois par plan. En 832x480. Personnages et objets changent encore d'un plan à l'autre |
 | File commune, pause, reprise après une coupure | **Marche**, éprouvé en coupant un vrai rendu |
 | Film avec voix et musique (`demo`) | **Factice** : moteurs simulés, pour éprouver la chaîne complète |

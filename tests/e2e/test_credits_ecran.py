@@ -6,7 +6,7 @@ import re
 
 import pytest
 from caisse import GIFT, Studio, image
-from comptes import SECRET, access, permitted
+from comptes import MANAGE, PASSWORD, SECRET, access, permitted
 from films import wait
 from playwright.sync_api import expect
 from test_comptes_ecran import connected, sign, spy
@@ -174,7 +174,7 @@ def test_zero_credit_puis_recharge(own_bank, open_page, width):
     assert not bank.debits(ana)
 
     boss = open_page(bank.site).page
-    boss.goto(bank.site.url + "/compte")
+    boss.goto(bank.site.url + MANAGE)
     box = open_credits(boss, "ana")
     box.get_by_label("Crédits à ajouter").fill("45")
     expect(box.get_by_text("Nouveau solde : 45 crédits")).to_be_visible()
@@ -601,7 +601,7 @@ def test_reglages_de_l_administrateur(own_bank, open_page, width):
     ana = bank.join("ana", 5)
     c = open_page(bank.site, width)
     page, eye = c.page, Eye(c.page, width)
-    page.goto(bank.site.url + "/compte")
+    page.goto(bank.site.url + MANAGE)
     row = page.locator("li", has_text="ana").first
     expect(row).to_contain_text("5 crédits")
     eye.look("reglages")
@@ -632,8 +632,8 @@ def test_reglages_de_l_administrateur(own_bank, open_page, width):
 
     open_credits(page, "ana").get_by_role("button", name="Rendre illimité").click()
     expect(boxed(page)).to_contain_text("Rendre ana illimité ?")
-    assert page.evaluate("() => document.activeElement.textContent") == "Revenir"
     eye.look("illimite-confirmer")
+    boxed(page).get_by_label("Ton mot de passe", exact=True).fill(PASSWORD)
     boxed(page).get_by_role("button", name="Rendre illimité").click()
     expect(row).to_contain_text("Illimité")
     assert bank.site.rows("SELECT balance, unlimited FROM credit_accounts WHERE uid = ?", ana.uid) == [(12, 1)]
@@ -689,7 +689,7 @@ def test_recharge_dont_la_reponse_se_perd(own_bank, open_page):
     bank = own_bank
     ana = bank.join("ana", 5)
     page = open_page(bank.site).page
-    page.goto(bank.site.url + "/compte")
+    page.goto(bank.site.url + MANAGE)
     lose = [True]
 
     def swallow(route):
@@ -731,7 +731,7 @@ def test_activation_en_direct(own_bank, open_page, width):
     page.get_by_role("button", name="Nouveau personnage").first.click()
     boxed(page).get_by_role("textbox").first.fill("Hanako")
     boss = open_page(bank.site, width).page
-    boss.goto(bank.site.url + "/compte")
+    boss.goto(bank.site.url + MANAGE)
     row = boss.locator("li", has_text="vieux").first
     expect(row).to_contain_text("Pas encore activé")
     box = open_credits(boss, "vieux")
@@ -797,7 +797,7 @@ def test_credits_au_clavier(own_bank, open_page):
     assert re.search("Générer$", focused(page))
 
     boss = open_page(bank.site).page
-    boss.goto(bank.site.url + "/compte")
+    boss.goto(bank.site.url + MANAGE)
     expect(boss.locator("li", has_text="ana").first).to_be_visible()
     reach(boss, "^Actions pour ana$")
     boss.keyboard.press("Enter")
@@ -834,7 +834,7 @@ def test_grands_nombres(own_bank, open_page, width):
     page.get_by_role("textbox").first.fill(IDEA)
     eye.look("million-films")
     boss = open_page(bank.site, width).page
-    boss.goto(bank.site.url + "/compte")
+    boss.goto(bank.site.url + MANAGE)
     expect(boss.locator("li", has_text="ana").first).to_contain_text(re.compile(r"1\s000\s000 crédits"))
     look = Eye(boss, width)
     look.look("million-compte")

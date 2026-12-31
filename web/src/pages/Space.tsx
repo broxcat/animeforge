@@ -61,11 +61,11 @@ export function SpacePage({ uid, admin }: { uid: string; admin: string }) {
       if (status !== 403 && status !== 404) { setLeaving(false); return notify(`L'espace est encore ouvert. ${message}`, true); }
     }
     opened = "";
-    go("/compte");
+    go("/administration");
   };
 
   if (closed) return <main className="alone"><div className="state"><LockKeyhole size={28} aria-hidden /><h1>Espace fermé</h1><p role="status">{closed}</p>
-    <div className="state-actions"><button type="button" className="button" onClick={() => go("/compte")}>Revenir à Compte</button>
+    <div className="state-actions"><button type="button" className="button" onClick={() => go("/administration")}>Revenir à Administration</button>
       <button type="button" className="button primary" onClick={() => setAsking(true)}>Rouvrir</button></div></div>
     {asking && <VisitDialog uid={uid} name={name.current} admin={admin} onClose={() => setAsking(false)} done={async () => { await load(); setAsking(false); }}
       gone={() => { setAsking(false); setClosed("Ce compte n'existe plus."); }} />}</main>;

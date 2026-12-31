@@ -5,7 +5,7 @@ import pytest
 SCREENS = {"accueil": ("/", {}), "grille": ("/generer", {"project": "course"}), "liste": ("/generer", {"project": "course", "view": "list"}),
            "projets": ("/generer", {"project": "course", "panel": True}), "echecs": ("/generer", {"project": "echecs"}),
            "ressources": ("/ressources", {"tab": "imports"}), "personnages": ("/ressources", {"tab": "characters"}),
-           "canvas": ("/canvas", {}), "compte": ("/compte", {})}
+           "canvas": ("/canvas", {}), "compte": ("/compte", {}), "administration": ("/administration", {})}
 # Rend l'élément qui a le focus et ses défauts. La barre compacte porte le contour de sa ligne de texte.
 LOOK = """() => { const e = document.activeElement; if (!e || e === document.body) return null;
   if (!window.seenFocus) window.seenFocus = new Set(); const again = seenFocus.has(e); seenFocus.add(e);

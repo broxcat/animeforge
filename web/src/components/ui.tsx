@@ -1,7 +1,7 @@
 /** Briques communes : panneau flottant, menu, boîte de dialogue, états, messages. */
 import { ShieldAlert, TriangleAlert, WifiOff, X, type LucideIcon } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type FocusEvent, type ImgHTMLAttributes, type ReactNode, type RefObject } from "react";
-import { createPortal } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import { emit, events } from "../api";
 import { go, usePath } from "../router";
 import { useBase, useStore } from "../store";
@@ -181,9 +181,11 @@ export function CertificateNotice() {
   const { certificate } = useStore();
   const path = usePath();
   const [hidden, setHidden] = useState(""); // cause déjà lue
-  if (!certificate?.error || certificate.error === hidden || path === "/compte") return null;
+  if (!certificate?.error || certificate.error === hidden || path === "/administration") return null;
+  // Le bouton disparaît avec l'alerte : le focus passe au titre de la page.
+  const see = () => { flushSync(() => go("/administration")); document.querySelector<HTMLElement>("main h1")?.focus(); };
   return <div className="notice" role="alert"><ShieldAlert size={16} aria-hidden /><span>{certificate.error}</span>
-    <button type="button" className="button small" onClick={() => go("/compte")}>Voir</button>
+    <button type="button" className="button small" onClick={see}>Voir</button>
     <button type="button" className="icon-button small" aria-label="Fermer l'alerte" onClick={() => setHidden(certificate.error!)}><X size={14} /></button></div>;
 }
 

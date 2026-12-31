@@ -12,14 +12,14 @@ from pathlib import Path
 import pytest
 from caisse import GIFT
 from captures import Camera
-from comptes import SECRET, Admin, access, permitted, veteran
+from comptes import MANAGE, SECRET, Admin, access, permitted, veteran
 from instance import COOKIE, HOST, PASSWORD, USER
 from playwright.sync_api import Error, expect
 from test_connexion import STORED, expire, fields, leave
 from test_films_longs import Eye
 
 WIDTHS = ["1440", "1024", "390"]
-PAGES = ["/", "/generer", "/films", "/films/inconnu", "/ressources", "/canvas", "/connexion", "/compte"]
+PAGES = ["/", "/generer", "/films", "/films/inconnu", "/ressources", "/canvas", "/connexion", "/compte", "/administration"]
 # Des mots que seul l'administrateur doit voir : créations, personnages, projets, son nom.
 PRIVATE = ["Mika", "Les toits de Kumo", "PRIVE", "Hanae", "rooftops", "b0000000", USER]
 WAIT = re.compile("Réessayer dans")
@@ -30,7 +30,7 @@ def boxed(page, name):
 
 
 def accounts(page):
-    page.goto(page.url.split("/", 3)[0] + "//" + page.url.split("/")[2] + "/compte")
+    page.goto(page.url.split("/", 3)[0] + "//" + page.url.split("/")[2] + MANAGE)
     expect(page.get_by_role("button", name="Créer un compte")).to_be_visible()
 
 
@@ -136,7 +136,7 @@ def test_de_la_creation_a_l_usage(alone, open_page, width):
         theirs.goto(alone.url + path)
         connected(theirs)
         theirs.wait_for_timeout(500)
-        assert theirs.url == alone.url + ("/" if path in ("/canvas", "/connexion") else path), (path, theirs.url)
+        assert theirs.url == alone.url + ("/" if path in ("/canvas", "/connexion", "/administration") else path), (path, theirs.url)
         assert not theirs.get_by_text("Bientôt", exact=True).count() and not theirs.get_by_text("Pas encore activé").count(), path
         expect(theirs.get_by_role("button", name=f"Mes crédits : {GIFT}")).to_be_visible()
         for word in ("Certificat", "Créer un compte", "Canvas", "Carte graphique", "Crédits de base", "Prix, en crédits"):
@@ -356,8 +356,9 @@ def test_refus_et_pannes(alone, open_page, width):
     name.fill("voisin")
     for _ in range(8):
         secret.fill("faux mot de passe")
-        page.keyboard.press("Enter")
-        page.wait_for_timeout(500)
+        with page.expect_response("**/api/accounts"):  # machine chargée : la réponse peut dépasser une demi-seconde
+            page.keyboard.press("Enter")
+        page.wait_for_timeout(200)
         if box.get_by_role("button", name=WAIT).count():
             break
     expect(box.get_by_role("button", name=WAIT)).to_be_disabled()
@@ -460,13 +461,13 @@ def test_longue_liste_et_etats(alone, open_page, width):
     c = open_page(alone, width)
     page, eye = c.page, Eye(c.page, width)
     accounts(page)
-    expect(page.get_by_role("heading", name="Comptes (13)")).to_be_visible()
+    expect(page.get_by_role("heading", name="Comptes (14)")).to_be_visible()
     for text in ("Actif", re.compile("^Désactivé"), re.compile("^Mot de passe provisoire expiré le"), re.compile("^Mot de passe provisoire jusqu'au")):
         expect(page.get_by_text(text).first).to_be_visible()
     eye.look("admin-etats")
     page.get_by_role("button", name="Afficher les 3 autres").focus()
     page.keyboard.press("Enter")
-    expect(page.locator(".accounts .sessions > li")).to_have_count(13)
+    expect(page.locator(".accounts .sessions > li")).to_have_count(14)
     eye.look("admin-longue-liste")
     menu(page, "a-desactive", "Redonner un mot de passe")
     expect(page.get_by_text("Le compte restera désactivé.")).to_be_visible()
@@ -515,9 +516,10 @@ def test_ecran_utilisateur_menteur(alone, open_page, activated):
     page.wait_for_timeout(2500)
     nothing_private(page)
     assert not page.locator(".tile").count()
-    page.goto(alone.url + "/compte")  # là où l'administrateur lit la liste des comptes
-    page.wait_for_timeout(1500)
-    nothing_private(page)
+    for path in ("/compte", MANAGE):  # MANAGE : là où l'administrateur lit la liste des comptes
+        page.goto(alone.url + path)
+        page.wait_for_timeout(1500)
+        nothing_private(page)
     outside = [code for what, code in seen if not permitted(*what.split(" ", 1), activated)]
     assert outside and set(outside) == {403}, seen
     assert json.loads(alone.ask("GET", "/api/account", Cookie=alone.token())[2])["username"] == USER

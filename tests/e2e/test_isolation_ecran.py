@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 from captures import Camera
-from comptes import SECRET, Admin, people, permitted, picture
+from comptes import MANAGE, SECRET, Admin, people, permitted, picture
 from instance import PASSWORD
 from playwright.sync_api import expect
 from test_comptes_ecran import connected, real, sign, spy  # noqa: F401 (real : Chromium complet)
@@ -79,7 +79,7 @@ def test_pages_d_un_compte_ancien(older, open_page, width):
         expect(menu.get_by_text(name, exact=True)).to_be_visible()
         assert not menu.get_by_role("link", name=name).count() and not menu.get_by_role("button", name=name).count(), name
     assert menu.get_by_text("Bientôt").count() == 2
-    for path in ("/", "/ressources", "/generer", "/films", "/canvas", "/films/inconnu", "/compte"):
+    for path in ("/", "/ressources", "/generer", "/films", "/canvas", "/films/inconnu", "/administration", "/compte"):
         page.goto(site.url + path)
         page.wait_for_timeout(600)
         body = page.locator("body").inner_text()
@@ -107,17 +107,17 @@ def test_pages_d_un_utilisateur(three, open_page, width):
     for name in ("Accueil", "Générer", "Films", "Ressources"):
         expect(menu.get_by_role("link", name=name, exact=True)).to_be_visible()
     assert not menu.get_by_role("link", name="Compte").count() and not page.get_by_text("Bientôt", exact=True).count()
-    for path in ("/", "/ressources", "/generer", "/films", "/canvas", "/films/inconnu", "/compte"):
+    for path in ("/", "/ressources", "/generer", "/films", "/canvas", "/films/inconnu", "/administration", "/compte"):
         page.goto(site.url + path)
         page.wait_for_timeout(600)
-        assert page.url == site.url + ("/" if path == "/canvas" else path), (path, page.url)
+        assert page.url == site.url + ("/" if path in ("/canvas", "/administration") else path), (path, page.url)
         body = page.locator("body").inner_text()
         for word in ("Canvas", "VRAM", "Carte graphique", "File d'attente", "Suppression automatique", "Créer un compte", "Certificat", "Crédits de base",
                      "Pas encore activé", "arrive bientôt"):
             assert word not in body, (path, word)
         nothing_of(page, bob)
         assert "Mika" not in body and "Kumo" not in body
-        eye.look("ana" + path.replace("/", "-"), focus=path not in ("/canvas", "/films/inconnu"))
+        eye.look("ana" + path.replace("/", "-"), focus=path not in ("/canvas", "/films/inconnu", "/administration"))
     imports(c)
     expect(page.locator(".tile")).to_have_count(3)
     page.get_by_role("button", name="Compte, réglages et déconnexion").click()
@@ -287,7 +287,7 @@ def test_voir_l_espace(three, open_page, width):
     site, admin, ana, _ = three
     c = open_page(site, width)
     page, eye = c.page, Eye(c.page, width)
-    page.goto(site.url + "/compte")
+    page.goto(site.url + MANAGE)
     page.get_by_role("button", name="Actions pour ana").click()
     page.get_by_role("menuitem", name="Voir l'espace").click()
     box = page.get_by_role("dialog")
@@ -333,7 +333,7 @@ def test_espace_expire_sous_les_yeux(three, open_page):
     site, _, ana, _ = three
     c = open_page(site)
     page = c.page
-    page.goto(site.url + "/compte")
+    page.goto(site.url + MANAGE)
     page.get_by_role("button", name="Actions pour ana").click()
     page.get_by_role("menuitem", name="Voir l'espace").click()
     page.get_by_role("dialog").get_by_label("Ton mot de passe", exact=True).fill(PASSWORD)
@@ -356,7 +356,7 @@ def test_comptes_supprimes_a_l_ecran(three, open_page):
     Admin(site).act("supprimer", ana.uid, "ana")
     c = open_page(site)
     page = c.page
-    page.goto(site.url + "/compte")
+    page.goto(site.url + MANAGE)
     expect(page.get_by_text(re.compile("supprimés?", re.I)).first).to_be_visible()
     row = page.locator("li", has_text="ana").filter(has_text=re.compile(r"\d")).first
     expect(row).to_be_visible()

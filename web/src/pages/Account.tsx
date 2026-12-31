@@ -1,24 +1,23 @@
-import { LoaderCircle, Monitor, ShieldAlert, ShieldCheck, Smartphone } from "lucide-react";
+import { LoaderCircle, Monitor, ShieldUser, Smartphone } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { call, events, type Account as Data, type ApiError, type OpenSession } from "../api";
+import { call, day, events, type Account as Data, type ApiError, type OpenSession } from "../api";
 import { PasswordForm } from "../components/Access";
-import { Confirm, cx, Failure } from "../components/ui";
-import { Accounts } from "../components/Accounts";
-import { BaseCard, PriceCard } from "../components/Credits";
+import { Confirm, Failure } from "../components/ui";
+import { CreditsCard } from "../components/Credits";
+import { go } from "../router";
 import { useBase, useStore } from "../store";
 
 const SHOWN = 10;
-const day = (at: number) => new Date(at * 1000).toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" });
 const moment = (at: number) => new Date(at * 1000).toLocaleString("fr-FR", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 function ago(at: number) {
   const minutes = Math.floor((Date.now() / 1000 - at) / 60);
   return minutes < 2 ? "active à l'instant" : minutes < 60 ? `active il y a ${minutes} min` : minutes < 24 * 60 ? `active il y a ${Math.floor(minutes / 60)} h` : `active le ${moment(at)}`;
 }
 
-/** `admin` choisit seulement ce qui est montré. Un utilisateur n'a ni certificat à surveiller, ni comptes à gérer. */
-export function Account({ admin }: { admin: boolean }) {
-  const { certificate: live, canRender } = useStore();
+/** Son propre compte, pour chacun. Ce qui touche aux autres est dans Administration. */
+export function Account() {
+  const { admin } = useStore();
   const [data, setData] = useState<Data>();
   const [problem, setProblem] = useState("");
   const load = useCallback(async () => {
@@ -35,26 +34,17 @@ export function Account({ admin }: { admin: boolean }) {
 
   if (!data) return <main className="account">{problem ? <Failure text={problem} retry={load} />
     : <div className="alone"><LoaderCircle size={24} className="spin" role="status" aria-label="Chargement" /></div>}</main>;
-  const certificate = live ?? data.certificate;
   return <main className="account">
     <header><i className="portrait" aria-hidden>{data.username.slice(0, 1).toUpperCase()}</i>
-      <div><h1>{data.username}</h1><p className="muted">Mot de passe changé le {day(data.password_changed)}</p></div></header>
-    {!canRender && <p className="account-note muted">La création d'images et de films arrive bientôt pour ton compte. Tes images importées et tes personnages sont dans Ressources.</p>}
+      <div><h1>{data.username}</h1><p className="muted">Mot de passe changé le {day(data.password_changed)}</p></div>
+      {admin && <a className="button" href="/administration" onClick={(e) => { if (e.ctrlKey || e.metaKey) return; e.preventDefault(); go("/administration"); }}><ShieldUser size={16} aria-hidden />Administration</a>}</header>
     <div className="account-columns">
       <div>
+        <CreditsCard />
         <PasswordCard username={data.username} changed={load} />
-        {admin && <section className="card" aria-labelledby="certificate-title"><h2 id="certificate-title">Certificat HTTPS</h2>
-          <div className={cx("certificate", certificate.error && "failed")}>
-            {certificate.error ? <ShieldAlert size={18} aria-hidden /> : <ShieldCheck size={18} aria-hidden />}
-            <div><b>{certificate.error ? "À vérifier" : certificate.expires ? `Valable jusqu'au ${day(certificate.expires)}` : "Aucun certificat"}</b>
-              <p className="muted">{certificate.error ?? "Il se renouvelle tout seul, avant sa fin."}</p></div>
-          </div></section>}
       </div>
       <Sessions sessions={data.sessions} reload={load} />
     </div>
-    {admin && <Accounts admin={data.username} />}
-    {admin && <BaseCard />}
-    {admin && <PriceCard />}
   </main>;
 }
 

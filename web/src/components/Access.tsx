@@ -1,7 +1,8 @@
-/** Ce que la Connexion, la première connexion et la page Compte partagent : champ et formulaire de mot de passe, attente après trop d'essais. */
+/** Ce que la Connexion, la première connexion, Compte et Administration partagent : champ et formulaire de mot de passe, attente après trop d'essais, action confirmée par mot de passe. */
 import { ArrowBigUpDash, LoaderCircle } from "lucide-react";
-import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent, type MouseEvent, type Ref } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent, type MouseEvent, type ReactNode, type Ref } from "react";
 import { call, type ApiError } from "../api";
+import { cx, Dialog } from "./ui";
 
 /** Le mot de passe reste dans le champ du navigateur : le formulaire le lit à l'envoi, l'état de la page ne le contient jamais. */
 export function PasswordField({ label, name, autoComplete, error, hint, handle, first }: {
@@ -98,4 +99,73 @@ export function PasswordForm({ username, current: label, action, first, done }: 
     <button className="button primary" disabled={busy || wait.left > 0}>{busy && <LoaderCircle size={16} className="spin" aria-hidden />}
       {wait.left ? `Réessayer dans ${wait.clock}` : action}</button>
   </form>;
+}
+
+/** Une action que l'administrateur confirme par son mot de passe. Les refus s'affichent sous le champ en cause. */
+export function Guarded<T>({ title, text, action, danger, admin, field, send, done, gone, unsure, back, onClose }: {
+  title: string; text: ReactNode; action: string; danger?: boolean; admin: string;
+  field?: { label: string; hint?: string; check: (value: string) => string | undefined };
+  send: (password: string, value: string) => Promise<T>; done: (reply: T) => unknown;
+  gone: () => unknown; /** sans réponse du serveur, l'action a pu être faite : relire la liste */ unsure: () => unknown;
+  /** « Revenir » à la boîte d'avant, à la place d'« Annuler » */ back?: () => void; onClose: () => void;
+}) {
+  const [error, setError] = useState<{ at: "account" | "password" | "form"; text: string }>();
+  const [busy, setBusy] = useState(false);
+  const [waited, setWaited] = useState(false);
+  const sending = useRef(false);
+  const wait = useWait();
+  const value = useRef<HTMLInputElement>(null);
+  const password = useRef<HTMLInputElement>(null);
+  useEffect(() => { // fermée, même après un refus : rien de saisi ne reste dans la page
+    const box = password.current!;
+    return () => { box.value = ""; };
+  }, []);
+  const fail = (at: "account" | "password" | "form", message: string) => {
+    setError({ at, text: message });
+    (at === "account" ? value : at === "password" ? password : undefined)?.current?.focus();
+  };
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (sending.current || wait.left) return;
+    setError(undefined); setWaited(false);
+    const typed = value.current?.value.trim() ?? "", wrong = field?.check(typed);
+    if (wrong) return fail("account", wrong);
+    if (!password.current!.value) return fail("password", "Écris ton mot de passe.");
+    sending.current = true; setBusy(true);
+    try {
+      const reply = await send(password.current!.value, typed);
+      if (password.current) password.current.value = "";
+      await done(reply);
+    } catch (problem) {
+      const { status, message, wait: delay } = problem as ApiError;
+      if (status === 404) await gone();
+      else {
+        if (status === 0) unsure();
+        if (status === 429 && delay) { wait.start(delay); setWaited(true); }
+        if (status === 403 && password.current) password.current.value = "";
+        if (status !== 401) fail(status === 403 ? "password" : field && (status === 409 || status === 422) ? "account" : "form", message);
+      }
+    }
+    sending.current = false; setBusy(false);
+  };
+  const ready = waited && !wait.left;
+  // Pendant l'envoi, la boîte reste : le mot de passe provisoire arrive dans la réponse, une seule fois.
+  return <Dialog title={title} firm onClose={() => { if (!sending.current) onClose(); }}>
+    <p className="muted">{text}</p>
+    <form onSubmit={submit} noValidate autoComplete="off" onInput={(e) => { if ((e.target as HTMLInputElement).name === error?.at) setError(undefined); }}>
+      {field && <div className="field"><label htmlFor="managed-account">{field.label}</label>
+        <input ref={value} data-autofocus id="managed-account" name="account" autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false}
+          aria-invalid={error?.at === "account"} aria-describedby="managed-account-notes" />
+        <div id="managed-account-notes" className="field-notes"><p className="form-error" role="alert">{error?.at === "account" && error.text}</p>
+          {field.hint && error?.at !== "account" && <small>{field.hint}</small>}</div></div>}
+      {/* Le navigateur rattache le mot de passe à ce nom, pas à celui du compte géré. */}
+      <input name="username" autoComplete="username" value={admin} readOnly hidden />
+      <PasswordField handle={password} first={!field} label="Ton mot de passe" name="password" autoComplete="current-password" error={error?.at === "password" ? error.text : undefined} />
+      <p className="form-error" role="alert">{!ready && error?.at === "form" && error.text}</p>
+      {ready && <p className="form-note" role="status">Tu peux réessayer.</p>}
+      <footer><button type="button" className="button" disabled={busy} onClick={back ?? onClose}>{back ? "Revenir" : "Annuler"}</button>
+        <button className={cx("button", danger ? "danger-solid" : "primary")} disabled={busy || wait.left > 0}>{busy && <LoaderCircle size={16} className="spin" aria-hidden />}
+          {wait.left ? `Réessayer dans ${wait.clock}` : action}</button></footer>
+    </form>
+  </Dialog>;
 }

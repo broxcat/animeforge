@@ -2,6 +2,15 @@
 
 Une entrée par carte Trello, la plus récente en haut. Le détail est dans les commits (`git log --grep AF-09`), les chiffres dans [docs/mesures.md](docs/mesures.md).
 
+## AF-39 · Écrans d'administration et de compte (31/12/2026)
+
+- Page **Administration**, pour l'administrateur seulement : comptes avec rôle et solde, crédits, prix, certificat, file et **activité**. Un utilisateur n'en voit ni lien ni menu, et toute route d'administration lui répond 403.
+- Page **Compte**, pour chacun : crédits restants en direct, mot de passe, sessions. Plus rien sur les autres comptes.
+- **Rendre illimité** demande maintenant le mot de passe de l'administrateur, vérifié par le serveur, comme supprimer un compte.
+- La file de l'administrateur dit **à qui** est chaque demande, jamais son titre. L'activité dit qui, quoi, combien et quand, sans titre ni texte.
+- Éprouvé par 977 essais de bout en bout et 22 fautes introduites exprès, toutes trouvées.
+- Limites : « inviter », c'est remettre soi-même le mot de passe provisoire. Les connexions ne sont pas dans l'activité, et seules les 1000 dernières actions sur les comptes y restent. Serveur et interface s'installent ensemble.
+
 ## AF-38 · Crédits par compte et file partagée (31/12/2026)
 
 - Les **utilisateurs créent** enfin des images et des films, avec des crédits. Le coût est écrit sur le bouton avant de lancer, et pris à l'envoi. Sans assez de crédits, la demande est refusée avant d'occuper la carte, et la saisie reste.

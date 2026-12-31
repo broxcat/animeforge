@@ -4,11 +4,12 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import { call, emit, events, many, type ApiError, type Managed, type Plan, type Price, type Prices } from "../api";
 import { useFilms } from "../films";
 import { useBase, useStore } from "../store";
+import { Guarded } from "./Access";
 import { QueueDialog } from "./Queue";
 import { cx, Dialog, Popover, Segmented, Soon } from "./ui";
 
 const MAX = 1_000_000;
-const PRICES: { id: Price; label: string }[] = [
+export const PRICES: { id: Price; label: string }[] = [
   { id: "image", label: "Image" }, { id: "video", label: "Vidéo d'un plan" }, { id: "writing", label: "Réécriture" },
   { id: "film_short", label: "Film court" }, { id: "film_normal", label: "Film normal" }];
 const figure = (n: number) => n.toLocaleString("fr-FR");
@@ -68,13 +69,26 @@ export function Balance() {
   </Popover>{showing && <QueueDialog onClose={() => setShowing(false)} />}</>;
 }
 
+/** Dans la page Compte : ce qu'il reste, suivi en direct. */
+export function CreditsCard() {
+  const { admin, canRender } = useStore();
+  const { pays, balance } = useCredits();
+  const [figureText, note] = admin ? ["Illimité", "Tu es l'administrateur : tes créations ne coûtent rien."]
+    : !canRender ? ["Pas encore activé", "La création d'images et de films arrive bientôt pour ton compte. Tes images importées et tes personnages sont dans Ressources."]
+    : !pays ? ["Illimité", "Tes créations ne coûtent rien."]
+    : [credits(balance), balance ? "Le coût est écrit sur chaque bouton qui en dépense." : "Pour continuer à créer, demande une recharge à l'administrateur."];
+  return <section className="card" aria-labelledby="credits-title"><h2 id="credits-title">Crédits restants</h2>
+    <p className={cx("credits-left", pays && !balance && "empty")} role="status">{admin || canRender && !pays ? <Endless size={20} aria-hidden /> : <Coins size={20} aria-hidden />}<b>{figureText}</b></p>
+    <p className="muted">{note}</p></section>;
+}
+
 /* Administrateur */
 
 export const creditsOf = (a: Managed) => !a.credits ? "Pas encore activé" : a.credits.unlimited ? "Illimité" : credits(a.credits.balance);
 const digits = (text: string) => text.replace(/\D/g, "").slice(0, 7);
 
-/** Crédits d'un compte : fixer, recharger, illimité, limité. `changed` relit la liste. */
-export function CreditsDialog({ account: a, changed, gone, onClose }: { account: Managed; changed: () => Promise<void>; gone: () => unknown; onClose: () => void }) {
+/** Crédits d'un compte : fixer, recharger, illimité, limité. `changed` relit la liste. Seul l'illimité demande le mot de passe de l'administrateur. */
+export function CreditsDialog({ account: a, admin, changed, gone, onClose }: { account: Managed; admin: string; changed: () => Promise<void>; gone: () => unknown; onClose: () => void }) {
   const { notify } = useBase();
   const now = a.credits;
   const [mode, setMode] = useState<"add" | "set">(now ? "add" : "set");
@@ -84,13 +98,13 @@ export function CreditsDialog({ account: a, changed, gone, onClose }: { account:
   const [busy, setBusy] = useState(false);
   const request = useRef(crypto.randomUUID()); // gardé d'un envoi à l'autre : une recharge renvoyée après une panne ne compte qu'une fois
   const amount = Number(text);
-  const send = async (action: "set" | "add" | "unlimited" | "limited") => {
+  const send = async (action: "set" | "add" | "limited") => {
     if (busy) return;
     setBusy(true); setError("");
     try {
       const after = await call<{ balance: number; unlimited: boolean }>("PUT", `accounts/${a.uid}/credits`, { action, ...((action === "add" || action === "set") && { amount }), ...(action === "add" && { request: request.current }) });
       await changed();
-      notify(`${a.username} : ${after.unlimited ? "crédits illimités" : credits(after.balance)}.${now ? "" : " Son compte peut maintenant créer."}`);
+      notify(`${a.username} : ${credits(after.balance)}.${now ? "" : " Son compte peut maintenant créer."}`);
       return onClose();
     } catch (problem) {
       const { status, message } = problem as ApiError;
@@ -112,11 +126,11 @@ export function CreditsDialog({ account: a, changed, gone, onClose }: { account:
     send(mode);
   };
   const problem = <p className="form-error" role="alert">{error}</p>;
-  if (asking) return <Dialog key="ask" title={`Rendre ${a.username} illimité ?`} firm onClose={onClose}>
-    <p className="muted">Ses créations ne coûteront plus rien, films compris. {now ? "Son solde est gardé" : "Son compte pourra créer"}. Tu pourras remettre la limite à tout moment.</p>{problem}
-    <footer><button type="button" className="button" data-autofocus autoFocus onClick={() => { setAsking(false); setError(""); }}>Revenir</button>
-      <button type="button" className="button primary" disabled={busy} onClick={() => send("unlimited")}>{busy && <LoaderCircle size={16} className="spin" aria-hidden />}Rendre illimité</button></footer>
-  </Dialog>;
+  // Réponse perdue mais demande passée : la relecture montre « Illimité », et la boîte aussi.
+  if (asking && !now?.unlimited) return <Guarded key="ask" title={`Rendre ${a.username} illimité ?`} action="Rendre illimité" admin={admin} gone={gone} unsure={changed} onClose={onClose} back={() => setAsking(false)}
+    text={<>Ses créations ne coûteront plus rien, films compris. {now ? "Son solde est gardé" : "Son compte pourra créer"}. Tu pourras remettre la limite à tout moment.</>}
+    send={(password) => call("PUT", `accounts/${a.uid}/credits`, { action: "unlimited", password }, 30_000)}
+    done={() => { onClose(); notify(`${a.username} : crédits illimités.${now ? "" : " Son compte peut maintenant créer."}`); return changed(); }} />;
   return <Dialog key="form" title={`Crédits de ${a.username}`} firm onClose={onClose}>
     {now?.unlimited ? <>
       <p><b>Illimité.</b> <span className="muted">Ses créations ne coûtent rien. Son solde est gardé : {credits(now.balance)}.</span></p>{problem}

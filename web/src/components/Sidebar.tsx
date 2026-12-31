@@ -1,4 +1,4 @@
-import { Bell, CircleCheck, Clapperboard, Eye, ListOrdered, CircleUserRound, Cpu, Ellipsis, Folder, House, LogOut, UserRound, Settings, TriangleAlert, WandSparkles, Workflow } from "lucide-react";
+import { Bell, CircleCheck, Clapperboard, Eye, ListOrdered, CircleUserRound, Cpu, Ellipsis, Folder, House, LogOut, UserRound, Settings, ShieldUser, TriangleAlert, WandSparkles, Workflow } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { go as size, many, seconds, takeThumb, thumbUrl, titleOf, type Media } from "../api";
 import { go, usePath, type Path } from "../router";
@@ -38,10 +38,11 @@ export function Sidebar() {
       {!canRender && USER_SOON.map((p) => <div key={p.label} className="nav-item off"><p.icon size={21} strokeWidth={1.8} aria-hidden /><span>{p.label}</span><Soon text="Bientôt" /></div>)}</div>
     <div className="nav-bottom">
       {canRender && <><Notifications />{admin ? <GpuState /> : <Balance />}</>}
-      <Popover side="right" className={cx("nav-icon", canRender && path === "/compte" && "current")} label={certificate?.error ? `${menu}. Certificat à vérifier` : menu} width="sm"
+      <Popover side="right" className={cx("nav-icon", (canRender && path === "/compte" || path === "/administration") && "current")} label={certificate?.error ? `${menu}. Certificat à vérifier` : menu} width="sm"
         button={<><Ellipsis size={20} aria-hidden />{certificate?.error && <i className="dot" />}</>}>
         {(close) => <Menu label={menu} close={close} items={[
-          canRender && { id: "account", label: "Compte", icon: CircleUserRound, note: certificate?.error ? "Certificat à vérifier" : undefined, run: () => go("/compte") },
+          canRender && { id: "account", label: "Compte", icon: CircleUserRound, run: () => go("/compte") },
+          admin && { id: "admin", label: "Administration", icon: ShieldUser, note: certificate?.error ? "Certificat à vérifier" : undefined, run: () => go("/administration") },
           { id: "settings", label: "Réglages", icon: Settings, note: cleanup?.suspended ? "Nettoyage arrêté par prudence" : undefined, run: () => setSettings(true) },
           admin && phone && { id: "canvas", label: "Canvas", icon: Workflow, note: "À venir", run: () => go("/canvas") },
           { id: "out", label: "Se déconnecter", icon: LogOut, run: signOut }]} />}

@@ -54,8 +54,8 @@ export interface Role {
 }
 export interface Thing { id: string; description: string }
 export interface FilmDetail extends Film { title: string; characters: Role[]; places: Thing[]; objects: Thing[]; plans: Plan[]; montages?: Take[]; warnings?: string[] }
-/** `mine: false` : demande d'un autre compte, sans nom, film ni lot. `ahead` : pour un utilisateur, qui ne voit que les siennes, les demandes de tous placées avant. */
-export interface QueueEntry { id: string; kind: "film" | "images"; mine?: boolean; film?: string | null; batch?: string | null; name?: string; running: boolean; paused: boolean; estimate: number; starts_in: number; ahead?: number }
+/** `mine: false` : demande d'un autre compte, sans nom, film ni lot. `owner` : à qui elle est, pour l'administrateur seulement ; null si le compte n'existe plus. `ahead` : pour un utilisateur, qui ne voit que les siennes, les demandes de tous placées avant. */
+export interface QueueEntry { id: string; kind: "film" | "images"; mine?: boolean; owner?: string | null; film?: string | null; batch?: string | null; name?: string; running: boolean; paused: boolean; estimate: number; starts_in: number; ahead?: number }
 export interface QueueState { paused: boolean; waiting: string | null; error: string | null; holding: { id: string; stage: string; left: number; seconds: number } | null; entries: QueueEntry[] }
 export const takeFile = (id: number) => `/api/takes/${id}/file`;
 export const takeThumb = (id: number) => `/api/takes/${id}/thumb`;
@@ -87,6 +87,9 @@ export interface Managed {
 export interface Deleted { uid: string; username: string; count: number }
 /** L'espace d'un autre compte, ouvert en lecture seule. `left` : secondes restantes, selon le serveur. */
 export interface SpaceView { uid: string; username: string; expires: number; left: number; projects: Project[]; characters: Character[]; used_bytes: number }
+/** Une ligne de l'activité. Les champs qui ne concernent pas ce `type` valent null ; un `type` inconnu reste affichable. */
+export interface Who { uid: string; username: string | null; deleted: boolean }
+export interface Activity { id: string; at: number; type: string; account: Who | null; by: Who | null; amount: number | null; balance: number | null; item: Price | null; value: number | null }
 export interface Account { username: string; password_changed: number; sessions: OpenSession[]; certificate: Certificate }
 
 export class ApiError extends Error {
@@ -111,7 +114,10 @@ export async function call<T>(method: string, path: string, body?: unknown, time
     throw new ApiError("Le serveur ne répond pas. Vérifie que le container est allumé, puis réessaie.", 0);
   }
   const data = await reply.json().catch(() => null);
-  if (reply.ok) return data as T;
+  if (reply.ok) {
+    if (method !== "GET" && /^(accounts|credits)\b/.test(path)) emit("acted"); // une action de l'administrateur : l'activité se relit
+    return data as T;
+  }
   if (reply.status === 401 && path !== "session") emit("signed-out");
   if (reply.status === 402 || reply.status === 409 && data?.cost !== undefined) emit("recount"); // le solde ou le coût affiché n'était plus le bon
   throw refusal(data, reply.status);

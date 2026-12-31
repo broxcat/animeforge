@@ -1,11 +1,11 @@
-/** Les comptes des utilisateurs, dans la page Compte de l'administrateur. */
+/** Tous les comptes, dans la page Administration. */
 import { Coins, Copy, Check, Ellipsis, Eye, KeyRound, LoaderCircle, Trash2, TriangleAlert, UserRoundCheck, UserRoundPlus, UserRoundX } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { call, day, events, many, type ApiError, type Deleted, type Managed } from "../api";
 import { go } from "../router";
 import { useBase } from "../store";
-import { PasswordField, useWait } from "./Access";
+import { Guarded } from "./Access";
 import { BaseNote, CreditsDialog, creditsOf } from "./Credits";
 import { Confirm, cx, Dialog, Failure, Menu, Popover } from "./ui";
 
@@ -58,20 +58,23 @@ export function Accounts({ admin }: { admin: string }) {
       ? `Compte ${a.username} réactivé, mais son mot de passe provisoire a expiré : redonnes-en un.` : `Compte ${a.username} réactivé.`);
   });
   const enable = async (a: Managed) => { if (enabling) return; setEnabling(a.uid); await change(a, "enable"); setEnabling(undefined); };
-  const showAll = () => { flushSync(() => setAll(true)); list.current?.children[SHOWN]?.querySelector("button")?.focus(); };
+  const showAll = () => { flushSync(() => setAll(true)); list.current?.children[SHOWN + 1]?.querySelector("button")?.focus(); };
 
   const shown = all ? accounts : accounts?.slice(0, SHOWN);
   return <section className="card accounts" aria-labelledby="accounts-title">
-    <header><h2 ref={title} tabIndex={-1} id="accounts-title">Comptes{accounts ? ` (${accounts.length})` : ""}</h2>
+    <header><h2 ref={title} tabIndex={-1} id="accounts-title">Comptes{accounts ? ` (${accounts.length + 1})` : ""}</h2>
       {accounts && <button type="button" className="button small" onClick={() => setDoing({ what: "create" })}><UserRoundPlus size={14} aria-hidden />Créer un compte</button>}</header>
     {!accounts ? problem ? <Failure text={problem} retry={() => { setProblem(""); load(); }} />
       : <LoaderCircle size={20} className="spin" role="status" aria-label="Chargement des comptes" />
       : <>
         <p className="form-error" role="alert">{problem && `La liste n'est peut-être plus à jour. ${problem}`}</p>
-        {!accounts.length && <p className="muted">Aucun autre compte que le tien. Crées-en un pour donner un accès à quelqu'un.</p>}
-        {accounts.length > 0 && <ul ref={list} className="sessions">{shown!.map((a) => <li key={a.uid}>
+        <ul ref={list} className="sessions"><li>
+          <i className="portrait" aria-hidden>{admin.slice(0, 1).toUpperCase()}</i>
+          <div><b>{admin} <span className="soon">Ton compte</span></b><small className="account-state fine">Actif</small><small>Administrateur</small></div>
+          <span className="account-credits"><Coins size={13} aria-hidden /><span className="sr-only">Crédits : </span>Illimité</span><i className="no-menu" aria-hidden /></li>
+          {shown!.map((a) => <li key={a.uid}>
           <i className="portrait" aria-hidden>{a.username.slice(0, 1).toUpperCase()}</i>
-          <div><b>{a.username}</b><State account={a} /><small>Créé le {day(a.created)}</small></div>
+          <div><b>{a.username}</b><State account={a} /><small>Utilisateur · Créé le {day(a.created)}</small></div>
           {enabling === a.uid && <LoaderCircle size={16} className="spin" role="status" aria-label="Réactivation" />}
           <span className={cx("account-credits", !a.credits && "none")}>{a.credits && <Coins size={13} aria-hidden />}{(!a.credits || a.credits.unlimited) && <span className="sr-only">Crédits : </span>}{creditsOf(a)}</span>
           <Popover className="icon-button" label={`Actions pour ${a.username}`} button={<Ellipsis size={18} aria-hidden />}>
@@ -82,7 +85,8 @@ export function Accounts({ admin }: { admin: string }) {
               a.disabled ? { id: "enable", label: "Réactiver", icon: UserRoundCheck, run: () => enable(a) }
                 : { id: "disable", label: "Désactiver", icon: UserRoundX, run: () => setDoing({ what: "disable", account: a }) },
               { id: "remove", label: "Supprimer", icon: Trash2, danger: true, run: () => setDoing({ what: "remove", account: a }) }]} />}
-          </Popover></li>)}</ul>}
+          </Popover></li>)}</ul>
+        {!accounts.length && <p className="muted">Aucun autre compte que le tien. Crées-en un pour donner un accès à quelqu'un.</p>}
         {accounts.length > shown!.length && <button type="button" className="button" onClick={showAll}>Afficher {accounts.length - SHOWN > 1 ? `les ${many(accounts.length - SHOWN, "autre")}` : "le dernier"}</button>}
         {deleted === null ? <p className="form-error" role="alert">Les comptes supprimés n'ont pas pu être lus. Recharge la page pour réessayer.</p>
           : deleted.length > 0 && <div className="deleted-accounts"><h3>Comptes supprimés ({deleted.length})</h3><p className="muted">Ils ne peuvent plus se connecter. Leurs créations sont gardées.</p>
@@ -92,7 +96,7 @@ export function Accounts({ admin }: { admin: string }) {
       </>}
 
     {doing?.what === "create" && <Guarded title="Créer un compte" action="Créer le compte" admin={admin} onClose={close} gone={gone} unsure={load}
-      text={<>Un mot de passe provisoire sera tiré au hasard et affiché une seule fois. <BaseNote /></>}
+      text={<>Pour inviter quelqu'un, crée son compte, puis remets-lui l'identifiant et le mot de passe provisoire, affiché une seule fois. <BaseNote /></>}
       field={{ label: "Identifiant du nouveau compte", hint: "3 à 32 signes : lettres sans accent, chiffres, points, tirets ou soulignés.",
         check: (name) => name ? undefined : "Écris un identifiant." }}
       send={(password, username) => call<Given>("POST", "accounts", { username, password }, 30_000)} done={given(true)} />}
@@ -108,7 +112,7 @@ export function Accounts({ admin }: { admin: string }) {
     {doing?.what === "disable" && <Confirm title={`Désactiver ${doing.account.username} ?`} action="Désactiver" onClose={close}
       text="Ses sessions se ferment et la connexion lui est refusée. Ses créations restent. Tu pourras réactiver le compte."
       onConfirm={async () => { await change(doing.account, "disable"); }} />}
-    {doing?.what === "credits" && <CreditsDialog account={accounts?.find((a) => a.uid === doing.account.uid) ?? doing.account} changed={load} gone={gone} onClose={close} />}
+    {doing?.what === "credits" && <CreditsDialog account={accounts?.find((a) => a.uid === doing.account.uid) ?? doing.account} admin={admin} changed={load} gone={gone} onClose={close} />}
     {doing?.what === "given" && <GivenDialog {...doing} empty={accounts?.find((a) => a.uid === doing.given.account.uid)?.credits?.balance === 0} onClose={close} />}
   </section>;
 }
@@ -125,70 +129,6 @@ function State({ account: a }: { account: Managed }) {
   const temporary = !a.password_expires ? "" : a.password_expired ? `Mot de passe provisoire expiré le ${until(a.password_expires)}` : `Mot de passe provisoire jusqu'au ${until(a.password_expires)}`;
   return <small className={cx("account-state", a.disabled ? "off" : a.password_expired ? "late" : a.must_change_password ? "" : "fine")}>
     {[a.disabled ? "Désactivé" : !temporary && "Actif", temporary].filter(Boolean).join(" · ")}</small>;
-}
-
-/** Une action que l'administrateur confirme par son mot de passe. Les refus s'affichent sous le champ en cause. */
-function Guarded<T>({ title, text, action, danger, admin, field, send, done, gone, unsure, onClose }: {
-  title: string; text: ReactNode; action: string; danger?: boolean; admin: string;
-  field?: { label: string; hint?: string; check: (value: string) => string | undefined };
-  send: (password: string, value: string) => Promise<T>; done: (reply: T) => unknown;
-  gone: () => unknown; /** sans réponse du serveur, l'action a pu être faite : relire la liste */ unsure: () => unknown; onClose: () => void;
-}) {
-  const [error, setError] = useState<{ at: "account" | "password" | "form"; text: string }>();
-  const [busy, setBusy] = useState(false);
-  const [waited, setWaited] = useState(false);
-  const sending = useRef(false);
-  const wait = useWait();
-  const value = useRef<HTMLInputElement>(null);
-  const password = useRef<HTMLInputElement>(null);
-  const fail = (at: "account" | "password" | "form", message: string) => {
-    setError({ at, text: message });
-    (at === "account" ? value : at === "password" ? password : undefined)?.current?.focus();
-  };
-  const submit = async (e: FormEvent) => {
-    e.preventDefault();
-    if (sending.current || wait.left) return;
-    setError(undefined); setWaited(false);
-    const typed = value.current?.value.trim() ?? "", wrong = field?.check(typed);
-    if (wrong) return fail("account", wrong);
-    if (!password.current!.value) return fail("password", "Écris ton mot de passe.");
-    sending.current = true; setBusy(true);
-    try {
-      const reply = await send(password.current!.value, typed);
-      if (password.current) password.current.value = "";
-      await done(reply);
-    } catch (problem) {
-      const { status, message, wait: delay } = problem as ApiError;
-      if (status === 404) await gone();
-      else {
-        if (status === 0) unsure();
-        if (status === 429 && delay) { wait.start(delay); setWaited(true); }
-        if (status === 403 && password.current) password.current.value = "";
-        if (status !== 401) fail(status === 403 ? "password" : field && (status === 409 || status === 422) ? "account" : "form", message);
-      }
-    }
-    sending.current = false; setBusy(false);
-  };
-  const ready = waited && !wait.left;
-  // Pendant l'envoi, la boîte reste : le mot de passe provisoire arrive dans la réponse, une seule fois.
-  return <Dialog title={title} firm onClose={() => { if (!sending.current) onClose(); }}>
-    <p className="muted">{text}</p>
-    <form onSubmit={submit} noValidate autoComplete="off" onInput={(e) => { if ((e.target as HTMLInputElement).name === error?.at) setError(undefined); }}>
-      {field && <div className="field"><label htmlFor="managed-account">{field.label}</label>
-        <input ref={value} data-autofocus id="managed-account" name="account" autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false}
-          aria-invalid={error?.at === "account"} aria-describedby="managed-account-notes" />
-        <div id="managed-account-notes" className="field-notes"><p className="form-error" role="alert">{error?.at === "account" && error.text}</p>
-          {field.hint && error?.at !== "account" && <small>{field.hint}</small>}</div></div>}
-      {/* Le navigateur rattache le mot de passe à ce nom, pas à celui du compte géré. */}
-      <input name="username" autoComplete="username" value={admin} readOnly hidden />
-      <PasswordField handle={password} first={!field} label="Ton mot de passe" name="password" autoComplete="current-password" error={error?.at === "password" ? error.text : undefined} />
-      <p className="form-error" role="alert">{!ready && error?.at === "form" && error.text}</p>
-      {ready && <p className="form-note" role="status">Tu peux réessayer.</p>}
-      <footer><button type="button" className="button" disabled={busy} onClick={onClose}>Annuler</button>
-        <button className={cx("button", danger ? "danger-solid" : "primary")} disabled={busy || wait.left > 0}>{busy && <LoaderCircle size={16} className="spin" aria-hidden />}
-          {wait.left ? `Réessayer dans ${wait.clock}` : action}</button></footer>
-    </form>
-  </Dialog>;
 }
 
 /** Le mot de passe provisoire, montré une fois. La boîte ne se ferme que copiée, ou par son bouton.
