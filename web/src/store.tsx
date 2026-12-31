@@ -1,6 +1,6 @@
 /** État partagé : session, connexion en direct, projets, personnages, carte graphique et réglages gardés. */
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { ApiError, call, emit, events, received, type Certificate, type Character, type Cleanup, type Gpu, type Media, type Project, type Session, type Studio } from "./api";
+import { ApiError, call, emit, events, received, type Certificate, type Character, type Cleanup, type Credits, type Gpu, type Media, type Prices, type Project, type Session, type Studio } from "./api";
 
 export function useSaved<T>(key: string, initial: T) {
   const [value, setValue] = useState<T>(() => {
@@ -87,7 +87,7 @@ function useMessages(lapsed: boolean, onSignedOut: () => void) {
   const dismiss = useCallback((id: number) => setToasts((all) => all.filter((t) => t.id !== id)), []);
   const notify = useCallback((text: string, error = false) => {
     const id = ++counter.current;
-    setToasts((all) => [...all.slice(-2), { id, text, error }]);
+    setToasts((all) => [...all.filter((t) => t.text !== text).slice(-2), { id, text, error }]); // redit, il ne s'empile pas
     setTimeout(() => dismiss(id), error ? 9000 : 3500);
   }, [dismiss]);
   const attempt = useCallback(async <T,>(action: () => Promise<T>) => {
@@ -112,6 +112,11 @@ function useMessages(lapsed: boolean, onSignedOut: () => void) {
     return () => events.removeEventListener("verified", onVerified);
   }, [notify]);
   useEffect(() => { if (lapsed) setToasts([]); }, [lapsed]);
+  useEffect(() => { // le solde a changé : « Il te faut 4 crédits… » n'est peut-être plus vrai
+    const onCredits = () => setToasts((all) => all.some((t) => t.text.startsWith("Il te faut ")) ? all.filter((t) => !t.text.startsWith("Il te faut ")) : all);
+    events.addEventListener("credits", onCredits);
+    return () => events.removeEventListener("credits", onCredits);
+  }, []);
 
   return useMemo(() => ({ toasts, notify, attempt, dismiss, signOut }), [toasts, notify, attempt, dismiss, signOut]);
 }
@@ -147,12 +152,18 @@ export function StoreProvider({ session, children, loading, failed, lapsed, onSi
   // Un film sans image de Générer n'a sa place que dans Films.
   const reloadProjects = useCallback(async () => setProjects((await call<Project[]>("GET", "projects")).filter((p) => !p.film || p.count > 0)), []);
   const reloadCharacters = useCallback(async () => setCharacters(await call<Character[]>("GET", "characters")), []);
+  const counted = useRef(0); // dernier solde reçu en direct : une réponse demandée avant est plus ancienne
+  const readStudio = useCallback(async () => {
+    const asked = performance.now(), state = await call<Studio>("GET", "studio");
+    setStudio((now) => now && counted.current > asked ? { ...state, credits: now.credits, prices: now.prices } : state);
+    return state;
+  }, []);
   const load = useCallback(async () => {
     try {
-      const [state] = await Promise.all([call<Studio>("GET", "studio"), reloadProjects(), reloadCharacters()]);
-      setStudio(state); setGpu(state.gpu ?? NO_GPU); setProblem("");
+      const [state] = await Promise.all([readStudio(), reloadProjects(), reloadCharacters()]);
+      setGpu(state.gpu ?? NO_GPU); setProblem("");
     } catch (error) { setProblem((error as Error).message); }
-  }, [reloadProjects, reloadCharacters]);
+  }, [readStudio, reloadProjects, reloadCharacters]);
 
   useEffect(() => {
     if (lapsed) { lost.current = true; setOnline(true); return; }
@@ -160,7 +171,7 @@ export function StoreProvider({ session, children, loading, failed, lapsed, onSi
     let source: EventSource, retry: number, timer: number, failures = 0, closed = false;
     const later = () => { clearTimeout(timer); timer = window.setTimeout(() => {
       reloadProjects().catch(() => {});
-      if (!admin) call<Studio>("GET", "studio").then(setStudio).catch(() => {}); // jauge d'espace
+      if (!admin) readStudio().catch(() => {}); // jauge d'espace
     }, 400); };
     const again = (delay: number) => { if (!closed) { clearTimeout(retry); retry = window.setTimeout(open, delay); } };
     const open = () => {
@@ -175,6 +186,7 @@ export function StoreProvider({ session, children, loading, failed, lapsed, onSi
       on("gpu", setGpu);
       on("certificate", setCertificate);
       on("cleanup", (state) => emit("cleanup", state));
+      on("credits", (state) => emit("credits", state));
       on("media", ({ items }) => {
         emit("media", received(items));
         if (items.some((m: Media) => m.status !== "running")) later();
@@ -197,7 +209,18 @@ export function StoreProvider({ session, children, loading, failed, lapsed, onSi
     };
     open();
     return () => { closed = true; source.close(); clearTimeout(retry); clearTimeout(timer); };
-  }, [load, reloadProjects, reloadCharacters, lapsed, uid, admin]);
+  }, [load, readStudio, reloadProjects, reloadCharacters, lapsed, uid, admin]);
+
+  useEffect(() => { // solde ou prix changés ; refus sur le solde ou le coût : relire
+    const onCredits = (e: Event) => {
+      const { prices, ...mine } = (e as CustomEvent<Partial<Credits> & { prices?: Prices }>).detail;
+      counted.current = performance.now();
+      setStudio((s) => s && { ...s, credits: { ...s.credits, ...mine }, prices: prices ?? s.prices });
+    };
+    const onRecount = () => { readStudio().catch(() => {}); };
+    events.addEventListener("credits", onCredits); events.addEventListener("recount", onRecount);
+    return () => { events.removeEventListener("credits", onCredits); events.removeEventListener("recount", onRecount); };
+  }, [readStudio]);
 
   useEffect(() => { // réglage ou date changés : les listes relisent leurs dates de suppression
     const onCleanup = (e: Event) => {

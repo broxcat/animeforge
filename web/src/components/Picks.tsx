@@ -6,6 +6,7 @@ import { many, takeFile, takeThumb, type FilmDetail, type Plan, type Take } from
 import { awaited, chosen, stepOf, toChoose, usable, type FilmActions } from "../films";
 import { useBelow, useSaved, useStore } from "../store";
 import { chosenBy, TakeDialog, TakeFacts } from "./Clips";
+import { Cost, credits, useCredits } from "./Credits";
 import { ShotDialog } from "./Storyboard";
 import { cx, Empty, Picture, Popover, useModal } from "./ui";
 
@@ -34,15 +35,18 @@ function Row({ film, plan: p, number, actions, open }: { film: FilmDetail; plan:
   const [old, setOld] = useState(false);
   const [info, setInfo] = useState<Take>();
   const good = usable(p, "images"), out = p.images.filter((t) => t.discarded), kept = chosen(p, "images");
-  const waiting = awaited(film, p, "images", perImage(studio)), wanted = perImage(studio);
+  const { pays, takes, lacks, afford, agree } = useCredits();
+  const waiting = awaited(film, p, "images", perImage(studio)), again = !!p.error && !waiting;
+  // Réessayer ne redemande que les images en échec, déjà payées : c'est gratuit, même à 0 crédit.
+  const wanted = pays && again && p.free?.images ? Math.min(p.free.images, 4) : perImage(studio), cost = takes(p, "image", wanted);
   return <li className="pick-row">
     <div className="pick-meta">
       <h2>Plan {number} {kept ? <span className="tag ok" title={chosenBy(kept)}><Check size={13} aria-hidden />{kept.chosen === "auto" ? "Prise d'office" : "Choisie"}</span> : good.length > 0 && <span className="tag you">À choisir</span>}</h2>
       <p title={p.summary}>{p.summary}</p>
       {p.error && <p className="plan-error" role="alert">{p.error}</p>}
       <div className="pick-actions">
-        <button type="button" className="button small" disabled={waiting > 0} title={`${many(wanted, "nouvelle image", "nouvelles images")}. Les autres sont gardées.`} onClick={() => actions.more(film, p.id, "image", wanted)}>
-          {p.error && !waiting ? <><RotateCcw size={14} aria-hidden />Réessayer</> : <><Plus size={14} aria-hidden />{good.length ? `${wanted} de plus` : `Faire ${wanted} images`}</>}</button>
+        <button type="button" className="button small" disabled={waiting > 0} aria-disabled={!!lacks(cost) || undefined} title={`${many(wanted, "nouvelle image", "nouvelles images")}. Les autres sont gardées.`} onClick={() => afford(cost) && actions.more(film, p.id, "image", wanted, agree(cost))}>
+          {again ? <><RotateCcw size={14} aria-hidden />Réessayer</> : <><Plus size={14} aria-hidden />{good.length ? `${wanted} de plus` : `Faire ${wanted} images`}</>}<Cost value={cost} short /></button>
         <button type="button" className="icon-button small" aria-label={`Corriger le plan ${number}`} title="Corriger le plan" onClick={() => setEditing(true)}><Pencil size={15} /></button>
         {out.length > 0 && <button type="button" className="take quiet" aria-expanded={old} onClick={() => setOld(!old)}>{old ? "Cacher les écartées" : many(out.length, "écartée")}</button>}
       </div>
@@ -86,16 +90,21 @@ export function Compare({ film, start, actions, onClose }: { film: FilmDetail; s
   const step = (n: number) => { if (take) setTakeId(good[(good.indexOf(take) + n + good.length) % good.length].id); };
   const back = () => stage.current?.focus({ preventScroll: true });
   // Après les images, changer de choix peut coûter une vidéo : le dire avant.
-  const costly = !!take && take !== kept && (film.stage === "videos" || film.stage === "film") && !usable(plan, "videos").some((v) => v.source === take.id);
+  const [dearer, setDearer] = useState<Record<number, number>>({}); // coût demandé par le serveur, au-delà de celui affiché
+  const costly = !!take && dearer[take.id] > 0 || !!take && take !== kept && (film.stage === "videos" || film.stage === "film") && !usable(plan, "videos").some((v) => v.source === take.id);
+  const { pays, takes, lacks, afford, agree } = useCredits();
+  const moreCost = takes(plan, "image", perImage(studio)), videoCost = costly ? Math.max(takes(plan, "video", 1), dearer[take.id] ?? 0) : 0;
+  const due = pays ? film.approval_cost ?? 0 : 0;
   const settled = !!take && (take.id === sent[plan.id] || (!sent[plan.id] && take.chosen === "user"));
 
   const choose = () => {
     if (!take || busy) return;
+    if (!settled && film.auto && !afford(videoCost)) return; // sans arrêt : la vidéo se paie au choix
     if (!settled) {
-      const from = plan.id, id = take.id;
+      const from = plan.id, id = take.id, cost = agree(videoCost);
       setSent((all) => ({ ...all, [from]: id }));
       line.current = line.current.then(async () => {
-        const done = await actions.choose(film, id);
+        const done = await actions.choose(film, id, cost, (now) => setDearer((all) => ({ ...all, [id]: now })));
         setSent((all) => { if (all[from] !== id) return all; const { [from]: _, ...rest } = all; return rest; });
         if (!done) { setPlanId(from); setTakeId(id); } // refusé : revenir au plan, le message dit pourquoi
       });
@@ -144,15 +153,15 @@ export function Compare({ film, start, actions, onClose }: { film: FilmDetail; s
       <img src={takeThumb(t.id)} alt="" /><i className="pick-number" aria-hidden>{t === kept ? <Check size={14} /> : t.number}</i></button>)}<Waiting film={film} plan={plan} count={waiting} /></div>}
     <footer>
       <div className="compare-text"><p>{plan.summary}</p><p className="muted compare-lines">{plan.lines.map((l) => `${who(l.character)} : « ${l.text} »`).join(" ")}</p>
-        {costly ? <p className="warn-text"><Info size={13} aria-hidden />Ce plan aura besoin d'une nouvelle vidéo.</p> : !narrow && <p className="compare-keys"><kbd>←</kbd><kbd>→</kbd> image <kbd>↑</kbd><kbd>↓</kbd> plan <kbd>Entrée</kbd> choisir <kbd>C</kbd> côte à côte</p>}</div>
+        {costly ? <p className="warn-text"><Info size={13} aria-hidden />Ce plan aura besoin d'une nouvelle vidéo{videoCost > 0 && ` : ${credits(videoCost)}, ${film.auto ? "payés dès ton choix" : "à payer quand tu valideras"}`}.</p> : !narrow && <p className="compare-keys"><kbd>←</kbd><kbd>→</kbd> image <kbd>↑</kbd><kbd>↓</kbd> plan <kbd>Entrée</kbd> choisir <kbd>C</kbd> côte à côte</p>}</div>
       <div className="compare-actions">
         {narrow && <><button type="button" className="icon-button" aria-label="Plan précédent" disabled={at === 0} onClick={() => show(film.plans[at - 1])}><ChevronUp size={18} /></button>
           <button type="button" className="icon-button" aria-label="Plan suivant" disabled={at === film.plans.length - 1} onClick={() => show(film.plans[at + 1])}><ChevronDown size={18} /></button></>}
         {take && <Popover className="icon-button" label="Détails de l'image" width="lg" button={<Info size={17} aria-hidden />}>{() => <TakeFacts take={take} />}</Popover>}
         <button type="button" className="icon-button" aria-label="Corriger ce plan" title="Corriger ce plan" onClick={() => setEditing(true)}><Pencil size={16} /></button>
-        <button type="button" className="button" disabled={waiting > 0} title="Les images actuelles sont gardées" onClick={async () => { await actions.more(film, plan.id, "image", perImage(studio)); back(); }}><Plus size={15} aria-hidden />{waiting ? "En file" : `${perImage(studio)} de plus`}</button>
+        <button type="button" className="button" disabled={waiting > 0} aria-disabled={!!lacks(moreCost) || undefined} title="Les images actuelles sont gardées" onClick={async () => { if (afford(moreCost)) await actions.more(film, plan.id, "image", perImage(studio), agree(moreCost)); back(); }}><Plus size={15} aria-hidden />{waiting ? "En file" : <>{perImage(studio)} de plus<Cost value={moreCost} short /></>}</button>
         {take && !(ready && settled) && <button type="button" className={cx("button", !ready && "primary")} disabled={busy} onClick={(e) => { if (e.detail < 2) choose(); }}><Check size={16} aria-hidden />{!settled ? "Choisir" : left.length ? "Plan suivant" : "Choisie"}</button>}
-        {ready && <button type="button" className="button primary approve" disabled={busy} onClick={async () => { setBusy(true); if (await actions.approve(film)) onClose(); else setBusy(false); }}><Check size={16} aria-hidden />Valider et lancer les vidéos</button>}
+        {ready && <button type="button" className="button primary approve" disabled={busy} aria-disabled={!!lacks(due) || undefined} onClick={async () => { if (!afford(due)) return; setBusy(true); if (await actions.approve(film, agree(due))) onClose(); else setBusy(false); }}><Check size={16} aria-hidden />Valider et lancer les vidéos{due > 0 && <Cost value={due} />}</button>}
       </div>
     </footer>
     {editing && <ShotDialog key={plan.id} film={film} plan={plan} number={at + 1} onClose={() => { setEditing(false); back(); }} />}

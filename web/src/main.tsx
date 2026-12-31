@@ -17,13 +17,34 @@ import { Resources } from "./pages/Resources";
 import { closeSpace, SpacePage } from "./pages/Space";
 import { FirstPassword } from "./pages/FirstPassword";
 import { usePath } from "./router";
-import { forget, forgetTab, isGone, keepOwner, owner, QuietProvider, StoreProvider } from "./store";
+import { forget, forgetTab, isGone, keepOwner, owner, QuietProvider, StoreProvider, useStore } from "./store";
 import "./styles/variables.css";
 import "./styles/app.css";
 
 const TITLES: Record<string, string> = { "/generer": "Générer", "/films": "Films", "/canvas": "Canvas", "/ressources": "Ressources", "/compte": "Compte" };
 
 const Wait = () => <LoaderCircle size={24} className="spin" role="status" aria-label="Chargement" />;
+
+/** Les adresses d'un utilisateur : toutes celles-ci dès qu'il peut créer, les deux dernières avant. */
+const USER_PATHS = ["/", "/generer", "/films", "/ressources", "/compte"];
+
+/** L'app ouverte. L'arbre reste le même quand la création s'ouvre en direct : rien de saisi n'est perdu. */
+function Inside() {
+  const { admin, canRender, notify } = useStore();
+  const path = usePath();
+  const allowed = admin || (canRender ? USER_PATHS.includes(path) || path.startsWith("/films/") : USER_PATHS.slice(-2).includes(path));
+  useEffect(() => {
+    if (!allowed) { history.replaceState(null, "", canRender ? "/" : "/ressources"); dispatchEvent(new PopStateEvent("popstate")); }
+  }, [allowed, canRender]);
+  const before = useRef(canRender);
+  useEffect(() => {
+    if (canRender && !before.current) notify("La création est ouverte pour ton compte : Générer et Films sont dans la barre.");
+    before.current = canRender;
+  }, [canRender, notify]);
+  const page = path === "/compte" ? <Account admin={admin} /> : path === "/ressources" || !canRender ? <Resources /> : path === "/films" ? <Films /> : path.startsWith("/films/") ? <FilmPage key={path} id={path.slice(7)} />
+    : path === "/generer" ? <Generate /> : path === "/canvas" && admin ? <Canvas /> : <Home />;
+  return <FilmsProvider><div className="app"><Sidebar />{admin && <CertificateNotice />}{admin && <CleanupNotice />}{page}<Messages /></div></FilmsProvider>;
+}
 
 function App() {
   const [session, setSession] = useState<Session | null>(); // undefined : pas encore su ; null : personne
@@ -82,9 +103,6 @@ function App() {
     return () => removeEventListener("focus", retry);
   }, [out, choosing, retry]);
   const user = !!session && !choosing && !session.admin;
-  useEffect(() => { // un utilisateur n'a que Ressources et Compte, quelle que soit l'adresse
-    if (user && path !== "/compte" && path !== "/ressources") { history.replaceState(null, "", "/ressources"); dispatchEvent(new PopStateEvent("popstate")); }
-  }, [user, path]);
   const visited = path.startsWith("/espace/") ? path.slice(8) : "";
   useEffect(() => { if (visited) return () => closeSpace(visited); }, [visited]); // « Précédent » ferme l'espace, comme « Quitter »
   useEffect(() => {
@@ -101,12 +119,10 @@ function App() {
     <QuietProvider lapsed={lapsed} onSignedOut={signedOut}><SpacePage key={visited} uid={visited} admin={session.username} /><Messages /></QuietProvider>
     {over}
   </>;
-  const page = user ? path === "/compte" ? <Account admin={false} /> : <Resources /> : path === "/films" ? <Films /> : path.startsWith("/films/") ? <FilmPage key={path} id={path.slice(7)} /> : path === "/generer" ? <Generate /> : path === "/ressources" ? <Resources /> : path === "/canvas" ? <Canvas /> : path === "/compte" ? <Account admin /> : <Home />;
   return <>
     <StoreProvider session={session} lapsed={lapsed} onSignedOut={signedOut} loading={<main className="alone"><Wait /></main>}
       failed={(text, again) => <main className="alone"><Failure text={text} retry={again} /></main>}>
-      {user ? <div className="app"><Sidebar />{page}<Messages /></div>
-        : <FilmsProvider><div className="app"><Sidebar /><CertificateNotice /><CleanupNotice />{page}<Messages /></div></FilmsProvider>}
+      <Inside />
     </StoreProvider>
     {over}
   </>;

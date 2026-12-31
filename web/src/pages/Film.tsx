@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { call, emit, type Stage } from "../api";
 import { Clips, FinalFilm } from "../components/Clips";
+import { credits, useCredits } from "../components/Credits";
 import { FilmBar } from "../components/FilmBar";
 import { Compare, Picks } from "../components/Picks";
 import { QueueDialog } from "../components/Queue";
@@ -18,6 +19,7 @@ export function FilmPage({ id }: { id: string }) {
   const { queue } = useFilms();
   const { attempt } = useStore();
   const actions = useFilmActions();
+  const { pays, afford, agree } = useCredits();
   const [view, setView] = useState<Stage>();
   const [compare, setCompare] = useState<{ plan: string; take?: number }>();
   const [box, setBox] = useState<"queue" | "rename" | "delete" | "auto">();
@@ -35,6 +37,7 @@ export function FilmPage({ id }: { id: string }) {
   if (!film) return <main className="film-page"><div className="top-band film-band" /><Loading className="film-grid" /></main>;
 
   const now = view ?? film.stage;
+  const due = pays ? film.approval_cost ?? 0 : 0;
   const has: Record<Stage, boolean> = { storyboard: true, images: film.plans.some((p) => p.images.length > 0), videos: film.plans.some((p) => p.videos.length > 0), film: film.film !== null };
   const openCompare = () => { const p = toChoose(film.plans)[0] ?? film.plans[0]; if (p) setCompare({ plan: p.id }); };
   const closeCompare = () => {
@@ -55,7 +58,7 @@ export function FilmPage({ id }: { id: string }) {
         <Popover className="icon-button framed" label="Actions du film" button={<Ellipsis size={17} aria-hidden />}>{(close) => <Menu label="Film" close={close} items={[
           { id: "rename", label: "Renommer", icon: Pencil, run: () => setBox("rename") },
           film.state !== "done" && (film.auto ? { id: "auto", label: "S'arrêter pour mon accord", note: "Après le storyboard et après les images", icon: Hand, run: () => actions.auto(film, false) }
-            : { id: "auto", label: "Continuer sans arrêt", note: "Première image réussie, sans contrôle de qualité", icon: FastForward, run: () => film.state === "waiting" ? setBox("auto") : actions.auto(film, true) }),
+            : { id: "auto", label: "Continuer sans arrêt", note: "Première image réussie, sans contrôle de qualité", icon: FastForward, run: () => film.state === "waiting" || due ? setBox("auto") : actions.auto(film, true, agree(due)) }),
           { id: "delete", label: "Supprimer le film", icon: Trash2, danger: true, run: () => setBox("delete") }]} />}</Popover>
       </div>
     </div>
@@ -67,9 +70,9 @@ export function FilmPage({ id }: { id: string }) {
     {compare && <Compare film={film} start={compare} actions={actions} onClose={closeCompare} />}
     {box === "queue" && <QueueDialog onClose={() => setBox(undefined)} />}
     {box === "rename" && <NameDialog title="Renommer le film" action="Renommer" initial={film.name} onClose={() => setBox(undefined)} onSave={(value) => actions.rename(film, value)} />}
-    {box === "auto" && <Confirm title="Continuer sans arrêt ?" back="Revenir" action="Continuer sans arrêt" onClose={() => setBox(undefined)} onConfirm={() => actions.auto(film, true)}
-      text="Le film avance tout de suite, jusqu'au bout. Pour chaque plan sans choix, la première image réussie est prise, sans contrôle de qualité." />}
-    {box === "delete" && <Confirm title={`Supprimer « ${name} » ?`} action="Supprimer le film" onClose={() => setBox(undefined)} text="Le storyboard, toutes les images, les vidéos et le film sont effacés du disque. Cette action est définitive."
+    {box === "auto" && <Confirm title="Continuer sans arrêt ?" back="Revenir" action="Continuer sans arrêt" onClose={() => setBox(undefined)} onConfirm={async () => afford(due) && actions.auto(film, true, agree(due))}
+      text={`Le film avance tout de suite, jusqu'au bout. Pour chaque plan sans choix, la première image réussie est prise, sans contrôle de qualité.${due ? ` Les vidéos à refaire coûtent ${credits(due)}.` : ""}`} />}
+    {box === "delete" && <Confirm title={`Supprimer « ${name} » ?`} action="Supprimer le film" onClose={() => setBox(undefined)} text={`Le storyboard, toutes les images, les vidéos et le film sont effacés du disque. Cette action est définitive.${pays ? " Ses crédits te sont rendus seulement si rien n'a encore été calculé." : ""}`}
       onConfirm={() => attempt(async () => { await call("DELETE", `projects/${film.id}`); emit("film_removed", { id: film.id }); go("/films"); })} />}
   </main>;
 }

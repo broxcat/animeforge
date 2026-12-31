@@ -1,17 +1,18 @@
 /** Les comptes des utilisateurs, dans la page Compte de l'administrateur. */
-import { Copy, Check, Ellipsis, Eye, KeyRound, LoaderCircle, Trash2, TriangleAlert, UserRoundCheck, UserRoundPlus, UserRoundX } from "lucide-react";
+import { Coins, Copy, Check, Ellipsis, Eye, KeyRound, LoaderCircle, Trash2, TriangleAlert, UserRoundCheck, UserRoundPlus, UserRoundX } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { call, day, events, many, type ApiError, type Deleted, type Managed } from "../api";
 import { go } from "../router";
 import { useBase } from "../store";
 import { PasswordField, useWait } from "./Access";
+import { BaseNote, CreditsDialog, creditsOf } from "./Credits";
 import { Confirm, cx, Dialog, Failure, Menu, Popover } from "./ui";
 
 const SHOWN = 10;
 const until = (at: number) => new Date(at * 1000).toLocaleString("fr-FR", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" });
 interface Given { account: Managed; temporary_password: string }
-type Doing = { what: "create" } | { what: "renew" | "disable" | "remove"; account: Managed } | { what: "visit"; uid: string; name: string } | { what: "given"; fresh: boolean; given: Given };
+type Doing = { what: "create" } | { what: "renew" | "disable" | "remove" | "credits"; account: Managed } | { what: "visit"; uid: string; name: string } | { what: "given"; fresh: boolean; given: Given };
 
 export function Accounts({ admin }: { admin: string }) {
   const { attempt, notify } = useBase();
@@ -34,9 +35,12 @@ export function Accounts({ admin }: { admin: string }) {
   useEffect(() => {
     load();
     const back = () => { if (document.visibilityState === "visible") load(); };
+    let timer = 0; // la file bouge : un solde a pu changer
+    const later = () => { clearTimeout(timer); timer = window.setTimeout(load, 1000); };
+    events.addEventListener("queue", later);
     events.addEventListener("reconnected", load);
     document.addEventListener("visibilitychange", back);
-    return () => { events.removeEventListener("reconnected", load); document.removeEventListener("visibilitychange", back); };
+    return () => { clearTimeout(timer); events.removeEventListener("queue", later); events.removeEventListener("reconnected", load); document.removeEventListener("visibilitychange", back); };
   }, [load]);
 
   // Le compte d'où venait le focus a pu disparaître de la liste.
@@ -69,9 +73,11 @@ export function Accounts({ admin }: { admin: string }) {
           <i className="portrait" aria-hidden>{a.username.slice(0, 1).toUpperCase()}</i>
           <div><b>{a.username}</b><State account={a} /><small>Créé le {day(a.created)}</small></div>
           {enabling === a.uid && <LoaderCircle size={16} className="spin" role="status" aria-label="Réactivation" />}
+          <span className={cx("account-credits", !a.credits && "none")}>{a.credits && <Coins size={13} aria-hidden />}{(!a.credits || a.credits.unlimited) && <span className="sr-only">Crédits : </span>}{creditsOf(a)}</span>
           <Popover className="icon-button" label={`Actions pour ${a.username}`} button={<Ellipsis size={18} aria-hidden />}>
             {(shut) => <Menu label={`Actions pour ${a.username}`} close={shut} items={[
               { id: "visit", label: "Voir l'espace", note: "En lecture seule", icon: Eye, run: () => setDoing({ what: "visit", uid: a.uid, name: a.username }) },
+              { id: "credits", label: "Crédits", note: a.credits ? undefined : "Ouvre Générer et Films à ce compte", icon: Coins, run: () => setDoing({ what: "credits", account: a }) },
               { id: "renew", label: "Redonner un mot de passe", icon: KeyRound, run: () => setDoing({ what: "renew", account: a }) },
               a.disabled ? { id: "enable", label: "Réactiver", icon: UserRoundCheck, run: () => enable(a) }
                 : { id: "disable", label: "Désactiver", icon: UserRoundX, run: () => setDoing({ what: "disable", account: a }) },
@@ -86,7 +92,7 @@ export function Accounts({ admin }: { admin: string }) {
       </>}
 
     {doing?.what === "create" && <Guarded title="Créer un compte" action="Créer le compte" admin={admin} onClose={close} gone={gone} unsure={load}
-      text="Un mot de passe provisoire sera tiré au hasard et affiché une seule fois."
+      text={<>Un mot de passe provisoire sera tiré au hasard et affiché une seule fois. <BaseNote /></>}
       field={{ label: "Identifiant du nouveau compte", hint: "3 à 32 signes : lettres sans accent, chiffres, points, tirets ou soulignés.",
         check: (name) => name ? undefined : "Écris un identifiant." }}
       send={(password, username) => call<Given>("POST", "accounts", { username, password }, 30_000)} done={given(true)} />}
@@ -101,8 +107,9 @@ export function Accounts({ admin }: { admin: string }) {
       done={async () => { await load(); close(); notify(`Compte ${doing.account.username} supprimé.`); }} />}
     {doing?.what === "disable" && <Confirm title={`Désactiver ${doing.account.username} ?`} action="Désactiver" onClose={close}
       text="Ses sessions se ferment et la connexion lui est refusée. Ses créations restent. Tu pourras réactiver le compte."
-      onConfirm={() => change(doing.account, "disable")} />}
-    {doing?.what === "given" && <GivenDialog {...doing} onClose={close} />}
+      onConfirm={async () => { await change(doing.account, "disable"); }} />}
+    {doing?.what === "credits" && <CreditsDialog account={accounts?.find((a) => a.uid === doing.account.uid) ?? doing.account} changed={load} gone={gone} onClose={close} />}
+    {doing?.what === "given" && <GivenDialog {...doing} empty={accounts?.find((a) => a.uid === doing.given.account.uid)?.credits?.balance === 0} onClose={close} />}
   </section>;
 }
 
@@ -186,7 +193,7 @@ function Guarded<T>({ title, text, action, danger, admin, field, send, done, gon
 
 /** Le mot de passe provisoire, montré une fois. La boîte ne se ferme que copiée, ou par son bouton.
  *  Il est écrit dans la page sans passer par React, qui garderait une copie du texte, et il est effacé à la fermeture. */
-function GivenDialog({ fresh, given, onClose }: { fresh: boolean; given: Given; onClose: () => void }) {
+function GivenDialog({ fresh, given, empty, onClose }: { fresh: boolean; given: Given; /** aucun crédit de base */ empty: boolean; onClose: () => void }) {
   const [copied, setCopied] = useState<boolean>(); // false : refusé par le navigateur
   const [held, setHeld] = useState(false);
   const code = useRef<HTMLElement>(null);
@@ -200,7 +207,7 @@ function GivenDialog({ fresh, given, onClose }: { fresh: boolean; given: Given; 
     }
   };
   return <Dialog title={fresh ? "Compte créé" : "Nouveau mot de passe"} firm onClose={() => copied ? leave() : setHeld(true)}>
-    <p className="muted">Donne l'identifiant et ce mot de passe à la personne, de la main à la main. Elle choisira le sien à la première connexion.</p>
+    <p className="muted">Donne l'identifiant et ce mot de passe à la personne, de la main à la main. Elle choisira le sien à la première connexion{!fresh ? "" : empty ? ". Pour qu'elle puisse créer, recharge d'abord son compte" : ", puis pourra créer : ses crédits de base sont déjà sur son compte"}.</p>
     <dl className="given"><dt>Identifiant</dt><dd>{account.username}</dd>
       <dt>Mot de passe provisoire</dt><dd><code ref={code} className="command" />
         <button type="button" className="button" data-autofocus onClick={copy}>{copied ? <Check size={16} aria-hidden /> : <Copy size={16} aria-hidden />}{copied ? "Copié" : "Copier"}</button></dd></dl>

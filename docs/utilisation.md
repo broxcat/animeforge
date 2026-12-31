@@ -41,7 +41,7 @@ La barre de gauche est présente partout. Sur téléphone, elle est en bas. Voic
 | **Canvas** | page d'attente, « À venir ». Sur téléphone, dans le menu **…** |
 | **Ressources** | toutes les images et les personnages |
 | Cloche | créations terminées ou en échec, films qui attendent ton accord, finis ou arrêtés ; un clic les ouvre |
-| Carte graphique | mémoire utilisée et état : Libre, Calcul, Occupée ou Absente ; un clic donne le détail et **Voir la file** |
+| Carte graphique | mémoire utilisée et état : Libre, Calcul, Occupée ou Absente ; un clic donne le détail et **Voir la file**. Un utilisateur voit son solde de crédits à la place |
 | **…** | Compte, Réglages, Se déconnecter |
 
 ## Accueil
@@ -111,7 +111,7 @@ La **graine** est le nombre de départ du dessin. Même texte, mêmes réglages 
 
 ### Lancer
 
-Clique sur **Générer**, ou fais Ctrl+Entrée dans le texte. Le temps affiché sur le bouton est une estimation pour cette demande. Il suit la résolution, le format et le nombre d'images. Il compte le chargement du modèle si nécessaire, mais pas les demandes déjà en attente. Les mesures sont dans [mesures.md](mesures.md).
+Clique sur **Générer**, ou fais Ctrl+Entrée dans le texte. Le temps affiché sur le bouton est une estimation pour cette demande. Il suit la résolution, le format et le nombre d'images. Il compte le chargement du modèle si nécessaire, mais pas les demandes déjà en attente. Les mesures sont dans [mesures.md](mesures.md). Un utilisateur y lit aussi le coût : [Crédits](#crédits).
 
 ## Films
 
@@ -191,7 +191,7 @@ Le menu **…** du film permet de le **Renommer**, de passer en « sans arrêt �
 
 Une seule file sert aux films et aux images. Un calcul à la fois, dans l'ordre. Tu peux changer de page ou fermer le navigateur : la file continue sur la machine. Après un redémarrage du service, elle reprend.
 
-La file est dans la page **Films**, et derrière le bouton à liste numérotée d'un film.
+La file est dans la page **Films**, et derrière le bouton à liste numérotée d'un film. Ce qui suit est la file de l'administrateur ; un utilisateur voit [Mes demandes](#mes-demandes).
 
 - **Flèches** : changer l'ordre. L'étape commencée finit d'abord, pour ne pas recharger les modèles sans cesse. La ligne dit quand la demande commencera.
 - **Mettre en pause**, pour un film ou pour toute la file : le calcul en cours finit, ce qui prend plusieurs minutes pour une vidéo.
@@ -377,9 +377,10 @@ Ouvre le menu **…** de la barre, puis **Compte**.
 
 Pour l'administrateur seulement, en bas de la page **Compte**.
 
-- **Créer un compte** : choisis un identifiant et écris ton propre mot de passe. Un mot de passe provisoire s'affiche **une seule fois** : copie-le ou note-le, puis donne-le de la main à la main. Il est valable 7 jours.
+- **Créer un compte** : choisis un identifiant et écris ton propre mot de passe. Un mot de passe provisoire s'affiche **une seule fois** : copie-le ou note-le, puis donne-le de la main à la main. Il est valable 7 jours. Le compte reçoit les [crédits de base](#donner-des-crédits) et peut créer dès que la personne a choisi son mot de passe.
 - **Redonner un mot de passe** (menu **…** du compte) : s'il est perdu ou expiré. L'ancien ne marche plus et les sessions du compte se ferment.
 - **Désactiver** : la personne est déconnectée et ne peut plus entrer. Ses créations restent. **Réactiver** lui rend l'accès.
+- **Crédits** : donner, recharger ou rendre illimité. Voir [Donner des crédits](#donner-des-crédits).
 - **Supprimer** : c'est définitif. Il faut retaper l'identifiant du compte et ton mot de passe. Ses créations restent, sous **Comptes supprimés**.
 
 Chacun ne voit que ses créations, toi compris. Pour regarder celles d'un autre :
@@ -389,6 +390,19 @@ Chacun ne voit que ses créations, toi compris. Pour regarder celles d'un autre 
 3. Tu as 15 minutes, en lecture seule. Le bandeau du haut dit chez qui tu es et le temps qui reste.
 4. **Quitter** ferme l'espace. Passé 15 minutes, il se ferme seul ; **Rouvrir** redemande ton mot de passe.
 
+### Donner des crédits
+
+Chaque nouveau compte reçoit des crédits de base : 100 au départ. La carte **Crédits de base**, sous les comptes, change ce nombre pour les comptes créés ensuite. Toi, tu ne paies rien.
+
+Menu **…** du compte, puis **Crédits** :
+
+- **Activer** : seulement pour un compte créé avant les crédits, dont la ligne affiche **Pas encore activé**. Écris son premier solde. Accueil, Générer et Films s'ouvrent chez lui aussitôt. 0 est permis : il voit tout, mais ne peut rien lancer de payant.
+- **Recharger** : ajoute au solde. Le nouveau solde s'affiche avant de confirmer. Si la réponse se perd, renvoie la même recharge : elle ne compte qu'une fois.
+- **Fixer le solde** : remplace le solde.
+- **Rendre illimité** : tout devient gratuit pour lui. **Remettre la limite** lui rend le solde qu'il avait.
+
+La carte **Prix, en crédits**, dessous, fixe ce que coûte chaque calcul, pour tous les comptes. Un changement vaut pour les prochaines demandes. 0 : gratuit. L'agrandissement est « À venir ».
+
 ### Première connexion
 
 Connecte-toi avec l'identifiant et le mot de passe provisoire reçus. L'écran demande ensuite d'écrire le provisoire, puis deux fois ton nouveau mot de passe (12 caractères au moins).
@@ -396,11 +410,27 @@ Connecte-toi avec l'identifiant et le mot de passe provisoire reçus. L'écran d
 ### Ce que voit un utilisateur
 
 - **Ressources** : ses images importées, ses personnages, ses favoris et ses projets. Il peut importer, ranger, télécharger et supprimer. L'onglet **Projets** crée, renomme et supprime les siens ; une image importée dans un projet ouvert y est rangée.
-- **La jauge**, en haut : la place prise, sur 1 Go. Espace plein : supprimer des images pour en importer d'autres.
+- **La jauge**, en haut : la place prise, sur 1 Go. Espace plein : supprimer des images pour en créer ou en importer d'autres.
 - **Compte** : son mot de passe et ses sessions.
-- **Générer** et **Films** sont marqués « Bientôt » : il ne peut pas encore lancer de calcul.
+- **Générer** et **Films** : ouverts dès son mot de passe choisi, avec ses crédits de base. Un compte créé avant les crédits les voit marqués « Bientôt » tant que l'administrateur ne l'a pas activé. Ils s'ouvrent alors sans recharger la page, avec l'**Accueil**, la cloche et son solde.
 
 Il ne voit rien des autres comptes. L'administrateur peut ouvrir son espace en lecture seule ; la page d'accueil le dit.
+
+### Crédits
+
+Ton solde est dans la barre, à toute heure. Un clic montre les prix et tes demandes. **Illimité** : tu ne paies rien, et aucun coût ne s'affiche.
+
+- **Le coût est écrit sur le bouton**, avant de cliquer. Il est pris à l'envoi.
+- Un film se paie en une fois, à sa création, selon sa longueur. Valider le storyboard ou les images ne coûte rien de plus.
+- Se paient en plus : **3 de plus**, **Refaire la vidéo**, une réécriture, et ce qu'une correction oblige à refaire. Le coût est dit avant de confirmer.
+- Changer une image déjà animée demande une nouvelle vidéo. Elle se paie quand tu valides, ou tout de suite si le film est en « sans arrêt ».
+- **Réessayer** et **Reprendre** sont gratuits, même à zéro. **Supprimer** une image en échec rend ses crédits. Supprimer un film ne les rend que si rien n'a encore été calculé.
+- **Annuler** une image qui n'a pas commencé rend ses crédits. Un calcul déjà commencé n'est pas rendu, un film annulé non plus : tu peux le reprendre sans payer.
+- **Pas assez de crédits** : le bouton est grisé et la raison s'affiche. Ton texte reste. Demande une recharge à l'administrateur.
+
+### Mes demandes
+
+Dans **Films**, ou depuis ton solde : seulement tes demandes, avec le nombre de demandes devant toi, le début et la durée estimés. La **croix** annule. L'ordre et la pause de la file sont à l'administrateur. Si la file s'arrête, la page le dit : préviens-le, rien n'est perdu.
 
 ## Sur téléphone
 

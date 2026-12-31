@@ -135,13 +135,14 @@ class Announcer:
 
     def snapshot(self) -> dict:
         found = {"film": {}, "shot": {}, "storyboard": {}, "credits": {}, "queues": {}}
-        with closing(Database(self.settings.db_path)) as db:
+        # Une seule lecture : une suppression tombée en cours de relevé laisserait un film sans propriétaire,
+        # et son `film_removed` ne partirait à personne. Les écritures attendent la fin, sans échouer.
+        with closing(Database(self.settings.db_path)) as db, db.reading():
             read = {}
             for ident, updated in films.versions(db).items():
                 known = self.read.get(ident)
                 if not known or known[0] != updated:
-                    with db.reading():
-                        known = updated, films.summary(db, ident), films.plans(db, ident)
+                    known = updated, films.summary(db, ident), films.plans(db, ident)
                 read[ident] = known
                 _, film, plans = known
                 found["film"][ident] = film

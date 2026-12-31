@@ -54,6 +54,18 @@ LOT2 = {
     "u": ("file d'un utilisateur avec celles des autres", [("filmqueue.py", r'elif shown\["mine"\] and entry', "elif entry")], [APART]),
     "v": ("erreurs non censurées dans les événements", [("api.py", r"data if admin else censored\(data\)", "data")], [APART]),
 }
+# Calculs gratuits : les suites au hasard comptent les forfaits d'après le registre ; elles doivent encore voir ces fuites-ci.
+FREE = ["test_credits_gratuits.py"]
+LEAKS = {
+    "w": ("vidéo de plus calculée, jamais payée", [("films.py", r"lines = \[\(credits\.new_job\(\), shot, kind, amount\) for", 'lines = [(credits.new_job(), shot, kind, 0 if kind == "video" and not by else amount) for')], FREE),
+    "x": ("forfait rendu deux fois", [("db.py", r"(author TEXT NOT NULL),\s*UNIQUE \(request, kind\)", r"\1"), ("credits.py",
+        r'(    _move\(conn, uid, "remboursement", amount, uid, request, render\)\n)', r'''\1    if render.startswith("film_"):
+        conn.execute("UPDATE credit_accounts SET balance = balance + ? WHERE uid = ?", (amount, uid))
+\1''')], FREE),
+    "y": ("forfait calculé, puis rendu quand tout est réécrit", [("films.py", r'(        credits\.release\(db\.conn, "project = \?", \(ident,\)\))(  # payé pour l.ancienne histoire)',
+        r'''        credits.refund(db.conn, db.conn.execute("SELECT job FROM films WHERE project = ?", (ident,)).fetchone()[0])
+\1\2''')], FREE),
+}
 # Ce que chaque mutation peut casser : l'outillage (base seule), les courses, les coupures, les remboursements.
 OURS = ["test_credits_outils.py", "test_credits_courses.py", "test_credits_remboursements.py"]
 
@@ -109,7 +121,7 @@ def main():
     if folder.is_relative_to(ROOT):
         raise SystemExit("Dossier refusé : la copie mutée ne se fait jamais dans le dépôt.")
     theirs = sorted((ROOT / "tests").glob("test_credits*.py")) + [ROOT / "tests" / f"test_{n}.py" for n in ("accounts", "films", "owned")]
-    known = MUTATIONS | (MORE | LOT2 if args.plus or args.seulement else {})
+    known = MUTATIONS | (MORE | LOT2 | LEAKS if args.plus or args.seulement else {})
     known = {k: v for k, v in known.items() if not args.seulement or k in ("temoin", *args.seulement.split(","))}
     if unknown := set(filter(None, args.seulement.split(","))) - known.keys():
         raise SystemExit(f"Mutation inconnue : {', '.join(sorted(unknown))}")
@@ -121,13 +133,16 @@ def main():
 def judge(args, folder, known, theirs):
     before = {p: p.read_bytes() for p in (args.src / "animeforge").glob("*.py")}
     jobs = []
-    for number, (key, (_, changes, *aimed)) in enumerate(known.items()):
+    port = args.port
+    for key, (_, changes, *aimed) in known.items():
         src = folder / key / "src"
         shutil.rmtree(folder / key, ignore_errors=True)
         shutil.copytree(args.src, src, ignore=shutil.ignore_patterns("__pycache__", "*.egg-info"))
         mutate(src, changes)
         jobs.append((key, "backend", folder / key, src, theirs, None))
-        jobs += [(key, "qualite", folder / key, src, [ROOT / "tests/e2e" / name], args.port + 3 * (5 * number + n)) for n, name in enumerate(aimed[0] if aimed else OURS + [NEW, APART] * (key == "temoin"))]
+        for name in aimed[0] if aimed else OURS + [NEW, APART] * (key == "temoin") + FREE * (key == "temoin" and not known.keys().isdisjoint(LEAKS)):
+            jobs.append((key, "qualite", folder / key, src, [ROOT / "tests/e2e" / name], port))
+            port += 3
     with ThreadPoolExecutor(6) as pool:
         done = list(pool.map(lambda j: (j[0], j[1], *(run(j[2], j[3], f"{j[1]}-{Path(j[4][0]).stem}", j[4], j[5]) if j[4] else ({}, 0))), jobs))
     wrong = []

@@ -20,8 +20,18 @@ WATCH = "Tu regardes l'espace de ana"
 
 @pytest.fixture
 def three(alone):
-    """Le site rempli de l'administrateur, et deux utilisateurs avec trois images, un projet et un personnage."""
-    persons = people(alone, "ana", "bob")
+    """Le site rempli de l'administrateur, et deux utilisateurs activés avec trois images, un projet et un personnage."""
+    return furnished(alone)
+
+
+@pytest.fixture
+def older(alone):
+    """Les mêmes, avec deux comptes d'avant AF-38, jamais réglés."""
+    return furnished(alone, old=True)
+
+
+def furnished(alone, old=False):
+    persons = people(alone, "ana", "bob", old=old)
     for shade, person in enumerate(persons[1:], 1):
         person.project = person.ok("POST", "/api/projects", {"name": f"SECRET projet de {person.name}"})["id"]
         person.items = [person.add(picture(shade * 10 + i), f"SECRET image {i} de {person.name}", person.project if i else None)["id"] for i in range(3)]
@@ -29,9 +39,9 @@ def three(alone):
     return alone, *persons
 
 
-def quiet(seen):
+def quiet(seen, activated=True):
     """Aucune demande hors des routes ouvertes, aucun refus."""
-    bad = [(what, code) for what, code in seen if not permitted(*what.split(" ", 1)) or code == 403]
+    bad = [(what, code) for what, code in seen if not permitted(*what.split(" ", 1), activated) or code == 403]
     assert not bad, bad
 
 
@@ -41,6 +51,12 @@ def nothing_of(page, person):
     assert not found, (page.url, found)
 
 
+def imports(c):
+    """Ses images importées : l'onglet d'un compte qui peut créer s'ouvre sur Créations."""
+    c.page.goto(c.site.url + "/ressources")
+    c.page.get_by_role("group", name="Ressources").get_by_role("button", name="Imports").click()
+
+
 def enter(c, name):
     c.page.goto(c.site.url)
     sign(c.page, name, SECRET)
@@ -48,16 +64,16 @@ def enter(c, name):
 
 
 @pytest.mark.parametrize("width", WIDTHS)
-def test_pages_d_un_utilisateur(three, open_page, width):
-    """Ressources et Compte vivent ; Générer et Films sont là, « Bientôt », sans rien à ouvrir ; ni file, ni carte graphique, ni Canvas."""
-    site, _, ana, bob = three
+def test_pages_d_un_compte_ancien(older, open_page, width):
+    """Compte d'avant AF-38, pas encore activé. Ressources et Compte vivent ; Générer et Films sont là, « Bientôt », sans rien à ouvrir ; ni file, ni carte graphique, ni Canvas."""
+    site, _, ana, bob = older
     c = open_page(site, width, login=False)
     page, eye, seen = c.page, Eye(c.page, width), spy(c.page)
     enter(c, "ana")
     page.goto(site.url + "/ressources")
     expect(page.locator(".tile")).to_have_count(3)
     expect(page.get_by_text(re.compile(r"sur 1 Go"))).to_be_visible()
-    eye.look("ana-ressources")
+    eye.look("ancien-ressources")
     menu = page.locator("nav.sidebar")
     for name in ("Générer", "Films"):
         expect(menu.get_by_text(name, exact=True)).to_be_visible()
@@ -69,13 +85,44 @@ def test_pages_d_un_utilisateur(three, open_page, width):
         body = page.locator("body").inner_text()
         assert page.url == site.url + ("/compte" if path == "/compte" else "/ressources"), (path, page.url)
         assert not page.locator("main textarea:enabled, main [contenteditable=true]").count(), path
-        for word in ("Canvas", "VRAM", "Carte graphique", "File d'attente", "Suppression automatique", "Créer un compte", "Certificat"):
+        for word in ("Canvas", "VRAM", "Carte graphique", "File d'attente", "Suppression automatique", "Créer un compte", "Certificat", "crédit"):
             assert word not in body, (path, word)
         nothing_of(page, bob)
         assert "Mika" not in body and "Kumo" not in body
     page.goto(site.url + "/compte")
     expect(page.get_by_role("heading", name=re.compile("^Sessions ouvertes"))).to_be_visible()
-    eye.look("ana-compte")
+    eye.look("ancien-compte")
+    quiet(seen, activated=False)
+    eye.verdict()
+
+
+@pytest.mark.parametrize("width", WIDTHS)
+def test_pages_d_un_utilisateur(three, open_page, width):
+    """Compte activé : Accueil, Générer, Films et Ressources vivent, Compte est dans le menu ; rien de l'administrateur ni de bob."""
+    site, _, ana, bob = three
+    c = open_page(site, width, login=False)
+    page, eye, seen = c.page, Eye(c.page, width), spy(c.page)
+    enter(c, "ana")
+    menu = page.locator("nav.sidebar")
+    for name in ("Accueil", "Générer", "Films", "Ressources"):
+        expect(menu.get_by_role("link", name=name, exact=True)).to_be_visible()
+    assert not menu.get_by_role("link", name="Compte").count() and not page.get_by_text("Bientôt", exact=True).count()
+    for path in ("/", "/ressources", "/generer", "/films", "/canvas", "/films/inconnu", "/compte"):
+        page.goto(site.url + path)
+        page.wait_for_timeout(600)
+        assert page.url == site.url + ("/" if path == "/canvas" else path), (path, page.url)
+        body = page.locator("body").inner_text()
+        for word in ("Canvas", "VRAM", "Carte graphique", "File d'attente", "Suppression automatique", "Créer un compte", "Certificat", "Crédits de base",
+                     "Pas encore activé", "arrive bientôt"):
+            assert word not in body, (path, word)
+        nothing_of(page, bob)
+        assert "Mika" not in body and "Kumo" not in body
+        eye.look("ana" + path.replace("/", "-"), focus=path not in ("/canvas", "/films/inconnu"))
+    imports(c)
+    expect(page.locator(".tile")).to_have_count(3)
+    page.get_by_role("button", name="Compte, réglages et déconnexion").click()
+    page.get_by_role("menuitem", name="Compte").click()
+    expect(page).to_have_url(site.url + "/compte")
     quiet(seen)
     eye.verdict()
 
@@ -87,9 +134,9 @@ def test_parcours_d_un_utilisateur(three, open_page, tmp_path):
     seen, heard = spy(c.page), spy(other.page)
     enter(c, "ana"), enter(other, "bob")
     page = c.page
-    for one in (page, other.page):
-        one.goto(site.url + "/ressources")
-        expect(one.locator(".tile")).to_have_count(3)
+    for one in (c, other):
+        imports(one)
+        expect(one.page.locator(".tile")).to_have_count(3)
     other.page.wait_for_timeout(1500)
     calm = len(heard)
     (tmp_path / "vacances.png").write_bytes(picture(77))
@@ -120,7 +167,7 @@ def test_lot_importe_par_l_interface(three, open_page, tmp_path):
     for c in (first, second):
         c.page.on("response", lambda r: "/api/imports" in r.url and codes.append(r.status))
         enter(c, "ana")
-        c.page.goto(site.url + "/ressources")
+        imports(c)
         expect(c.page.locator(".tile")).to_have_count(3)
     for c in (first, second):
         c.page.locator("input[type=file]").first.set_input_files(files)
@@ -143,8 +190,8 @@ def test_navigateur_partage(three, real, how):  # noqa: F811
     page.set_default_timeout(8000)
     page.add_init_script("addEventListener('pageshow', e => { window.kept = e.persisted; })")
     enter(c, "ana")
-    for path in ("/compte", "/ressources"):
-        page.goto(site.url + path)
+    page.goto(site.url + "/compte")
+    imports(c)
     expect(page.locator(".tile")).to_have_count(3)
     page.locator(".tile-open").first.click()
     page.locator("dialog.viewer").wait_for()
@@ -161,7 +208,7 @@ def test_navigateur_partage(three, real, how):  # noqa: F811
     seen = spy(page)
     sign(page, "bob", SECRET)
     connected(page, "bob")
-    page.goto(site.url + "/ressources")
+    imports(c)
     expect(page.locator(".tile")).to_have_count(3)
     nothing_of(page, ana)
     assert not [f for f in files if page.evaluate(CACHED, f)], "les images d'ana sont encore lisibles dans le cache du navigateur"
@@ -186,7 +233,7 @@ def test_reglages_gardes_au_retour(three, open_page):
     c = open_page(site, login=False)
     page = c.page
     enter(c, "ana")
-    page.goto(site.url + "/ressources")
+    imports(c)
     expect(page.locator(".tile")).to_have_count(3)
     before = page.evaluate(STORED)
     page.evaluate("() => dispatchEvent(new Event('focus'))")
@@ -205,7 +252,7 @@ def test_deux_onglets_deux_comptes(three, open_page):
     c = open_page(site, login=False)
     one, two = c.page, c.context.new_page()
     enter(c, "ana")
-    one.goto(site.url + "/ressources")
+    imports(c)
     expect(one.locator(".tile")).to_have_count(3)
     two.goto(site.url)
     connected(two, "ana")

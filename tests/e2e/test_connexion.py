@@ -151,7 +151,7 @@ def test_compte_mot_de_passe(alone, open_page):
     new = "une phrase bien plus longue"
     old, first, again = (page.get_by_label(re.compile(x)) for x in ("^(Ancien|Mot de passe actuel)", "^Nouveau", "^Confirm"))
     assert first.get_attribute("autocomplete") == "new-password" and page.locator("form input[autocomplete=username]").count()
-    send = page.get_by_role("button", name=re.compile("Changer|Enregistrer")).last
+    send = page.get_by_role("button", name="Changer le mot de passe")
     for a, b, text in (("pas le bon du tout", new, "incorrect|faux|pas le bon"), (PASSWORD, "password1234", "courant|connu")):
         old.fill(a), first.fill(b), again.fill(b)
         send.click()

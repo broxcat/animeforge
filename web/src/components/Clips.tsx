@@ -5,6 +5,7 @@ import { flushSync } from "react-dom";
 import { many, seconds, takeFile, takeThumb, type FilmDetail, type Plan, type Take } from "../api";
 import { awaited, chosen, Elapsed, stepOf, usable, type FilmActions } from "../films";
 import { useStore } from "../store";
+import { Cost, useCredits } from "./Credits";
 import { cx, Dialog, Empty } from "./ui";
 
 const SETTINGS: Record<string, string> = { steps: "Étapes", cfg: "Fidélité au texte (CFG)", shift: "Shift", motion_score: "Score de mouvement", fps: "Images par seconde", width: "Largeur", height: "Hauteur", sampler: "Échantillonneur", scheduler: "Calendrier", negative: "À éviter" };
@@ -60,6 +61,7 @@ function Clip({ film, plan: p, number, actions }: { film: FilmDetail; plan: Plan
   const waiting = awaited(film, p, "videos", 1);
   const live = film.live?.kind === "video" && film.live.shot === p.id ? film.live : null;
   const image = chosen(p, "images");
+  const { takes, lacks, afford, agree } = useCredits(), cost = takes(p, "video", 1);
   const card = useRef<HTMLElement>(null), last = good.at(-1)?.id, known = useRef(last);
   useEffect(() => { // une vidéo refaite s'affiche dès qu'elle arrive, sauf pendant une lecture
     const player = card.current?.querySelector("video");
@@ -82,8 +84,8 @@ function Clip({ film, plan: p, number, actions }: { film: FilmDetail; plan: Plan
     {waiting > 0 && take && <p className="muted clip-wait">{live ? <Working film={film} /> : "Une nouvelle vidéo est en file."}</p>}
     <footer>
       {take && take !== kept && !take.discarded && <button type="button" className="button small on" onClick={() => actions.choose(film, take.id)}><Check size={14} aria-hidden />Choisir cette vidéo</button>}
-      <button type="button" className="button small" disabled={!image || waiting > 0} title={image ? "Nouvelle graine, plusieurs minutes de calcul. La vidéo actuelle est gardée." : "Choisis d'abord une image pour ce plan"} onClick={() => actions.more(film, p.id, "video", 1)}>
-        {p.error ? <RotateCcw size={14} aria-hidden /> : <RefreshCw size={14} aria-hidden />}{p.error ? "Réessayer" : take ? "Refaire la vidéo" : "Faire la vidéo"}</button>
+      <button type="button" className="button small" disabled={!image || waiting > 0} aria-disabled={!!lacks(cost) || undefined} title={image ? "Nouvelle graine, plusieurs minutes de calcul. La vidéo actuelle est gardée." : "Choisis d'abord une image pour ce plan"} onClick={() => afford(cost) && actions.more(film, p.id, "video", 1, agree(cost))}>
+        {p.error ? <RotateCcw size={14} aria-hidden /> : <RefreshCw size={14} aria-hidden />}{p.error ? "Réessayer" : take ? "Refaire la vidéo" : "Faire la vidéo"}<Cost value={cost} short /></button>
       {take && <button type="button" className="icon-button small" aria-label={`Détails de la vidéo ${take.number}, plan ${number}`} title="Détails" onClick={() => setInfo(true)}><Info size={16} /></button>}
     </footer>
     {info && take && <TakeDialog take={take} place={`plan ${number}`} onClose={() => setInfo(false)} />}

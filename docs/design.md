@@ -7,7 +7,7 @@ Propriétaire : designer. Ce document décrit l'interface qui existe (AF-27, lot
 - Référence d'usage : l'application web de Kling (kling.ai/app) pour les parcours, l'organisation et la densité. Ni logo, ni nom, ni slogan, ni icônes, ni images, ni code.
 - Thème sombre seulement. Les images sont la couleur ; l'interface reste neutre.
 - L'accent (`--accent`) sert à l'action principale et à l'élément actif, à rien d'autre. Une seule action principale visible par zone.
-- Une fonction future est visible, grisée et marquée « À venir ». Ce qui marche déjà pour l'administrateur mais pas encore pour un utilisateur est marqué « Bientôt ». Jamais de bouton factice.
+- Une fonction future est visible, grisée et marquée « À venir ». Ce que l'administrateur n'a pas encore ouvert à un compte est marqué « Bientôt ». Jamais de bouton factice.
 - Tutoiement, phrases courtes. Une erreur dit ce qui s'est passé et quoi faire.
 - Tout est servi par la machine : police Inter, icônes Lucide, vignettes dessinées par Anima.
 
@@ -34,11 +34,11 @@ Largeurs de contrôle : 1440, 1024 et 390 px.
 | `/films/{id}` | Un film, étape par étape | `web/src/pages/Film.tsx` |
 | `/ressources` | Ressources | `web/src/pages/Resources.tsx` |
 | `/canvas` | Canvas, « À venir » (lot C) | `web/src/lots/Canvas.tsx` |
-| `/compte` | Compte, depuis le menu « … » (dans la barre pour un utilisateur) | `web/src/pages/Account.tsx` |
+| `/compte` | Compte, depuis le menu « … » (dans la barre pour un compte pas encore activé) | `web/src/pages/Account.tsx` |
 | `/espace/{uid}` | Espace d'un autre compte, administrateur, lecture seule | `web/src/pages/Space.tsx` |
 | toutes, avec un mot de passe provisoire | Première connexion | `web/src/pages/FirstPassword.tsx` |
 
-**Barre latérale** (administrateur, tous les écrans sauf Connexion) : logo, Accueil, Générer, Films, Canvas, Ressources ; en bas, notifications (une par demande d'images terminée, et une par film qui attend un accord, se termine ou se bloque, avec pastille), état de la carte graphique (Libre, Calcul, Occupée, Absente), menu « … » : compte, réglages, déconnexion. Un point signale un certificat à vérifier.
+**Barre latérale** (administrateur, tous les écrans sauf Connexion) : logo, Accueil, Générer, Films, Canvas, Ressources ; en bas, notifications (une par demande d'images terminée, et une par film qui attend un accord, se termine ou se bloque, avec pastille), état de la carte graphique (Libre, Calcul, Occupée, Absente), menu « … » : compte, réglages, déconnexion. Un point signale un certificat à vérifier. Celle d'un utilisateur : voir « Rôles ».
 
 **Connexion** : identifiant, mot de passe (« Afficher » ou « Masquer »), case « Rester connecté » (30 jours ; sinon 12 heures au plus, ou jusqu'à la fermeture du navigateur), décochée au départ.
 - Le bouton reste actif quand un champ est vide : un gestionnaire de mots de passe peut remplir les champs sans prévenir la page. Un champ vide est signalé à l'envoi ; ici comme dans Compte, l'erreur d'un champ disparaît dès qu'on y écrit.
@@ -53,7 +53,8 @@ Largeurs de contrôle : 1440, 1024 et 390 px.
 - « Autre compte » se juge à l'`uid`, jamais au nom : un compte supprimé puis recréé sous le même nom est un autre. L'`uid` est noté dans le navigateur, où il reste après une déconnexion, et dans chaque onglet : un onglet resté ouvert se vide quand un autre compte entre par un autre onglet. Un utilisateur garde donc ses réglages tant que c'est lui.
 
 **Rôles** (AF-36) : `admin` et `must_change_password` choisissent l'écran montré. Ils ne donnent aucun droit : le serveur vérifie chaque demande.
-- **Utilisateur** (AF-37) : Ressources et Compte ; Générer et Films sont dans la barre, grisés, « Bientôt », sans lien ni bouton. Ni file, ni carte graphique, ni notifications, ni Canvas, ni nettoyage. Toute autre adresse mène à `/ressources`. Aucune action de calcul (varier, refaire, réessayer, annuler) ni « Garder » n'est montrée : `can_render` pour les calculs, le rôle pour le reste. L'interface n'appelle aucune route interdite à ce compte.
+- **Utilisateur pas encore activé** (AF-37 ; depuis AF-38, seulement un compte d'avant, jamais réglé) : Ressources et Compte ; Générer et Films sont dans la barre, grisés, « Bientôt », sans lien ni bouton. Ni file, ni carte graphique, ni notifications, ni Canvas, ni nettoyage. Toute autre adresse mène à `/ressources`. Aucune action de calcul (varier, refaire, réessayer, annuler) ni « Garder » n'est montrée : `can_render` pour les calculs, le rôle pour le reste. L'interface n'appelle aucune route interdite à ce compte.
+- **Utilisateur activé** (AF-38, `can_render`) : Accueil, Générer, Films, Ressources, les actions de calcul et les notifications ; Compte passe dans le menu « … ». À la place de la carte graphique, son solde. Toujours ni Canvas, ni carte graphique, ni nettoyage, ni « Garder » ; une adresse interdite mène à `/`. L'activation s'affiche sans recharger : un message le dit, et ce qui était ouvert ou saisi reste en place.
 - **Première connexion** : dans le cadre de la Connexion, le mot de passe provisoire, le nouveau, la confirmation, et « Se déconnecter ». Rien d'autre. Refus sous le champ en cause ; attente avec compte à rebours ; session perdue : retour à la Connexion. Si le mot de passe est changé mais que le serveur ne répond plus, l'écran le dit et propose « Continuer ».
 
 **Compte** : à gauche, mot de passe (actuel, nouveau, confirmation) puis certificat ; à droite, sessions. Sur une colonne : mot de passe, certificat, sessions, car la liste peut être longue (dix, puis « Afficher les autres »).
@@ -63,6 +64,9 @@ Largeurs de contrôle : 1440, 1024 et 390 px.
 - **Comptes** (administrateur), sous les deux colonnes : identifiant, état, date de création, menu « … ». L'état est toujours écrit : « Actif » (vert), « Désactivé », « Mot de passe provisoire jusqu'au… », « Mot de passe provisoire expiré le… » (jaune). Dix comptes, puis « Afficher les autres ». Vide, chargement et erreur dans la carte ; si une relecture échoue, la liste reste et le dit.
 - Créer, redonner un mot de passe et supprimer passent par une boîte qui demande le mot de passe de l'administrateur ; supprimer fait aussi retaper l'identifiant. Pendant l'envoi, la boîte ne se ferme pas : la réponse porte le mot de passe provisoire. Désactiver demande une confirmation, réactiver est direct. Compte supprimé ailleurs : la boîte se ferme, la liste est relue, un message le dit.
 - **Mot de passe provisoire** : montré une fois, avec « Copier » (qui a le focus). Exception à la règle d'Échap : tant qu'il n'est pas copié, ni Échap, ni la croix, ni un clic à côté ne ferment la boîte ; seul « C'est noté, fermer » le fait. Copie refusée : il est sélectionné. Il ne va ni dans le stockage, ni dans l'adresse, ni dans la console, et il est effacé de la mémoire à la fermeture.
+- **Crédits d'un compte** (administrateur) : le solde est sur la ligne du compte, ou « Illimité », et suit les dépenses. « Pas encore activé » ne concerne que les comptes d'avant AF-38, jamais réglés. Menu « … », « Crédits » : recharger (le nouveau solde s'écrit sous le champ), fixer, rendre illimité (avec confirmation), remettre la limite. Pour un compte d'avant, donner un solde l'active, et la boîte le dit. Réponse perdue : renvoyer la même recharge ne la compte qu'une fois, et le message le dit.
+- **Crédits de base** (administrateur) : une carte entre les comptes et les prix, un champ, un bouton grisé tant que rien n'a changé. La boîte « Créer un compte » dit combien le compte recevra et quand il pourra créer ; à 0, elle dit de le recharger. Un nouveau compte est ouvert d'emblée : jamais « Pas encore activé » ni « Bientôt ».
+- **Prix** (administrateur) : une carte sous les crédits de base, un champ par prix, un seul bouton, grisé tant que rien n'a changé. L'agrandissement est grisé, « À venir ».
 
 **Alerte de certificat** : bande en tête de page, avec « Voir » vers Compte. Elle est dans le flux, pas flottante : elle peut durer des semaines et ne doit recouvrir aucun bouton. Fermée, elle ne revient qu'au prochain chargement ou si la cause change ; le point du menu « … » reste.
 
@@ -73,6 +77,16 @@ Largeurs de contrôle : 1440, 1024 et 390 px.
 - Cadrage : « Rempli » recadre les images en largeur et les carrées ; une image en hauteur est toujours montrée entière, sur le fond neutre de la tuile (décision de Lucas). « Image entière » ne recadre rien. Même règle dans Ressources. Le mur de l'Accueil donne à chaque tuile le format de son image et ne recadre rien. Les couvertures de projet, les portraits et les miniatures restent recadrés : ce sont des repères, pas l'image.
 - Liste : une création par bloc, image et détails côte à côte, rail de miniatures à droite. Barre de création ouverte au-dessus de 1240 px ; à 1240 px et moins, elle est sur une ligne comme en grille, pour ne pas cacher la création relue.
 - Lancer une création efface la recherche et les filtres, pour qu'elle soit visible.
+
+**Crédits** (AF-38), pour un utilisateur activé seulement. L'administrateur ne voit ni solde ni coût ; un compte illimité voit « Illimité », et aucun coût.
+- **Solde** : toujours dans la barre latérale. Il ouvre un panneau : solde, prix, mes demandes. Il passe au jaune à zéro.
+- **Coût** : écrit dans le bouton qui le dépense, après son nom, avec l'icône des crédits. « 4 crédits » sur une action principale, le nombre seul là où la place manque ; un lecteur d'écran entend toujours « crédits ». « Gratuit » quand la reprise d'un échec ne coûte rien.
+- Tous les prix viennent du serveur. L'interface multiplie par le nombre demandé et retire les prises gratuites ; elle ne connaît aucun prix.
+- **Trop cher** : bouton grisé mais atteignable au clavier (`aria-disabled`), et la raison écrite à côté, dans les mots du serveur. Cliquer la répète, sans rien envoyer. Un refus du serveur (402) s'affiche de la même façon ; le texte reste et le solde est relu.
+- **Échec** : la tuile dit « Réessayer : gratuit. Supprimer : crédits rendus. » À 250 px et moins, la phrase n'apparaît que dans la tuile agrandie ; elle reste lue par le lecteur d'écran, et la confirmation de suppression dit que les crédits reviennent. La barre d'un film en échec dit que réessayer est gratuit. Annuler et supprimer un film disent ce qui est rendu.
+- Une action gratuite n'est jamais bloquée, même à zéro : réessayer, reprendre, annuler, choisir.
+- **Payer plus tard se dit tout de suite** : changer une image dont la vidéo existe annonce le prix de la nouvelle vidéo ; il se paie à la validation. Une correction qui écarte des prises montre son coût dans la boîte qui les liste.
+- **Le coût affiché part avec l'action** (`cost`), pour un compte qui paie seulement. Si le prix a augmenté entre-temps, le serveur refuse (409) : rien n'est lancé, l'écran montre le nouveau coût, garde la saisie et attend un nouveau clic. Une correction ou une réécriture le dit dans sa boîte, avec l'ancien coût et le nouveau, focus sur « Revenir au texte » ; les autres actions, par un message. Une réécriture qui n'écarte rien part du premier coup.
 
 **Films** : barre « nouveau film » en haut (idée en français, durée, arrêts), file d'attente si elle n'est pas vide, puis les films en cartes, filtrés par « Tous », « À toi », « Terminés » et une recherche.
 - Un film n'apparaît pas dans les projets de Générer, ni dans « Déplacer vers », tant qu'il ne contient aucune image de Générer : deux mots, deux endroits.
@@ -97,6 +111,8 @@ Largeurs de contrôle : 1440, 1024 et 390 px.
 | panne générale | phrase du serveur | « Relancer la file » |
 | annulé | « Film annulé » | « Reprendre » |
 
+Pour un utilisateur : une pause de la file ou une panne n'a pas d'action, la barre dit que l'administrateur s'en charge ou qu'il faut le prévenir. Une validation payante porte son coût ; si le solde ne suffit pas, la barre le dit.
+
 - **Storyboard** : titre et idée, plans à gauche, fiches à droite (dessous à 1240 px et moins). Un plan montre d'abord le français : résumé, répliques, durée. Les textes anglais envoyés aux modèles sont repliés dessous. Corriger, réécrire et supprimer passent par une boîte.
 - **Dire avant d'écarter** : quand une correction écarte des prises, la même boîte montre la liste, plan par plan, et demande de confirmer. Les textes saisis restent si on revient en arrière. Rien n'est effacé, et la boîte le dit.
 - **Boîtes de correction** : seuls les champs touchés sont envoyés, les autres suivent ce qui change ailleurs. Si un champ touché a aussi changé ailleurs, la boîte le dit et demande un second « Enregistrer ». Un texte trop long pour sa limite est refusé avec la raison, jamais coupé.
@@ -105,6 +121,7 @@ Largeurs de contrôle : 1440, 1024 et 390 px.
 - **Vidéos** : une carte par plan, lecture sur place, prises dessous, refaire, choisir, détails. **Film** : lecteur, montages précédents. Lecteur : l'image et un seul bouton de lecture ; les commandes du navigateur arrivent à la lecture. Une vidéo refaite s'affiche dans sa carte dès qu'elle arrive, avec « Choisir cette vidéo » ; la page reste sur Vidéos.
 - **Détails d'une prise** : texte envoyé, graine, modèle, réglages, temps de calcul, durée, et pourquoi elle est écartée.
 - **File** : dans Films et, partout ailleurs, dans une boîte ouverte depuis la carte graphique ou un film. Monter, descendre, pause, annulation, au clavier aussi. Deux phrases fixes : un nouvel ordre vaut à la fin de l'étape en cours ; une pause laisse finir le calcul en cours. Une demande placée avant l'étape commencée d'une autre dit quand elle commencera (`holding`). Le focus suit la demande déplacée. La demande d'un autre compte s'affiche « Demande d'un autre compte », sans nom, lien ni annulation. Dans Générer, si la file est arrêtée, en pause ou si la carte est prise alors que des demandes attendent, un encart en haut de la grille donne la phrase du serveur, avec « Relancer la file » (panne) ou « Reprendre la file » (pause) ; les tuiles disent « File arrêtée », « File en pause » ou « Carte occupée, la file réessaie ». Une demande d'images porte le début de son texte, personnages cités par leur nom.
+- **Mes demandes** (la file d'un utilisateur) : seulement les siennes, avec « n demandes devant toi », le début et la durée estimés, et l'annulation. Ni ordre, ni pause de la file, ni relance, et rien sur les demandes des autres. File arrêtée, en pause ou carte prise : la phrase, sans bouton, et plus aucune heure de début.
 - Tant qu'il n'y a ni voix ni musique, le film est dit « muet » là où les répliques se lisent et là où il se regarde.
 
 **Vue agrandie** : image (sa vignette en attendant l'original), puis détails, favori, téléchargement, menu. Actions : Varier (dé, nouvelle graine), Refaire avec la même graine (flèches en rond), Modifier (garde la graine), Réutiliser (graine au hasard). Ces mots et ces icônes sont les mêmes partout. Flèches gauche et droite pour changer d'image, y compris au-delà de la page chargée.
@@ -113,7 +130,7 @@ Largeurs de contrôle : 1440, 1024 et 390 px.
 
 - **Utilisateur** : un onglet de plus, Projets (cartes, créer, renommer, supprimer). Un projet s'ouvre sur place ; un import fait là y va, sinon dans le projet par défaut (`default`, jamais un identifiant écrit dans le code).
 - **Place** : à droite du titre, « 312 Mo sur 1 Go » et une jauge. À 90 % elle passe au jaune et le dit ; pleine, elle dit quoi faire. Un import refusé faute de place arrête les suivants du même envoi.
-- **Espace vide** d'un utilisateur : « Bienvenue » à la place des onglets. Trois cartes (images, personnages, projets), une seule action principale, « Importer des images », puis ce qui arrive bientôt. La page dit que l'administrateur peut ouvrir l'espace. Au premier contenu, les onglets reviennent et le focus passe au titre.
+- **Espace vide** d'un utilisateur pas encore activé : « Bienvenue » à la place des onglets. Trois cartes (images, personnages, projets), une seule action principale, « Importer des images », puis ce qui arrive bientôt. La page dit que l'administrateur peut ouvrir l'espace. Au premier contenu, les onglets reviennent et le focus passe au titre.
 
 **Espace d'un autre compte** (AF-37, administrateur) : page à part, sans barre latérale, pour ne jamais la confondre avec la sienne.
 - Ouverture depuis Compte, « Voir l'espace », par une boîte qui demande le mot de passe et dit que l'ouverture est notée. Les comptes supprimés qui ont encore des créations sont listés sous les autres.
@@ -186,7 +203,7 @@ Icônes : tailles données à Lucide, de 13 à 28 px selon le bouton.
 | `Empty`, `Failure` | `ui.tsx` | vide, erreur avec « Réessayer » |
 | `Loading` | `ui.tsx` | tuiles vides à la place des images ; visibles seulement après 170 ms d'attente |
 | `Picture` | `ui.tsx` | invisible, puis en fondu une fois chargée |
-| `Messages` | `ui.tsx` | information 3,5 s, erreur 9 s, « Connexion perdue » tant qu'elle dure ; trois au plus |
+| `Messages` | `ui.tsx` | information 3,5 s, erreur 9 s, « Connexion perdue » tant qu'elle dure ; trois au plus, jamais deux fois le même ; un refus de solde s'efface dès que le solde change |
 | `More` | `ui.tsx` | charge la suite 800 px avant le bas |
 | `CreationBar` | `CreationBar.tsx` | ouverte, compacte, envoi en cours, connexion perdue, texte en français signalé (rien ne s'affiche sinon) |
 | `PromptInput` | `PromptInput.tsx` | vide, personnage cité, personnage supprimé (barré), liste ouverte après @ |
@@ -206,7 +223,12 @@ Icônes : tailles données à Lucide, de 13 à 28 px selon le bouton.
 | `Login` | `Login.tsx` | page ou par-dessus l'app ; vide, en cours, refusé, trop d'essais, serveur injoignable |
 | `CharacterDialog` | `CharacterDialog.tsx` | nouveau, modification, avec ou sans portrait |
 | `FilmsProvider`, `useFilms` | `films.tsx` | films et file tenus à jour en direct ; chargement, erreur |
-| `Queue`, `QueueDialog` | `Queue.tsx` | vide, en cours, en pause, carte occupée, panne générale, un ordre refusé car la file a changé |
+| `Queue`, `QueueDialog` | `Queue.tsx` | vide, en cours, en pause, carte occupée, panne générale, un ordre refusé car la file a changé ; toute la file ou « Mes demandes » |
+| `Balance` | `Credits.tsx` | solde, zéro, illimité ; panneau ouvert |
+| `Cost`, `Lacking` | `Credits.tsx` | coût long, court, « Gratuit », absent (administrateur, illimité) ; solde insuffisant |
+| `CreditsDialog` | `Credits.tsx` | pas encore activé, recharger, fixer, confirmer l'illimité, illimité, envoi, réponse perdue, recharge déjà comptée |
+| `BaseCard`, `BaseNote` | `Credits.tsx` | chargement, inchangé, modifié, champ refusé, envoi, erreur ; phrase de la boîte de création : nombre connu, inconnu, zéro |
+| `PriceCard` | `Credits.tsx` | chargement, inchangé, modifié, champ refusé, envoi, erreur |
 | `FilmBar` | `FilmBar.tsx` | les situations du tableau ci-dessus |
 | `Storyboard`, `ShotDialog`, `SheetDialog` | `Storyboard.tsx` | en écriture, écrit, plan en réécriture, avertissement, confirmation de ce qui est écarté |
 | `Picks`, `Compare` | `Picks.tsx` | place vide, en calcul, à choisir, choisie, en échec, écartée ; une par une ou côte à côte |

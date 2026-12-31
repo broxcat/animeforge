@@ -328,6 +328,53 @@ def test_each_queue_and_film_is_told_to_its_owner_only(world):
     announcer.close()
 
 
+def test_a_film_deleted_while_it_is_being_read_is_still_told_to_its_owner(world, monkeypatch):
+    world.give(30)
+    ident = world.film()
+    sent = []
+    announcer = Announcer(world.settings, lambda kind, data, to: sent.append((kind, to)), lambda: world.admin)
+    announcer.tick()
+    real, deletion = owned.project_owners, threading.Thread(target=world.delete_film, args=(ident,))
+
+    def owners(db):  # entre la lecture des films et celle de leurs propriétaires
+        if deletion.ident is None:
+            deletion.start()
+            deletion.join(1)  # elle finit ici, ou attend la fin du relevé
+        return real(db)
+    monkeypatch.setattr(owned, "project_owners", owners)
+    world.write(lambda db: films.touch(db, ident))  # sans changement, aucun relevé
+    announcer.tick()
+    deletion.join(30)
+    assert not deletion.is_alive() and world.rows("SELECT 1 FROM films") == []
+    announcer.tick()
+    assert [to for kind, to in sent if kind == "film_removed"] == [PAUL], sent
+    announcer.close()
+
+
+def test_a_film_created_while_films_are_being_read_is_told_at_the_next_reading(world, monkeypatch):
+    world.give(60)
+    first = world.film()
+    sent = []
+    announcer = Announcer(world.settings, lambda kind, data, to: sent.append((kind, data.get("id"), to)),
+                          lambda: world.admin)
+    announcer.tick()
+    real, made = owned.project_owners, []
+    creation = threading.Thread(target=lambda: made.append(world.film()))
+
+    def owners(db):
+        if creation.ident is None:
+            creation.start()
+            creation.join(1)
+        return real(db)
+    monkeypatch.setattr(owned, "project_owners", owners)
+    world.write(lambda db: films.touch(db, first))
+    announcer.tick()
+    creation.join(30)
+    announcer.tick()
+    assert [to for kind, ident, to in sent if (kind, ident) == ("film", made[0])] == [PAUL], sent
+    announcer.close()
+
+
 def test_a_page_of_a_user_receives_no_technical_error_nor_admin_event():
     hub = Hub()
     queues = {name: asyncio.Queue() for name in ("boss", "friend")}
@@ -513,6 +560,8 @@ def test_back_to_short_after_the_longer_storyboard_and_no_take(world):
     world.run()
     for _ in range(2):  # la boucle ne donne rien
         rewrite(world, ident, "short")
+        # « normal » est écrit et encore là : rien n'est rendu avant que « court » le remplace.
+        assert world.balance() == 200 - 40 - writing(world)
         world.run()
         assert world.balance() == 200 - 20 - writing(world)
         rewrite(world, ident, "normal")
@@ -542,7 +591,8 @@ def test_an_unwritten_longer_storyboard_that_became_obsolete_is_given_back(world
     world.run()
     world.scenario.failures.clear()
     assert world.balance() == 200 - 20 - 21
-    world.approve(ident)  # l'ancien storyboard est gardé
+    world.approve(ident)  # l'ancien storyboard est gardé : rendu à la validation, avant toute image
+    assert world.balance() == 200 - 20 - writing(world) and world.summary(ident)["length"] == "short"
     world.run()
     assert world.balance() == 200 - 20 - writing(world), world.moves("débit")
     assert world.summary(ident)["length"] == "short"

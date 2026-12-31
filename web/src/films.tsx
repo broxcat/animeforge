@@ -1,12 +1,17 @@
 /** Films et file commune, tenus à jour en direct (docs/api.md, « Films »). */
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { call, emit, plain, events, seconds, type ApiError, type Film, type FilmDetail, type FilmLive, type Plan, type QueueEntry, type QueueState, type Stage } from "./api";
+import { asked, call, emit, tell, plain, events, seconds, type ApiError, type Film, type FilmDetail, type FilmLive, type Plan, type QueueEntry, type QueueState, type Stage } from "./api";
 import { usePath } from "./router";
 import { useStore } from "./store";
 
 const NO_QUEUE: QueueState = { paused: false, waiting: null, error: null, holding: null, entries: [] };
 /** Nom d'une demande. Celui d'images est le début de leur texte : le serveur peut couper au milieu d'un personnage cité. */
 export const entryName = (e: QueueEntry) => e.mine === false || e.name === undefined ? "Demande d'un autre compte" : e.kind === "film" ? e.name : `${plain(e.name).replace(/@\[([^\]]*)(\].*)?$/, "$1").trim()}${e.name.length >= 80 ? "…" : ""}`;
+/** Demandes placées avant celle-ci, -1 si elle n'est pas en file. Un utilisateur ne voit que les siennes : le serveur compte pour lui. */
+export function ahead(queue: QueueState, test: (e: QueueEntry) => boolean) {
+  const at = queue.entries.findIndex(test);
+  return at < 0 ? at : queue.entries[at].ahead ?? at;
+}
 /** Demande dont l'étape commencée passe avant l'entrée `at`, pourtant placée plus haut. */
 export function heldBy(queue: QueueState, at: number) {
   const held = queue.entries.findIndex((e) => e.id === queue.holding?.id);
@@ -53,8 +58,9 @@ export function awaited(f: FilmDetail, p: Plan, kind: "images" | "videos", perIm
   return f.stage === kind && !p.error ? Math.max(0, (kind === "images" ? perImage : 1) - usable(p, kind).length) : 0;
 }
 
+/** Vide, sans rien demander au serveur, pour un compte qui ne peut pas encore créer. */
 export function FilmsProvider({ children }: { children: ReactNode }) {
-  const { notify } = useStore();
+  const { notify, canRender, studio } = useStore();
   const path = usePath();
   const [films, setFilms] = useState<Film[]>();
   const [queue, setQueue] = useState(NO_QUEUE);
@@ -71,9 +77,10 @@ export function FilmsProvider({ children }: { children: ReactNode }) {
     } catch (e) { setError((e as Error).message); }
   }, []);
   useEffect(() => {
+    if (!canRender) return;
     reload();
     return listen({
-      reconnected: reload, queue: setQueue,
+      reconnected: reload, recount: reload, queue: setQueue,
       film: (f: Film) => {
         const before = known.current.get(f.id);
         known.current.set(f.id, f);
@@ -87,7 +94,9 @@ export function FilmsProvider({ children }: { children: ReactNode }) {
       film_live: ({ id, live }) => setFilms((all) => all?.map((f) => f.id === id ? { ...f, live: stamp(live) } : f)),
       film_removed: ({ id }) => { known.current.delete(id); setFilms((all) => all?.filter((f) => f.id !== id)); },
     });
-  }, [reload, notify]);
+  }, [reload, notify, canRender]);
+  const video = studio.prices?.video, priced = useRef(video);
+  useEffect(() => { if (priced.current !== video && canRender) reload(); priced.current = video; }, [video, canRender, reload]); // `approval_cost` en dépend
   const value = useMemo(() => ({ films: films ?? [], queue, loading: !films && !error, error: films ? "" : error, reload }), [films, queue, error, reload]);
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }
@@ -116,7 +125,7 @@ export function useFilm(id: string) {
   useEffect(() => {
     reload();
     return listen({
-      reconnected: reload,
+      reconnected: reload, recount: reload,
       film_removed: (d) => { if (d.id === id) setGone(true); },
       storyboard: (d) => { if (d.film === id) reload(); },
       shot: (d: { film: string; plan: Plan }) => {
@@ -136,7 +145,7 @@ export function useFilm(id: string) {
   return { film: whole, error: film ? "" : error, gone, reload, warnings, clearWarnings: () => setWarnings([]) };
 }
 
-/** Actions sur un film. Chacune rend vrai si le serveur l'a acceptée. */
+/** Actions sur un film. Chacune rend vrai si le serveur l'a acceptée. `cost` : le coût affiché, absent pour qui ne paie pas. */
 export function useFilmActions() {
   const { attempt, notify } = useStore();
   return useMemo(() => {
@@ -146,17 +155,18 @@ export function useFilmActions() {
       return !!film;
     };
     return {
-      approve: (f: Film) => act("POST", `${f.id}/approve`, { stage: f.stage, revision: f.revision }),
+      approve: (f: Film, cost?: number) => act("POST", `${f.id}/approve`, { stage: f.stage, revision: f.revision, cost }),
       pause: (f: { id: string }, paused: boolean) => act("PATCH", f.id, { paused }),
-      auto: (f: Film, auto: boolean) => act("PATCH", f.id, { auto }, auto ? "Sans arrêt : le film avance seul jusqu'au bout." : "Le film s'arrêtera pour ton accord."),
+      auto: (f: Film, auto: boolean, cost?: number) => act("PATCH", f.id, { auto, cost }, auto ? "Sans arrêt : le film avance seul jusqu'au bout." : "Le film s'arrêtera pour ton accord."),
       rename: (f: Film, name: string) => act("PATCH", f.id, { name }),
       cancel: (id: string) => act("POST", `${id}/cancel`),
       resume: (f: Film) => act("POST", `${f.id}/resume`),
       assemble: (f: Film) => act("POST", `${f.id}/assemble`),
-      more: (f: Film, shot: string, kind: "image" | "video", count: number) =>
-        act("POST", `${f.id}/shots/${shot}/takes`, { kind, count }, kind === "video" ? "Nouvelle vidéo en file. L'ancienne est gardée." : `${count > 1 ? `${count} images` : "Une image"} de plus en file.`),
-      choose: async (f: Film, take: number) => {
-        const plan = await attempt(() => call<Plan>("POST", `takes/${take}/choose`));
+      more: (f: Film, shot: string, kind: "image" | "video", count: number, cost?: number) =>
+        act("POST", `${f.id}/shots/${shot}/takes`, { kind, count, cost }, kind === "video" ? "Nouvelle vidéo en file. L'ancienne est gardée." : `${count > 1 ? `${count} images` : "Une image"} de plus en file.`),
+      /** `dearer` : reçoit le coût demandé par le serveur s'il dépasse celui affiché. */
+      choose: async (f: Film, take: number, cost?: number, dearer?: (cost: number) => void) => {
+        const plan = await attempt(() => call<Plan>("POST", `takes/${take}/choose${asked(cost)}`).catch(tell(dearer)));
         if (plan) emit("shot", { film: f.id, plan });
         return !!plan;
       },

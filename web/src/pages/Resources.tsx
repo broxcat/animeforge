@@ -12,15 +12,15 @@ import { FilterButton, ImportButton, type Filters } from "./Generate";
 
 type Tab = "creations" | "imports" | "characters" | "favorites" | "projects";
 const TABS: { id: Tab; label: string }[] = [{ id: "creations", label: "Créations" }, { id: "imports", label: "Imports" }, { id: "characters", label: "Personnages" }, { id: "favorites", label: "Favoris" }];
-/** Les projets de l'administrateur sont dans Générer. */
+/** Les projets de l'administrateur sont dans Générer. Un utilisateur garde les siens ici aussi. */
 const USER_TABS: typeof TABS = [...TABS, { id: "projects", label: "Projets" }];
 
 export function Resources() {
-  const { admin, projects, characters, studio, setProject, project } = useStore();
+  const { admin, canRender, projects, characters, studio, setProject, project } = useStore();
   const tabs = admin ? TABS : USER_TABS;
   const [tab, setTab] = useState<Tab>(() => {
     const asked = sessionStorage.getItem("animeforge.tab") as Tab | null;
-    return tabs.some((t) => t.id === asked) ? asked! : admin ? "creations" : "imports";
+    return tabs.some((t) => t.id === asked) ? asked! : canRender ? "creations" : "imports";
   });
   useEffect(() => sessionStorage.setItem("animeforge.tab", tab), [tab]);
   const [search, setSearch] = useState("");
@@ -35,7 +35,7 @@ export function Resources() {
   const { create, rename, remove, dialogs } = useProjectDialogs({ made: (p) => show("projects", p.id), gone: (id) => { if (id === inside) setInside(undefined); if (id === project.id) setProject(""); } });
   const menu = (p: Project) => !p.default && <Popover className="icon-button small" label={`Actions du projet ${p.name}`} width="sm" button={<Ellipsis size={16} aria-hidden />}>{(close) => <Menu label="Projet" close={close} items={[
     { id: "rename", label: "Renommer", icon: Pencil, run: () => rename(p) }, { id: "delete", label: "Supprimer", icon: Trash2, danger: true, run: () => remove(p) }]} />}</Popover>;
-  const fresh = !admin && !studio.space.used_bytes && !characters.length && projects.every((p) => p.default && !p.count);
+  const fresh = !canRender && !studio.space.used_bytes && !characters.length && projects.every((p) => p.default && !p.count);
   const title = useRef<HTMLHeadingElement>(null);
   const was = useRef(fresh);
   useEffect(() => { // le bouton de l'accueil a disparu : le focus passe au titre
@@ -67,9 +67,9 @@ export function Resources() {
 
 /** Place prise, pour un compte qui a une limite. L'état se lit : la couleur ne fait que l'appuyer. */
 function Gauge() {
-  const { used_bytes: used, quota_bytes: quota } = useStore().studio.space;
+  const { studio, canRender } = useStore(), { used_bytes: used, quota_bytes: quota } = studio.space;
   if (!quota) return null;
-  const part = used / quota, note = part >= 1 ? "Espace plein : supprime des images pour en importer." : part >= .9 ? "Espace presque plein." : "";
+  const part = used / quota, note = part >= 1 ? `Espace plein : supprime des images pour en ${canRender ? "créer ou en " : ""}importer.` : part >= .9 ? "Espace presque plein." : "";
   return <div className={cx("gauge", note && "near")}><p><b>{weight(used)}</b> sur {weight(quota)}</p>
     <div className="progress" role="meter" aria-label="Espace utilisé" aria-valuemin={0} aria-valuemax={quota} aria-valuenow={Math.min(used, quota)} aria-valuetext={`${weight(used)} sur ${weight(quota)}`}><i style={{ width: `${Math.min(100, part * 100)}%` }} /></div>
     {note && <small role="status">{note}</small>}</div>;

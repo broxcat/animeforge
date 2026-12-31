@@ -92,7 +92,9 @@ ls tests/test_*.py | xargs -P 6 -I{} sh -c 'n=$(basename {} .py); nice .venv/bin
 - Deux séries en même temps : un `--basetemp` et des ports à chacune. Avec le même dossier, la seconde efface les bases de la première : connexions refusées (401) et lignes en trop, sans aucun défaut du produit.
 - `ANIMEFORGE_E2E_GRAINES=20-39` : d'autres suites au hasard pour `test_credits_gratuits.py`, `test_credits_melange.py` et `test_credits_nouveaux.py`.
 - `ANIMEFORGE_E2E_COUPE=1` et `DOSSIER_JETABLE/coupe` (« avant débit », « apres remboursement », « avant recharge ») : le serveur se tue juste avant ou juste après la validation de la transaction qui écrit ce mouvement. À la création d'un compte : « avant compte » (sa ligne d'access.db), « avant ouverture » (sa ligne de crédits), et de même « apres ».
-- `.venv/bin/python tests/e2e/mutations_credits.py DOSSIER_JETABLE [--src COPIE/src] [--plus]` : code abîmé dans une copie, et qui le trouve. Environ 3 min. Copies effacées à la fin, journaux gardés. Une mutation sans effet, un témoin qui échoue ou une faute que personne ne trouve font échouer le script.
+- `.venv/bin/python tests/e2e/mutations_credits.py DOSSIER_JETABLE [--src COPIE/src] [--plus]` : code abîmé dans une copie, et qui le trouve. Environ 3 min, 30 min avec `--plus` : à lancer en arrière-plan. Copies effacées à la fin, journaux gardés. Une mutation sans effet, un témoin qui échoue ou une faute que personne ne trouve font échouer le script.
+- « Précédent » : Chromium jette parfois une page quittée avant d'être posée (`IgnoreEventAndEvict`, mesuré 1 fois sur 36 après 500 ms, 5 sur 12 après 30 ms). Le témoin attend la fin du réseau et recommence, cinq fois au plus ; s'il échoue encore, le navigateur ne garde rien et l'essai ne prouverait rien.
+- Playwright refuse de cliquer un bouton `aria-disabled` : `click(force=True)`, sinon l'essai attend pour rien.
 - `cancel`, `retry` et `DELETE` ne lisent pas de corps : une demande dont seul le corps est retenu part avant le signal. `salvo` retient alors la fin des en-têtes.
 - `ANIMEFORGE_E2E_CLEANUP=0.3` : un passage de la suppression automatique toutes les 0,3 s, au lieu de 60. `DOSSIER_JETABLE/mort` tue le serveur à l'étape écrite (`journal`, `ligne`, `fichier`, `fin`).
 - Pour voir une suppression : vieillir `media.created`, ajouter 7 jours à `cleanup.counter`, et redonner un seul lien physique aux images d'exemple. Rien ne part tant que le modèle est chargé : raccourcir aussi `ANIMEFORGE_E2E_IDLE` après une création.
@@ -111,7 +113,7 @@ ls tests/test_*.py | xargs -P 6 -I{} sh -c 'n=$(basename {} .py); nice .venv/bin
 - [ ] Se connecter, se déconnecter, se tromper, attendre après trop d'essais, avec et sans « Rester connecté ».
 - [ ] Compte : changer le mot de passe, fermer une session, fermer toutes les autres.
 - [ ] Comptes (`test_comptes_ecran.py`) : créer, copier et donner le provisoire, première connexion, désactiver, réactiver, redonner, supprimer ; liste vide, longue, noms de 32 signes ; chaque refus sous son champ ; tout au clavier.
-- [ ] Utilisateur (`test_isolation_ecran.py`) : Ressources et Compte seulement, toute autre adresse y ramène ; Générer et Films « Bientôt », sans rien à ouvrir ; ni file, ni carte graphique, ni Canvas ; aucune demande hors de ses routes, aucun 403, aucun mot d'un autre compte à l'écran.
+- [ ] Utilisateur activé (`test_isolation_ecran.py`) : Accueil, Générer, Films et Ressources dans la barre, Compte dans le menu « … » ; Canvas ramène à l'Accueil ; jamais « Bientôt ». Compte d'avant AF-38, pas encore activé : Ressources et Compte seulement, toute autre adresse y ramène ; Générer et Films « Bientôt », sans rien à ouvrir. Pour les deux : ni carte graphique, ni Canvas, ni réglage de l'administrateur ; aucune demande hors de ses routes, aucun 403, aucun mot d'un autre compte à l'écran.
 - [ ] Changer de compte dans le même onglet, dans deux onglets et avec « Précédent », après une déconnexion et après une session fermée ailleurs : rien de l'autre compte à l'écran, dans le stockage, ni dans le cache du navigateur (lecture `only-if-cached`).
 - [ ] Espace d'un autre compte : mot de passe, bandeau toujours visible, temps restant, aucune action, « Quitter » et « Précédent » ferment ; à 15 min les images quittent l'écran.
 - [ ] Session finie pendant qu'on écrit : reconnexion au même endroit, aucun texte perdu, pas de fausse « Connexion perdue ».
@@ -123,7 +125,14 @@ ls tests/test_*.py | xargs -P 6 -I{} sh -c 'n=$(basename {} .py); nice .venv/bin
 - [ ] Projets : créer, renommer, déplacer une image, supprimer.
 - [ ] Ressources : chaque onglet, recherche, filtres, sélection multiple, import.
 - [ ] Personnages : créer, citer avec @, modifier, supprimer.
-- [ ] Crédits : solde et coût visibles avant de lancer, égaux au débit réel ; refus 402 lisible ; réglages de l'administrateur ; activation en direct ; au clavier et aux trois largeurs (lot 3, essais d'écran à écrire).
+- [ ] Crédits (`test_credits_ecran.py`), montants lus dans la base, prix tous différents :
+  - à zéro, bouton grisé mais atteignable, raison écrite, rien d'envoyé, texte gardé ; recharge faite à l'écran de l'administrateur, tout s'ouvre sans recharger la page ;
+  - coût affiché égal au débit : une à quatre images, Varier, même graine, film court et normal, réécriture, 3 de plus, vidéo refaite, image changée (payée à la validation), correction qui écarte ;
+  - prix monté entre l'affichage et le clic : images, variante, film, correction, réécriture ; rien ne part, les deux coûts sont dits, la saisie reste ; prix baissé : le plus bas est pris ;
+  - illimité et administrateur : aucun coût, aucun « Gratuit » ; échec : réessayer à zéro, supprimer rend ;
+  - « Mes demandes » : les siennes seulement, place, pause, annulation remboursée ; aucun mot des autres comptes dans la page ;
+  - administrateur : recharger, fixer, illimité, limite, crédits de base, prix, champs refusés, réponse perdue puis renvoyée ;
+  - compte ancien activé page ouverte : la saisie reste, rien ne se recharge ; clavier seul ; un million de crédits ; 1440, 1024 et 390 px, et la barre à 360 et 375 px. Dans Ressources, sous 390 px : un bouton qui dépasse de 1 px à 360 px, accepté pour AF-38 ; le contour de l'onglet « Projets » coupé de 3 à 4 px, présent depuis AF-37, défaut mineur connu.
 - [ ] Les parcours ajoutés par le lot.
 
 ## 3. Pannes
@@ -166,7 +175,7 @@ ls tests/test_*.py | xargs -P 6 -I{} sh -c 'n=$(basename {} .py); nice .venv/bin
 - [ ] « Court » passé à « normal » (même fichier) : différence rendue si aucune image du « normal » n'est calculée, gardée sinon ; douze suites au hasard où l'histoire vraiment écrite est comparée au forfait payé.
 - [ ] Base des crédits occupée (même fichier) : le site continue de répondre, un lancement attend 30 s au plus, puis passe ou est refusé en entier.
 - [ ] Disque plein, panne gardée en mémoire (même fichier) : « Reprendre », répété par un utilisateur pendant que la place revient, ne relance rien.
-- [ ] Crédits, mutations (`mutations_credits.py --plus`) : (a), (b) et (c) trouvées chez backend et chez qualite, les autres (d à v) par l'un des deux au moins, témoin vert.
+- [ ] Crédits, mutations (`mutations_credits.py --plus`) : (a), (b) et (c) trouvées chez backend et chez qualite, les autres (d à y) par l'un des deux au moins, témoin vert. (w), (x) et (y) sont des calculs gratuits, cherchés par les suites au hasard : à rejouer si leur calcul change.
 - [ ] Durée des réponses (`durees_objets.py`) : aucun « ÉCART » entre l'objet d'un autre et un objet inexistant, quinze routes. Exception acceptée par Lucas le 29/12/2026 : environ 0,01 ms sur 4 routes (`GET .../file`, `PATCH /api/media/{id}`, `POST /api/media/downloads`, `GET /api/projects/{id}`), trop peu pour s'en servir.
 - [ ] Changement de compte (`test_comptes_ecran.py`) : à chaque image affichée, aucune tuile de l'ancien compte hors de la Connexion.
 - [ ] Trois flux ouverts à la fois : aucun signe de l'activité d'un autre, pas même un événement vide. File : les demandes des autres sans nom, texte ni film.

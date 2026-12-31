@@ -5,11 +5,12 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { call, download, emit, fileUrl, many, received, seconds, thumbUrl, titleOf, type Media } from "../api";
-import { useFilms } from "../films";
+import { asked, call, download, emit, fileUrl, many, received, seconds, tell, thumbUrl, titleOf, type Media } from "../api";
+import { ahead, useFilms } from "../films";
 import { useStore, type MediaList } from "../store";
 import { KeepBadge, KeepLine, useKeep } from "./Cleanup";
 import { CharacterDialog } from "./CharacterDialog";
+import { Cost, credits, useCredits } from "./Credits";
 import { focusBar } from "./CreationBar";
 import { PromptText } from "./PromptInput";
 import { Confirm, cx, Dialog, Menu, Picture, Popover, useModal } from "./ui";
@@ -18,12 +19,14 @@ import { Confirm, cx, Dialog, Menu, Picture, Popover, useModal } from "./ui";
 export function useMediaActions(after?: { redone?: (m: Media) => void; reused?: () => void }) {
   const { attempt, notify, setDraft, projects, canRender, admin } = useStore();
   const [moving, setMoving] = useState<string[]>();
-  const [deleting, setDeleting] = useState<string[]>();
+  const [deleting, setDeleting] = useState<{ ids: string[]; refund: boolean }>();
   const [portrait, setPortrait] = useState<Media>();
 
   const keep = useKeep();
-  const redo = (m: Media, same_seed: boolean) => attempt(async () => {
-    const { items } = await call<{ items: Media[] }>("POST", `media/${m.id}/redo`, { same_seed });
+  const { pays, price, afford, agree } = useCredits(), cost = price("image"); // d'une image de plus
+  const [owed, setOwed] = useState<Record<string, number>>({}); // réessais que le serveur fait payer : une image jamais payée
+  const redo = (m: Media, same_seed: boolean) => afford(cost) && attempt(async () => {
+    const { items } = await call<{ items: Media[] }>("POST", `media/${m.id}/redo`, { same_seed, cost: agree(cost) });
     emit("added", received(items));
     notify(same_seed ? "Même image relancée, avec la même graine." : "Variante lancée, avec une nouvelle graine.");
     after?.redone?.(items[0]);
@@ -45,10 +48,14 @@ export function useMediaActions(after?: { redone?: (m: Media) => void; reused?: 
     reuse: (m: Media) => load(m, null),
     edit: (m: Media) => load(m, m.seed),
     cancel: (m: Media) => attempt(() => call("POST", `media/${m.id}/cancel`)),
-    retry: (m: Media) => attempt(() => call("POST", `media/${m.id}/retry`)),
+    owed: (m: Media) => owed[m.id] ?? 0,
+    retry: (m: Media) => {
+      const cost = owed[m.id] ?? 0; // gratuit, sauf si le serveur a dit le contraire
+      return afford(cost) && attempt(() => call("POST", `media/${m.id}/retry${asked(agree(cost))}`).catch(tell((now) => setOwed((all) => ({ ...all, [m.id]: now })))));
+    },
     keep: (value: boolean, ids: string[]) => keep(value, ids),
-    move: setMoving, remove: setDeleting, portrait: setPortrait,
-    canRender, canKeep: admin, // sinon, l'action n'est pas montrée
+    move: setMoving, remove: (ids: string[], /** en échec : ses crédits reviennent */ refund = false) => setDeleting({ ids, refund: refund && pays }), portrait: setPortrait,
+    cost, pays, canRender, canKeep: admin, // sinon, l'action n'est pas montrée
   };
   const dialogs = <>
     {moving && <Dialog title={moving.length > 1 ? `Déplacer ${moving.length} éléments` : "Déplacer vers"} onClose={() => setMoving(undefined)}>
@@ -59,9 +66,9 @@ export function useMediaActions(after?: { redone?: (m: Media) => void; reused?: 
         notify(`Déplacé dans « ${p.name} ».`);
       })}><Cover project={p} /><span>{p.name}</span></button>)}</div>
     </Dialog>}
-    {deleting && <Confirm title={deleting.length > 1 ? `Supprimer ${deleting.length} éléments ?` : "Supprimer cette image ?"}
-      text="Les fichiers sont effacés du disque. Cette action est définitive." action="Supprimer" onClose={() => setDeleting(undefined)}
-      onConfirm={() => attempt(async () => { await call("POST", "media/delete", { ids: deleting }); emit("removed", deleting); })} />}
+    {deleting && <Confirm title={deleting.ids.length > 1 ? `Supprimer ${deleting.ids.length} éléments ?` : deleting.refund ? "Supprimer cet échec ?" : "Supprimer cette image ?"}
+      text={deleting.refund ? "Les crédits payés pour cette image te seront rendus. Pour la refaire sans payer, choisis plutôt Réessayer." : "Les fichiers sont effacés du disque. Cette action est définitive."} action="Supprimer" onClose={() => setDeleting(undefined)}
+      onConfirm={() => attempt(async () => { await call("POST", "media/delete", { ids: deleting.ids }); emit("removed", deleting.ids); })} />}
     {portrait && <CharacterDialog initial={{ portrait: portrait.id }} onClose={() => setPortrait(undefined)} />}
   </>;
   return { ...actions, dialogs };
@@ -72,11 +79,11 @@ export const Cover = ({ project }: { project: { cover: string | null; name: stri
   ? <img className="project-cover" src={thumbUrl(project.cover)} alt="" /> : <i className="project-cover" aria-hidden>{project.name.slice(0, 1).toUpperCase()}</i>;
 
 export function MoreMenu({ m, actions, className = "icon-button" }: { m: Media; actions: MediaActions; className?: string }) {
-  const made = m.origin === "creation", again = made && actions.canRender;
+  const made = m.origin === "creation", again = made && actions.canRender, paid = actions.cost > 0 && credits(actions.cost);
   return <Popover className={className} label="Autres actions" button={<Ellipsis size={17} aria-hidden />}>
     {(close) => <Menu label="Actions" close={close} items={[
-      again && { id: "vary", label: "Varier", note: "Nouvelle graine", icon: Dices, run: () => actions.vary(m) },
-      again && { id: "same", label: "Refaire avec la même graine", icon: RefreshCw, run: () => actions.same(m) },
+      again && { id: "vary", label: "Varier", note: ["Nouvelle graine", paid].filter(Boolean).join(" · "), icon: Dices, run: () => actions.vary(m) },
+      again && { id: "same", label: "Refaire avec la même graine", note: paid || undefined, icon: RefreshCw, run: () => actions.same(m) },
       made && actions.canKeep && (m.keep ? { id: "keep", label: "Ne plus garder", icon: PinOff, run: () => actions.keep(false, [m.id]) }
         : { id: "keep", label: "Garder", note: "Jamais supprimée automatiquement", icon: Pin, run: () => actions.keep(true, [m.id]) }),
       { id: "download", label: "Télécharger", icon: Download, run: () => actions.download([m.id]) },
@@ -102,6 +109,7 @@ function Failed({ m, actions }: { m: Media; actions: MediaActions }) {
   const text = useRef<HTMLParagraphElement>(null);
   const [whole, setWhole] = useState(false);
   const [cut, setCut] = useState(false);
+  const owed = actions.owed(m);
   useEffect(() => {
     if (whole) return;
     const watcher = new ResizeObserver(([e]) => setCut(e.target.scrollHeight > e.target.clientHeight + 1));
@@ -111,20 +119,23 @@ function Failed({ m, actions }: { m: Media; actions: MediaActions }) {
   const toggle = () => setWhole(!whole);
   return <div className={cx("pending failed", whole && "whole")}>
     <TriangleAlert size={20} aria-hidden /><p ref={text} onClick={cut ? toggle : undefined}>{m.error}</p>
-    <div>{actions.canRender && <button type="button" className="button small" aria-label="Réessayer" title="Réessayer" onClick={() => actions.retry(m)}><RotateCcw size={14} aria-hidden /><span>Réessayer</span></button>}
-      <button type="button" className="icon-button" aria-label="Supprimer" title="Supprimer" onClick={() => actions.remove([m.id])}><Trash2 size={16} /></button>
+    {actions.pays && !owed && <small className="refund-note">Réessayer : gratuit. Supprimer : crédits rendus.</small>}
+    <div>{actions.canRender && <button type="button" className="button small" aria-label={owed ? `Réessayer, ${credits(owed)}` : "Réessayer"} title={actions.pays && !owed ? "Réessayer, gratuit" : "Réessayer"} onClick={() => actions.retry(m)}><RotateCcw size={14} aria-hidden /><span>Réessayer</span>{owed > 0 && <Cost value={owed} short />}</button>}
+      <button type="button" className="icon-button" aria-label="Supprimer" title={actions.pays ? "Supprimer, crédits rendus" : "Supprimer"} onClick={() => actions.remove([m.id], true)}><Trash2 size={16} /></button>
       {cut && <button type="button" className="icon-button" aria-expanded={whole} aria-label="Lire toute la cause" title="Lire toute la cause" onClick={toggle}><ChevronDown size={16} /></button>}</div>
   </div>;
 }
 
 /** Ce que vit une création en attente : la file est commune avec les films. */
 function useTurn(m: Media) {
+  const { admin } = useStore();
   const { queue } = useFilms();
   if (queue.error) return "File arrêtée";
   if (queue.paused) return "File en pause";
+  if (queue.waiting && !admin) return "La file attend";
   if (queue.waiting) return <>Carte occupée<i>, la file réessaie</i></>;
-  const before = queue.entries.findIndex((e) => e.batch === m.batch);
-  return before > 0 ? `${many(before, "demande")} avant` : "Son tour arrive";
+  const before = ahead(queue, (e) => e.batch === m.batch);
+  return before > 0 ? `${many(before, "demande")} ${admin ? "avant" : "devant toi"}` : "Son tour arrive";
 }
 
 /** Ce qui occupe la place d'une création tant qu'elle n'est pas finie. */
@@ -188,7 +199,7 @@ export function EditButtons({ m, actions }: { m: Media; actions: MediaActions })
   if (m.origin !== "creation") return null;
   return <div className="edit-buttons">
     <button type="button" className="button" title="Remet le texte, les réglages et la graine dans la barre" onClick={() => actions.edit(m)}><Pencil size={15} aria-hidden />Modifier</button>
-    {m.status === "done" && <button type="button" className="button" title="Nouvelle image, avec une autre graine" onClick={() => actions.vary(m)}><Dices size={15} aria-hidden />Varier</button>}
+    {m.status === "done" && <button type="button" className="button" title="Nouvelle image, avec une autre graine" onClick={() => actions.vary(m)}><Dices size={15} aria-hidden />Varier<Cost value={actions.cost} short /></button>}
   </div>;
 }
 
@@ -199,8 +210,8 @@ export function Viewer({ actions, ...frame }: { list: MediaList; id: string; set
     <MoreMenu m={m} actions={actions} /></>}>{(m) => <>
     <Details m={m} full />
     {m.origin === "creation" && actions.canRender && <div className="viewer-actions">
-      <button type="button" className="button primary" onClick={() => actions.vary(m)}><Dices size={16} aria-hidden />Varier</button>
-      <button type="button" className="button" onClick={() => actions.same(m)}><RefreshCw size={16} aria-hidden />Refaire avec la même graine</button>
+      <button type="button" className="button primary" onClick={() => actions.vary(m)}><Dices size={16} aria-hidden />Varier<Cost value={actions.cost} /></button>
+      <button type="button" className="button" onClick={() => actions.same(m)}><RefreshCw size={16} aria-hidden />Refaire avec la même graine<Cost value={actions.cost} short /></button>
       <div><button type="button" className="button" title="Texte, réglages et graine" onClick={() => actions.edit(m)}><Pencil size={15} aria-hidden />Modifier</button>
         <button type="button" className="button" title="Texte et réglages, graine au hasard" onClick={() => actions.reuse(m)}><Quote size={15} aria-hidden />Réutiliser</button></div>
     </div>}</>}</ViewerFrame>;

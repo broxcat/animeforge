@@ -4,20 +4,24 @@ import { useState, type FormEvent, type ReactNode } from "react";
 import { call, emit, many, type ApiError, type FilmDetail, type Length, type Plan, type Role, type Thing } from "../api";
 import { useStore } from "../store";
 import { secondsLong, Working } from "./Clips";
+import { Cost, credits, Lacking, useCredits } from "./Credits";
 import { cx, Dialog, Segmented } from "./ui";
 
 export const FRAMINGS: Record<string, string> = { "extreme wide shot": "Plan très large", "wide shot": "Plan large", "full shot": "Plan en pied", "medium shot": "Plan moyen", "medium close-up": "Plan rapproché", "close-up": "Gros plan" };
 const CAMERAS: Record<string, string> = { static: "Caméra fixe", "pan left": "Panoramique à gauche", "pan right": "Panoramique à droite", "push in": "La caméra avance", "pull back": "La caméra recule", follow: "La caméra suit" };
 const KINDS: Record<string, string> = { girl: "Fille", boy: "Garçon", woman: "Femme", man: "Homme", animal: "Animal", robot: "Robot", creature: "Créature" };
 
-interface Affected { plans: { id: string; images: number; videos: number }[]; film: boolean | number | null; again: () => Promise<boolean> }
-/** Envoie une correction. Si elle écarte des prises, le serveur le dit d'abord : `affected` demande alors confirmation. */
+interface Affected { plans: { id: string; images: number; videos: number }[]; film: boolean | number | null; cost?: number; /** coût accepté juste avant, si le prix a changé depuis */ was?: number; /** tout le storyboard */ all?: boolean; again: () => Promise<boolean> }
+/** Envoie une correction. Si elle écarte des prises, le serveur le dit d'abord : `affected` demande alors confirmation.
+    Chaque envoi porte le coût affiché (`shown`, 0 si aucun) : s'il a augmenté, le serveur refuse et la boîte redemande l'accord. */
 function useCorrection(film: FilmDetail) {
   const { notify } = useStore();
+  const { agree } = useCredits();
   const [affected, setAffected] = useState<Affected>();
   const [busy, setBusy] = useState(false);
-  const send = async (method: string, path: string, body: object = {}, revision = film.revision, confirm = false): Promise<boolean> => {
-    const change = { ...body, revision, ...(confirm && { confirm }) };
+  const send = async (method: string, path: string, body: object = {}, shown = 0, again?: { revision: number; discard: boolean }): Promise<boolean> => {
+    const cost = agree(shown), revision = again?.revision ?? film.revision;
+    const change = { ...body, revision, ...(again?.discard && { confirm: true }), ...(cost !== undefined && { cost }) };
     setBusy(true);
     try {
       const url = `films/${film.id}/${path}`;
@@ -25,7 +29,7 @@ function useCorrection(film: FilmDetail) {
       return true;
     } catch (e) {
       const { status, data, message } = e as ApiError;
-      if (status === 409 && data?.affected) setAffected({ ...data.affected, again: () => send(method, path, body, data.revision ?? revision, true) });
+      if (status === 409 && data?.affected) setAffected({ ...data.affected, all: path === "storyboard/rewrite", was: again || !data.affected.plans.length ? cost : undefined, again: () => send(method, path, body, data.affected.cost ?? 0, { revision: data.revision ?? revision, discard: data.affected.plans.length > 0 }) });
       else if (status !== 401) { notify(message, true); if (status === 409) emit("storyboard", { film: film.id }); } // relire : le texte saisi reste, un nouvel envoi part de la version à jour
       return false;
     } finally { setBusy(false); }
@@ -36,14 +40,21 @@ function useCorrection(film: FilmDetail) {
 /** Ce qui sera écarté, plan par plan, avant de confirmer. */
 function Discards({ film, affected, action, busy, removed, onBack, onDone }: { removed?: boolean; film: FilmDetail; affected: Affected; action: string; busy: boolean; onBack: () => void; onDone: () => void }) {
   const number = (id: string) => film.plans.findIndex((p) => p.id === id) + 1;
+  const { pays, lacks, afford } = useCredits();
+  const cost = pays ? affected.cost ?? 0 : 0;
   const later = !film.auto ? "refaites quand tu valideras" : film.paused || film.state === "cancelled" ? "refaites quand tu reprendras le film" : "refaites tout de suite, sans attendre ton accord : ce film est en « Sans arrêt »";
+  const nothing = !affected.plans.length, redone = nothing && affected.all && film.plans.some((p) => p.images.length + p.videos.length > 0); // déjà écartées : le nouveau storyboard repart de zéro
+  const moved = pays && affected.was !== undefined && affected.was !== cost && !redone;
   return <div className="discards" role="alert">
-    <p>{removed ? "Ces prises partent avec le plan." : `Ces prises ne correspondront plus au texte. Elles seront écartées, puis ${later}.`}</p>
-    <ul>{affected.plans.map((p) => <li key={p.id}><b>Plan {number(p.id)}</b><span>{[p.images && many(p.images, "image"), p.videos && many(p.videos, "vidéo")].filter(Boolean).join(" et ") || "rien de calculé"}</span></li>)}
-      {!!affected.film && <li><b>Film</b><span>le montage ne suivra plus tes choix</span></li>}</ul>
-    <p className="muted">{removed ? "Elles ne seront plus visibles ici. Leurs fichiers restent sur le disque jusqu'à la suppression du film." : "Rien n'est effacé : tu pourras les revoir, mais plus les choisir."}</p>
+    {moved && <p className="changed"><Info size={15} aria-hidden /><span>Le prix a changé : {credits(cost)} au lieu de {credits(affected.was!)}. Rien n'a été fait ni payé. Ton texte est toujours là.</span></p>}
+    {(!nothing || redone) && <p>{nothing ? "Tout est à refaire à partir du nouveau storyboard." : removed ? "Ces prises partent avec le plan." : `Ces prises ne correspondront plus au texte. Elles seront écartées, puis ${later}.`}</p>}
+    {(affected.plans.length > 0 || !!affected.film) && <ul>{affected.plans.map((p) => <li key={p.id}><b>Plan {number(p.id)}</b><span>{[p.images && many(p.images, "image"), p.videos && many(p.videos, "vidéo")].filter(Boolean).join(" et ") || "rien de calculé"}</span></li>)}
+      {!!affected.film && <li><b>Film</b><span>le montage ne suivra plus tes choix</span></li>}</ul>}
+    {!nothing && <p className="muted">{removed ? "Elles ne seront plus visibles ici. Leurs fichiers restent sur le disque jusqu'à la suppression du film." : "Rien n'est effacé : tu pourras les revoir, mais plus les choisir."}</p>}
+    {cost > 0 && !lacks(cost) && (!nothing || redone) && <p>Ces calculs se paient maintenant, en confirmant.</p>}
+    <Lacking cost={cost} />
     <footer><button type="button" className="button" data-autofocus autoFocus onClick={onBack}>Revenir au texte</button>
-      <button type="button" className="button danger-solid" disabled={busy} onClick={async () => { if (await affected.again()) onDone(); }}>{action}</button></footer>
+      <button type="button" className={cx("button", nothing ? "primary" : "danger-solid")} disabled={busy} aria-disabled={!!lacks(cost) || undefined} onClick={async () => { if (afford(cost) && await affected.again()) onDone(); }}>{action}{cost > 0 && <Cost value={cost} />}</button></footer>
   </div>;
 }
 
@@ -72,25 +83,26 @@ const rows = (list: string[]) => list.map((x) => x.trim()).filter(Boolean);
 const tooMany = (list: string[] | undefined, max: number, what: string) => list && rows(list).length > max ? `${what} : ${max} lignes au plus, tu en as ${rows(list).length}.` : "";
 
 /** Boîte de correction : le formulaire, puis la confirmation à sa place. Le texte saisi reste. */
-function CorrectionDialog({ film, title, action, confirm, wide, onClose, submit, children, guard, problem, ready = true }: {
-  film: FilmDetail; title: string; action: string; confirm: string; wide?: boolean; onClose: () => void; children: ReactNode; ready?: boolean;
+function CorrectionDialog({ film, title, action, confirm, wide, onClose, submit, children, guard, problem, ready = true, cost = 0 }: {
+  film: FilmDetail; title: string; action: string; confirm: string; wide?: boolean; onClose: () => void; children: ReactNode; ready?: boolean; /** payé même si rien n'est écarté */ cost?: number;
   guard: { clash: string; accept: () => void }; problem?: string;
   submit: (send: ReturnType<typeof useCorrection>["send"]) => Promise<boolean>;
 }) {
   const { send, affected, back, busy } = useCorrection(film);
+  const { lacks, afford } = useCredits();
   const [told, setTold] = useState("");
   const onSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    if (busy || problem) return;
+    if (busy || problem || !afford(cost)) return;
     setTold(guard.clash);
     if (guard.clash) guard.accept(); // dit une fois ; le prochain envoi est un choix
     else if (await submit(send)) onClose();
   };
-  return <Dialog title={affected ? "Des prises seront écartées" : title} wide={wide} firm onClose={onClose}>
-    {affected && <Discards film={film} affected={affected} action={confirm} busy={busy} onBack={back} onDone={onClose} />}
+  return <Dialog title={affected?.plans.length ? "Des prises seront écartées" : title} wide={wide} firm onClose={onClose}>
+    {affected && <Discards key={affected.cost} film={film} affected={affected} action={affected.plans.length ? confirm : action} busy={busy} onBack={back} onDone={onClose} />}
     <form onSubmit={onSubmit} hidden={!!affected}>{children}
-      {told && <p className="changed" role="alert"><Info size={15} aria-hidden /><span>{told}</span></p>}{problem && <p className="plan-error" role="alert">{problem}</p>}
-      <footer><button type="button" className="button" onClick={onClose}>Annuler</button><button className="button primary" disabled={busy || !ready || !!problem}>{action}</button></footer></form>
+      {told && <p className="changed" role="alert"><Info size={15} aria-hidden /><span>{told}</span></p>}{problem && <p className="plan-error" role="alert">{problem}</p>}<Lacking cost={cost} />
+      <footer><button type="button" className="button" onClick={onClose}>Annuler</button><button className="button primary" disabled={busy || !ready || !!problem} aria-disabled={!!lacks(cost) || undefined}>{action}{cost > 0 && <Cost value={cost} />}</button></footer></form>
   </Dialog>;
 }
 
@@ -141,22 +153,25 @@ export function ShotDialog({ film, plan, number, onClose }: { film: FilmDetail; 
   </CorrectionDialog>;
 }
 
+const PLUS = " S'il faut aussi refaire des images ou des vidéos, le prix total s'affichera avant de confirmer.";
 export function RewriteDialog({ film, plan, number, onClose }: { film: FilmDetail; plan: Plan; number: number; onClose: () => void }) {
   const [instruction, setInstruction] = useState("");
+  const cost = useCredits().price("writing");
   const guard = useSeen(textOf(plan), "Ce plan a changé ailleurs depuis que tu as ouvert cette boîte. Clique encore pour le réécrire quand même.");
-  return <CorrectionDialog film={film} title={`Réécrire le plan ${number}`} action="Réécrire" confirm="Réécrire et écarter" onClose={onClose} guard={guard}
-    submit={(send) => send("POST", `shots/${plan.id}/rewrite`, instruction.trim() ? { instruction: instruction.trim() } : {})}>
-    <p className="muted">Qwen4 réécrit ce plan seul. Les autres ne changent pas.</p>
+  return <CorrectionDialog film={film} title={`Réécrire le plan ${number}`} action="Réécrire" confirm="Réécrire et écarter" cost={cost} onClose={onClose} guard={guard}
+    submit={(send) => send("POST", `shots/${plan.id}/rewrite`, instruction.trim() ? { instruction: instruction.trim() } : {}, cost)}>
+    <p className="muted">Qwen4 réécrit ce plan seul. Les autres ne changent pas.{cost > 0 && PLUS}</p>
     <Area label="Consigne, en français (facultative)" rows={3} max={500} value={instruction} onChange={setInstruction} note="Par exemple : « Plus calme, elle reste assise et regarde la pluie. »" />
   </CorrectionDialog>;
 }
 export function RewriteAllDialog({ film, onClose }: { film: FilmDetail; onClose: () => void }) {
   const [idea, setIdea] = useState(film.idea);
   const [length, setLength] = useState<Length>(film.length);
+  const cost = useCredits().price("writing");
   const guard = useSeen(film.revision, "Le storyboard a changé ailleurs depuis que tu as ouvert cette boîte. Clique encore pour tout réécrire quand même.");
-  return <CorrectionDialog film={film} title="Réécrire tout le storyboard" action="Réécrire" confirm="Tout réécrire et écarter" ready={!!idea.trim()} onClose={onClose} guard={guard}
-    submit={(send) => send("POST", "storyboard/rewrite", { idea: idea.trim(), length })}>
-    <p className="muted">Tes corrections seront remplacées. L'ancien storyboard reste affiché jusqu'à ce que le nouveau soit écrit.</p>
+  return <CorrectionDialog film={film} title="Réécrire tout le storyboard" action="Réécrire" confirm="Tout réécrire et écarter" cost={cost} ready={!!idea.trim()} onClose={onClose} guard={guard}
+    submit={(send) => send("POST", "storyboard/rewrite", { idea: idea.trim(), length }, cost)}>
+    <p className="muted">Tes corrections seront remplacées. L'ancien storyboard reste affiché jusqu'à ce que le nouveau soit écrit.{cost > 0 && PLUS}</p>
     <Area label="Idée" rows={5} max={1000} value={idea} onChange={setIdea} />
     <div className="field">Durée<LengthChoice value={length} onChange={setLength} /></div>
   </CorrectionDialog>;

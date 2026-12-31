@@ -5,7 +5,8 @@ import { call, events, type Account as Data, type ApiError, type OpenSession } f
 import { PasswordForm } from "../components/Access";
 import { Confirm, cx, Failure } from "../components/ui";
 import { Accounts } from "../components/Accounts";
-import { useBase } from "../store";
+import { BaseCard, PriceCard } from "../components/Credits";
+import { useBase, useStore } from "../store";
 
 const SHOWN = 10;
 const day = (at: number) => new Date(at * 1000).toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" });
@@ -17,7 +18,7 @@ function ago(at: number) {
 
 /** `admin` choisit seulement ce qui est montré. Un utilisateur n'a ni certificat à surveiller, ni comptes à gérer. */
 export function Account({ admin }: { admin: boolean }) {
-  const { certificate: live } = useBase();
+  const { certificate: live, canRender } = useStore();
   const [data, setData] = useState<Data>();
   const [problem, setProblem] = useState("");
   const load = useCallback(async () => {
@@ -38,7 +39,7 @@ export function Account({ admin }: { admin: boolean }) {
   return <main className="account">
     <header><i className="portrait" aria-hidden>{data.username.slice(0, 1).toUpperCase()}</i>
       <div><h1>{data.username}</h1><p className="muted">Mot de passe changé le {day(data.password_changed)}</p></div></header>
-    {!admin && <p className="account-note muted">La création d'images et de films arrive bientôt pour ton compte. Tes images importées et tes personnages sont dans Ressources.</p>}
+    {!canRender && <p className="account-note muted">La création d'images et de films arrive bientôt pour ton compte. Tes images importées et tes personnages sont dans Ressources.</p>}
     <div className="account-columns">
       <div>
         <PasswordCard username={data.username} changed={load} />
@@ -52,6 +53,8 @@ export function Account({ admin }: { admin: boolean }) {
       <Sessions sessions={data.sessions} reload={load} />
     </div>
     {admin && <Accounts admin={data.username} />}
+    {admin && <BaseCard />}
+    {admin && <PriceCard />}
   </main>;
 }
 

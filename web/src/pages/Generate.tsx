@@ -108,7 +108,7 @@ function List({ items, actions, open }: { items: Media[]; actions: MediaActions;
 }
 
 function ProjectPanel() {
-  const { projects, project, setProject, setDisplay } = useStore();
+  const { admin, projects, project, setProject, setDisplay } = useStore();
   const keep = useKeep();
   const narrow = useBelow(1000);
   useLayoutEffect(() => { // par-dessus la page : ce qui est sous le voile n'est plus atteignable
@@ -124,7 +124,7 @@ function ProjectPanel() {
     <button type="button" className="project-row" aria-current={p.id === project.id || undefined} onClick={() => pick(p.id)}><Cover project={p} /><span>{p.name}</span></button>
     {!p.default && <Popover className="icon-button small" label={`Actions du projet ${p.name}`} width="sm" button={<Ellipsis size={16} aria-hidden />}>
       {(done) => <Menu label="Projet" close={done} items={[{ id: "rename", label: "Renommer", icon: Pencil, run: () => rename(p) },
-        !!p.shots && { id: "keep", label: p.keep ? "Ne plus garder les prises" : "Garder les prises", note: "Calculées dans le terminal", icon: p.keep ? PinOff : Pin, run: () => keep(!p.keep, [], [p.id]) },
+        admin && !!p.shots && { id: "keep", label: p.keep ? "Ne plus garder les prises" : "Garder les prises", note: "Calculées dans le terminal", icon: p.keep ? PinOff : Pin, run: () => keep(!p.keep, [], [p.id]) },
         { id: "delete", label: "Supprimer", icon: Trash2, danger: true, run: () => remove(p) }]} />}</Popover>}
   </div>;
   return <>

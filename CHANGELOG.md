@@ -2,6 +2,16 @@
 
 Une entrée par carte Trello, la plus récente en haut. Le détail est dans les commits (`git log --grep AF-09`), les chiffres dans [docs/mesures.md](docs/mesures.md).
 
+## AF-38 · Crédits par compte et file partagée (31/12/2026)
+
+- Les **utilisateurs créent** enfin des images et des films, avec des crédits. Le coût est écrit sur le bouton avant de lancer, et pris à l'envoi. Sans assez de crédits, la demande est refusée avant d'occuper la carte, et la saisie reste.
+- Un **nouveau compte** reçoit 100 crédits, nombre réglable. Un compte créé avant reste fermé tant que l'administrateur n'a pas réglé ses crédits.
+- L'**administrateur** recharge, fixe ou rend illimité, et règle les prix. Lui ne paie rien. Un prix qui monte entre l'affichage et le clic redemande l'accord.
+- **Remboursements** : annulé avant le calcul, rendu ; en plein calcul, non. « Réessayer » est gratuit, et un échec supprimé est rendu. Film court passé à normal puis abandonné : la différence est rendue si rien du film normal n'est calculé.
+- **File commune**, un rendu à la fois. Chacun voit ses demandes et son rang, rien des autres. Compte désactivé : ses images en attente sont remboursées, ses films annulés.
+- Éprouvé par des courses sur deux processus, des coupures à chaque étape et 25 fautes introduites exprès : jamais de solde négatif ni de double débit.
+- Limites : moteurs simulés seulement, pas encore la vraie carte. L'agrandissement a un prix, mais n'existe pas encore. Les numéros de prises, communs à tous, laissent deviner l'activité des autres comptes. À 360 px, de petits débordements dans Ressources.
+
 ## AF-42 · Moteur voix isolé (30/12/2026)
 
 - ML-Anime-Voice vit dans `moteur-voix/`, avec ses propres environnements Python. Il tourne sous ROCm ; le chemin CUDA n'a pas changé.

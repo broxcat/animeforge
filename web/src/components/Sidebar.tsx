@@ -4,6 +4,7 @@ import { go as size, many, seconds, takeThumb, thumbUrl, titleOf, type Media } f
 import { go, usePath, type Path } from "../router";
 import { events } from "../api";
 import { CleanupSettings } from "./Cleanup";
+import { Balance } from "./Credits";
 import { label as filmLabel, nameOf, useFilms } from "../films";
 import { useBelow, useMedia, useSaved, useStore } from "../store";
 import { QueueDialog } from "./Queue";
@@ -14,13 +15,13 @@ const PAGES: { path: Path; label: string; icon: typeof House }[] = [
   { path: "/films", label: "Films", icon: Clapperboard },
   { path: "/canvas", label: "Canvas", icon: Workflow }, { path: "/ressources", label: "Ressources", icon: Folder },
 ];
-/** Un utilisateur : ce qui marche, puis ce qui arrive. */
+/** Un utilisateur qui peut créer a les mêmes, sans Canvas. Avant : ce qui marche, puis ce qui arrive. */
 const USER_PAGES: typeof PAGES = [{ path: "/ressources", label: "Ressources", icon: Folder }, { path: "/compte", label: "Compte", icon: UserRound }];
 const USER_SOON = [{ label: "Générer", icon: WandSparkles }, { label: "Films", icon: Clapperboard }];
 
 export function Sidebar() {
   const path = usePath();
-  const { admin, signOut, certificate, cleanup } = useStore();
+  const { admin, canRender, signOut, certificate, cleanup } = useStore();
   const [settings, setSettings] = useState(false);
   const phone = useBelow(760); // Canvas, « À venir », laisse sa place sur téléphone : il est dans le menu
   useEffect(() => { // « Voir », depuis l'alerte du nettoyage
@@ -28,19 +29,19 @@ export function Sidebar() {
     events.addEventListener("settings", open);
     return () => events.removeEventListener("settings", open);
   }, []);
-  const home = admin ? "/" : "/ressources", menu = admin ? "Compte, réglages et déconnexion" : "Réglages et déconnexion";
+  const home = canRender ? "/" : "/ressources", menu = canRender ? "Compte, réglages et déconnexion" : "Réglages et déconnexion";
   return <nav className="sidebar" aria-label="Navigation">
     <a href={home} className="logo" aria-label="AnimeForge, accueil" onClick={(e) => { e.preventDefault(); go(home); }}><img src="/logo.svg" alt="" width={30} height={30} /></a>
-    <div className="nav">{(admin ? PAGES : USER_PAGES).filter((p) => !phone || p.path !== "/canvas").map((p) => <a key={p.path} href={p.path} className="nav-item" aria-current={path === p.path || p.path === "/films" && path.startsWith("/films/") ? "page" : undefined}
+    <div className="nav">{(canRender ? PAGES : USER_PAGES).filter((p) => p.path !== "/canvas" || admin && !phone).map((p) => <a key={p.path} href={p.path} className="nav-item" aria-current={path === p.path || p.path === "/films" && path.startsWith("/films/") ? "page" : undefined}
       onClick={(e) => { if (e.ctrlKey || e.metaKey) return; e.preventDefault(); go(p.path); }}>
       <p.icon size={21} strokeWidth={1.8} aria-hidden /><span>{p.label}</span></a>)}
-      {!admin && USER_SOON.map((p) => <div key={p.label} className="nav-item off"><p.icon size={21} strokeWidth={1.8} aria-hidden /><span>{p.label}</span><Soon text="Bientôt" /></div>)}</div>
+      {!canRender && USER_SOON.map((p) => <div key={p.label} className="nav-item off"><p.icon size={21} strokeWidth={1.8} aria-hidden /><span>{p.label}</span><Soon text="Bientôt" /></div>)}</div>
     <div className="nav-bottom">
-      {admin && <><Notifications /><GpuState /></>}
-      <Popover side="right" className={cx("nav-icon", admin && path === "/compte" && "current")} label={certificate?.error ? `${menu}. Certificat à vérifier` : menu} width="sm"
+      {canRender && <><Notifications />{admin ? <GpuState /> : <Balance />}</>}
+      <Popover side="right" className={cx("nav-icon", canRender && path === "/compte" && "current")} label={certificate?.error ? `${menu}. Certificat à vérifier` : menu} width="sm"
         button={<><Ellipsis size={20} aria-hidden />{certificate?.error && <i className="dot" />}</>}>
         {(close) => <Menu label={menu} close={close} items={[
-          admin && { id: "account", label: "Compte", icon: CircleUserRound, note: certificate?.error ? "Certificat à vérifier" : undefined, run: () => go("/compte") },
+          canRender && { id: "account", label: "Compte", icon: CircleUserRound, note: certificate?.error ? "Certificat à vérifier" : undefined, run: () => go("/compte") },
           { id: "settings", label: "Réglages", icon: Settings, note: cleanup?.suspended ? "Nettoyage arrêté par prudence" : undefined, run: () => setSettings(true) },
           admin && phone && { id: "canvas", label: "Canvas", icon: Workflow, note: "À venir", run: () => go("/canvas") },
           { id: "out", label: "Se déconnecter", icon: LogOut, run: signOut }]} />}
@@ -122,9 +123,9 @@ function GpuState() {
 }
 
 function SettingsDialog({ onClose }: { onClose: () => void }) {
-  const { admin, display, setDisplay } = useStore();
+  const { admin, canRender, display, setDisplay } = useStore();
   return <Dialog title="Réglages" onClose={onClose}>
-    {admin && <><h3>Vue de la page Générer</h3>
+    {canRender && <><h3>Vue de la page Générer</h3>
     <Segmented label="Vue" value={display.view} options={[{ id: "grid", label: "Grille" }, { id: "list", label: "Liste" }]} onChange={(view) => setDisplay({ view })} /></>}
     <DisplayOptions />
     {admin && <CleanupSettings />}

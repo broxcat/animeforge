@@ -20,8 +20,14 @@ export interface Model {
 export interface Studio {
   models: Model[]; max_count: number; sizes: Record<string, Record<string, [number, number]>>; gpu?: Gpu; import_bytes: number;
   can_render: boolean; space: Room; // `gpu` : administrateur seulement
+  credits: Credits; prices: Prices;
   film?: { lengths: Record<Length, [number, number]>; framings: string[]; cameras: string[]; takes_per_image: number; max_seconds: number; kinds?: string[]; max_movements?: number };
 }
+
+/** Crédits (AF-38). `balance` vaut null pour l'administrateur, qui ne paie rien. */
+export interface Credits { balance: number | null; unlimited: boolean }
+export type Price = "image" | "writing" | "video" | "upscale" | "film_short" | "film_normal";
+export type Prices = Record<Price, number>;
 
 /** Films (docs/api.md). Un film est un projet : même identifiant. */
 export type Length = "short" | "normal";
@@ -32,6 +38,7 @@ export interface Film {
   paused: boolean; revision: number; created: number; updated: number; since?: number; shots: number; progress: { done: number; total: number };
   estimate: { next_stop: number; total: number; starts_in: number; measured: boolean } | null;
   live: FilmLive | null; error: string | null; film: number | null; cover?: number | null; stale: boolean;
+  approval_cost?: number; // valider les images ; sans tenir compte de l'illimité
 }
 export interface Take {
   id: number; kind: "image" | "video" | "film"; shot: string; number: number; prompt: string; seed: number | null; model: string; settings: Record<string, unknown>;
@@ -40,14 +47,15 @@ export interface Take {
 export interface Plan {
   id: string; summary: string; framing: string; action: string; movements: string[]; camera: string; keeps: string; characters: string[]; objects: string[]; place: string;
   lines: { character: string; text: string }[]; duration: number; error: string | null; rewriting: boolean; images: Take[]; videos: Take[]; pending?: { images: number; videos: number };
+  free?: { images: number; videos: number }; // prises déjà payées, que la prochaine demande ne paiera pas
 }
 export interface Role {
   id: string; name: string; description: string; role: string; voice: string; kind: string; species: string; age: number; hair: string; eyes: string; outfit: string; mark: string; extra: string[];
 }
 export interface Thing { id: string; description: string }
 export interface FilmDetail extends Film { title: string; characters: Role[]; places: Thing[]; objects: Thing[]; plans: Plan[]; montages?: Take[]; warnings?: string[] }
-/** `mine: false` : demande d'un autre compte, sans nom, film ni lot. */
-export interface QueueEntry { id: string; kind: "film" | "images"; mine?: boolean; film?: string | null; batch?: string | null; name?: string; running: boolean; paused: boolean; estimate: number; starts_in: number }
+/** `mine: false` : demande d'un autre compte, sans nom, film ni lot. `ahead` : pour un utilisateur, qui ne voit que les siennes, les demandes de tous placées avant. */
+export interface QueueEntry { id: string; kind: "film" | "images"; mine?: boolean; film?: string | null; batch?: string | null; name?: string; running: boolean; paused: boolean; estimate: number; starts_in: number; ahead?: number }
 export interface QueueState { paused: boolean; waiting: string | null; error: string | null; holding: { id: string; stage: string; left: number; seconds: number } | null; entries: QueueEntry[] }
 export const takeFile = (id: number) => `/api/takes/${id}/file`;
 export const takeThumb = (id: number) => `/api/takes/${id}/thumb`;
@@ -73,6 +81,7 @@ export interface OpenSession { id: string; device: string; address: string; crea
 export interface Managed {
   uid: string; username: string; created: number; disabled: boolean; password_changed: number;
   must_change_password: boolean; password_expires: number | null; password_expired: boolean;
+  credits: { balance: number; unlimited: boolean } | null; // null : jamais réglés, le compte ne peut pas encore créer
 }
 /** Compte supprimé dont les créations restent. Nom inconnu : « compte supprimé ». */
 export interface Deleted { uid: string; username: string; count: number }
@@ -104,8 +113,17 @@ export async function call<T>(method: string, path: string, body?: unknown, time
   const data = await reply.json().catch(() => null);
   if (reply.ok) return data as T;
   if (reply.status === 401 && path !== "session") emit("signed-out");
+  if (reply.status === 402 || reply.status === 409 && data?.cost !== undefined) emit("recount"); // le solde ou le coût affiché n'était plus le bon
   throw refusal(data, reply.status);
 }
+
+/** Le coût affiché, en paramètre d'adresse pour une route sans corps. */
+export const asked = (cost?: number) => cost === undefined ? "" : `?cost=${cost}`;
+/** Refus d'un coût dépassé : le nouveau est transmis, et l'erreur suit son cours. */
+export const tell = (dearer?: (cost: number) => void) => (error: ApiError): never => {
+  if (error.status === 409 && typeof error.data?.cost === "number") dearer?.(error.data.cost);
+  throw error;
+};
 
 const refusal = (data: any, status: number) => {
   const detail = data?.detail;

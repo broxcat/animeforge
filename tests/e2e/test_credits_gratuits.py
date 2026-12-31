@@ -257,7 +257,7 @@ def test_changer_d_image_en_boucle(bank):
 def walk(bank, seed, steps, finish=True):
     dice = random.Random(seed)
     user, f, ident = film(bank, f"hasard{seed}{'' if finish else 'b'}", auto=bool(seed % 2))
-    base, told, writings, wholes, paused = f"/api/films/{ident}", [], 0, 0, False
+    base, told, paused = f"/api/films/{ident}", [], False
     changes = []
 
     def go(name, method, path, body=None):
@@ -284,7 +284,9 @@ def walk(bank, seed, steps, finish=True):
         return go(f"approuver {now['stage']}", "POST", f"{base}/approve", {"stage": now["stage"], "revision": f.get(ident)["revision"]})
 
     bank.quiet()
-    for number in range(steps):
+    for number in range(3 * steps if finish else steps):
+        if number >= steps and any(code == 200 and cost for code, cost in changes):
+            break  # un tirage sans correction payante se prolonge : il ne prouverait rien
         if not paused:
             bank.quiet()
         now, what = f.get(ident), dice.choice(["images", "vidéo", "choisir", "choisir", "action", "mouvement", "résumé", "réécrire", "accord", "accord", "annuler", "pause", "échec", "tout"])
@@ -304,7 +306,7 @@ def walk(bank, seed, steps, finish=True):
         elif what == "résumé":
             change("résumé", "PATCH", shot, {**fix, "summary": f"Résumé {number}"})
         elif what == "réécrire":
-            writings += change("réécrire " + plan["id"], "POST", f"{shot}/rewrite", fix)
+            change("réécrire " + plan["id"], "POST", f"{shot}/rewrite", fix)
         elif what == "accord":
             approve()
         elif what == "annuler":
@@ -319,10 +321,7 @@ def walk(bank, seed, steps, finish=True):
             bank.quiet()
             bank.site.mode("flash")
         elif what == "tout" and dice.random() < .3 and not now["plans"][0]["rewriting"]:
-            count = len(bank.moves(user, "débit"))
-            if change("tout réécrire", "POST", f"{base}/storyboard/rewrite", fix):
-                writings += 1
-                wholes += any(a == -20 for _, a, _ in bank.moves(user, "débit")[count:])
+            change("tout réécrire", "POST", f"{base}/storyboard/rewrite", fix)
     # Une suite courte peut n'écarter que des prises jamais calculées : ses corrections sont alors gratuites.
     assert not finish or any(code == 200 and cost for code, cost in changes), ("aucune correction payante n'est passée : la suite ne prouve rien", told)
     if not finish:
@@ -340,11 +339,12 @@ def walk(bank, seed, steps, finish=True):
     assert f.get(ident)["state"] == "done", (" ; ".join(told), f.get(ident)["state"], f.get(ident)["error"])
     bank.quiet()
     _, done = owed(bank, ident)
-    news = 1 + wholes
-    due = max(0, done["image"] - 9 * news) + 5 * max(0, done["video"] - 3 * news)
-    # Une réécriture remplacée avant d'être faite est rendue : comptées au registre, pas à la demande.
+    # Une réécriture remplacée avant d'être faite est rendue, forfait compris : comptés au registre, pas à la demande.
     refunded = {r for _, _, r in bank.refunds(user)}
-    texts = sum(1 for r, in bank.site.rows("SELECT request FROM credit_moves WHERE uid = ? AND kind = 'débit' AND render = 'writing'", user.uid) if r not in refunded)
+    kept = [k for k, r in bank.site.rows("SELECT render, request FROM credit_moves WHERE uid = ? AND kind = 'débit'", user.uid) if r not in refunded]
+    news, texts = kept.count("film_short"), kept.count("writing")
+    assert news >= 1, "aucun forfait payé"
+    due = max(0, done["image"] - 9 * news) + 5 * max(0, done["video"] - 3 * news)
     paid = -sum(a for _, a, _ in bank.moves(user, "débit", "remboursement")) - 20 * news - texts
     return told, dict(done), due, paid
 

@@ -2,6 +2,7 @@
 import { ArrowUp, Clapperboard, FastForward, Hand, Info, Search } from "lucide-react";
 import { useDeferredValue, useState } from "react";
 import { call, emit, many, takeThumb, type Film, type Length } from "../api";
+import { Cost, Lacking, useCredits } from "../components/Credits";
 import { Queue } from "../components/Queue";
 import { LengthChoice } from "../components/Storyboard";
 import { cx, Empty, Failure, Loading, Picture, Segmented } from "../components/ui";
@@ -17,10 +18,11 @@ function NewFilm() {
   const [draft, setDraft] = useSaved("film-draft", NEW);
   const [busy, setBusy] = useState(false);
   const idea = draft.idea.trim();
+  const { price, lacks, afford, agree } = useCredits(), cost = price(draft.length === "short" ? "film_short" : "film_normal");
   const create = async () => {
-    if (!idea || busy || !online) return;
+    if (!idea || busy || !online || !afford(cost)) return;
     setBusy(true);
-    const film = await attempt(() => call<Film>("POST", "films", { idea, length: draft.length, auto: draft.auto }));
+    const film = await attempt(() => call<Film>("POST", "films", { idea, length: draft.length, auto: draft.auto, cost: agree(cost) }));
     setBusy(false);
     if (film) { emit("film", film); setDraft({ ...draft, idea: "" }); setTimeout(() => go(`/films/${film.id}`)); } // le brouillon vidé s'enregistre d'abord
   };
@@ -31,8 +33,9 @@ function NewFilm() {
     <div className="new-film-options">
       <LengthChoice value={draft.length} onChange={(length) => setDraft({ ...draft, length })} />
       <Segmented label="Arrêts" value={draft.auto ? "auto" : "stops"} onChange={(v) => setDraft({ ...draft, auto: v === "auto" })} options={[{ id: "stops", label: "Avec mon accord", icon: Hand }, { id: "auto", label: "Sans arrêt", icon: FastForward }]} />
-      <button className="button primary" disabled={!idea || busy || !online} title="Ctrl+Entrée"><ArrowUp size={16} aria-hidden />Créer le film</button>
+      <button className="button primary" disabled={!idea || busy || !online} aria-disabled={!!lacks(cost) || undefined} title="Ctrl+Entrée"><ArrowUp size={16} aria-hidden />Créer le film<Cost value={cost} /></button>
     </div>
+    <Lacking cost={cost} />
     <p className="new-film-note"><Info size={13} aria-hidden /><span>{draft.auto ? "Pour la nuit : la première image réussie de chaque plan est prise, sans contrôle de qualité. Tu pourras refaire un plan ensuite."
       : "Le film s'arrête deux fois pour toi : après le storyboard, puis pour choisir une image par plan."} Il sera muet : les voix et la musique viendront plus tard.</span></p>
   </form>;
@@ -40,6 +43,7 @@ function NewFilm() {
 
 type Shown = "all" | "you" | "done";
 export function Films() {
+  const { admin } = useStore();
   const { films, queue, loading, error, reload } = useFilms();
   const [shown, setShown] = useState<Shown>("all");
   const [search, setSearch] = useState("");
@@ -49,7 +53,7 @@ export function Films() {
   return <main className="films">
     <header className="films-head"><h1>Films</h1><p className="muted">D'une idée à une scène de quelques plans.</p></header>
     <NewFilm />
-    {(queue.entries.length > 0 || queue.paused || queue.error) && <Queue />}
+    {(queue.entries.length > 0 || admin && (queue.paused || queue.error)) && <Queue />}
     {films.length > 0 && <div className="feed-top">
       <Segmented<Shown> label="Afficher" value={shown} onChange={setShown} options={[{ id: "all", label: "Tous" }, { id: "you", label: mine.length ? `À toi (${mine.length})` : "À toi" }, { id: "done", label: "Terminés" }]} />
       <label className="search"><input type="search" placeholder="Rechercher" aria-label="Rechercher un film" value={search} onChange={(e) => setSearch(e.target.value)} /><Search size={16} aria-hidden /></label></div>}

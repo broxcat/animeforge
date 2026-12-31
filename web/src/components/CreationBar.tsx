@@ -7,6 +7,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type AnimationEvent } fro
 import { call, emit, events, many, received, seconds, type Media } from "../api";
 import { useFilms } from "../films";
 import { useStore } from "../store";
+import { Cost, Lacking, useCredits } from "./Credits";
 import { PromptInput, PromptText, type PromptHandle } from "./PromptInput";
 import { Menu, Popover, reveal, Segmented, smooth, Soon } from "./ui";
 
@@ -21,7 +22,8 @@ const FRENCH = /[àâçéèêëîïôûùœ]|\b(une?|le|la|les|des|du|dans|sur|a
 export const focusBar = () => setTimeout(() => emit("focus-bar"));
 
 export function CreationBar({ compact = false, onCreated }: { compact?: boolean; onCreated?: () => void }) {
-  const { studio, gpu, draft, setDraft, project, attempt, online } = useStore();
+  const { studio, gpu, draft, setDraft, project, attempt, online, admin } = useStore();
+  const { pays, price, lacks, afford, agree } = useCredits();
   const { queue } = useFilms();
   const [open, setOpen] = useState(!compact);
   const [busy, setBusy] = useState(false);
@@ -42,7 +44,9 @@ export function CreationBar({ compact = false, onCreated }: { compact?: boolean;
   const englishOnly = model.languages?.join() === "en";
   const french = englishOnly && FRENCH.test(draft.prompt);
 
-  const ahead = queue.entries.length; // le temps annoncé ne compte pas les demandes déjà en file
+  const cost = price("image", draft.count), short = !!lacks(cost);
+  // Le temps annoncé ne compte pas les demandes déjà en file. Un utilisateur ne sait pas combien les autres en ont : il lit sa place une fois sa demande partie.
+  const ahead = admin ? queue.entries.length : 0;
   const waits = queue.error ? ", file arrêtée" : queue.paused ? ", file en pause" : ahead ? `, après ${many(ahead, "demande")} en file` : "";
 
   const change = (next: boolean) => {
@@ -90,9 +94,10 @@ export function CreationBar({ compact = false, onCreated }: { compact?: boolean;
   const submit = async () => {
     if (busy || !online) return;
     if (!draft.prompt.trim()) { focusBar(); return; }
+    if (!afford(cost)) return;
     setBusy(true);
     const made = await attempt(() => call<{ items: Media[] }>("POST", "creations", {
-      project: project.id, prompt: draft.prompt, model: model.id, resolution, ratio, count: draft.count, seed: draft.seed,
+      project: project.id, prompt: draft.prompt, model: model.id, resolution, ratio, count: draft.count, seed: draft.seed, cost: agree(cost),
     }));
     setBusy(false);
     if (made) { emit("added", received(made.items)); if (compact && open) fold(); onCreated?.(); }
@@ -106,7 +111,8 @@ export function CreationBar({ compact = false, onCreated }: { compact?: boolean;
     <button ref={line} type="button" className="compact-text" onClick={unfold}>
       {draft.prompt.trim() ? <PromptText text={draft.prompt} /> : <span className="muted">Décris l'image à créer, en anglais</span>}
     </button>
-    <button type="button" className="round-send" disabled={busy || !online} aria-label="Générer" title={`Générer, environ ${seconds(estimate)}${waits}`} onClick={submit}><ArrowUp size={19} /></button>
+    <Cost value={cost} short />
+    <button type="button" className="round-send" disabled={busy || !online} aria-disabled={short || undefined} aria-label="Générer" title={`Générer, environ ${seconds(estimate)}${waits}`} onClick={submit}><ArrowUp size={19} /></button>
   </div>;
 
   return <div ref={root} className="creation-bar" onAnimationEnd={resized} onKeyDown={(e) => { if (compact && e.key === "Escape") fold(); }}>
@@ -121,6 +127,7 @@ export function CreationBar({ compact = false, onCreated }: { compact?: boolean;
     </div>
     {waits && <p className="language quiet"><Info size={13} aria-hidden />{queue.error || queue.paused ? `La ${waits.slice(2)} : tes images attendront.` : `Tes images passeront${waits.slice(1)}.`}</p>}
     {french && <p className="language" role="status"><Info size={13} aria-hidden />Ce texte semble être en français. Anima le suit mal : écris-le en anglais.</p>}
+    <Lacking cost={cost} />
     <div className="bar-bottom">
       <div className="pills" onFocus={reveal}>
         <Popover className="pill" label="Type de création : Image" button={<><ImageIcon size={15} aria-hidden /><span>Image</span><ChevronDown size={14} aria-hidden /></>}>
@@ -134,7 +141,7 @@ export function CreationBar({ compact = false, onCreated }: { compact?: boolean;
         <Popover className="pill" label="Réglages" width="lg" button={<><SlidersHorizontal size={15} aria-hidden /><span><span className="pill-size">{width}×{height}</span><span className="pill-short">{resolution}</span> · {ratio} · {draft.count}</span><ChevronDown size={14} aria-hidden /></>}>
           {() => <Settings resolution={resolution} ratio={ratio} />}
         </Popover>
-        <Popover className="pill dim" label="Mode de référence, à venir" button={<><Images size={15} aria-hidden /><span>Références multiples</span><ChevronDown size={14} aria-hidden /></>}>
+        <Popover className="pill dim" label="Mode de référence, à venir" button={<><Images size={15} aria-hidden /><span>Références{!pays && " multiples"}</span><ChevronDown size={14} aria-hidden /></>}>
           {(close) => <Menu label="Mode de référence" close={close} items={[
             { id: "multi", label: "Références multiples", icon: Images, soon: true }, { id: "keys", label: "Images clés", icon: Clapperboard, soon: true }]} />}
         </Popover>
@@ -142,8 +149,8 @@ export function CreationBar({ compact = false, onCreated }: { compact?: boolean;
       <div className="bar-actions">
         <button type="button" className="icon-button" aria-label="Vider la barre" title="Vider la barre" disabled={!draft.prompt && draft.seed === null}
           onClick={() => { setDraft({ prompt: "", seed: null }); input.current?.focus(); }}><Eraser size={17} /></button>
-        <button type="button" className="button primary generate" disabled={busy || !online} title={`Ctrl+Entrée${waits}`} onClick={submit}>
-          <span className="estimate">≈ {seconds(estimate)}</span>Générer</button>
+        <button type="button" className="button primary generate" disabled={busy || !online} aria-disabled={short || undefined} title={`Ctrl+Entrée${waits}`} onClick={submit}>
+          <span className="estimate">≈ {seconds(estimate)}</span><Cost value={cost} short />Générer</button>
       </div>
     </div>
   </div>;

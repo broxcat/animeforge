@@ -10,6 +10,7 @@ import time
 from pathlib import Path
 
 import pytest
+from caisse import GIFT
 from captures import Camera
 from comptes import SECRET, Admin, access, permitted, veteran
 from instance import COOKIE, HOST, PASSWORD, USER
@@ -71,9 +72,10 @@ def connected(page, name="copain"):
     """Cet utilisateur est entré, et sa page a remplacé celle d'avant.
 
     Ni l'absence de « Se connecter » (le bouton devient « Connexion… » dès l'envoi), ni le lien Ressources (l'administrateur l'a aussi, sous la
-    Connexion) ne le prouvent. Son nom gardé dans le navigateur, le lien Compte que lui seul a dans la barre, et aucune Connexion, si."""
+    Connexion) ne le prouvent. Son nom gardé dans le navigateur, ce que lui seul a dans la barre, et aucune Connexion, si : son solde
+    s'il est activé, le lien Compte s'il ne l'est pas encore."""
     script = f"""() => localStorage.getItem('animeforge.account') === {json.dumps(name)} && !document.querySelector('main.login')
-        && [...document.querySelectorAll('nav a')].some(a => a.getAttribute('href') === '/compte')"""
+        && !!document.querySelector('nav a[href="/compte"], nav [aria-label^="Mes crédits"]')"""
     for _ in range(300):
         try:
             if page.evaluate(script):
@@ -85,9 +87,9 @@ def connected(page, name="copain"):
     raise AssertionError(f"{name} n'est jamais entré : {page.url} {page.locator('body').inner_text()[:300]}")
 
 
-def mine(seen):
+def mine(seen, activated=True):
     """Rien d'autre que les routes ouvertes à un utilisateur."""
-    return not [what for what, _ in seen if not permitted(*what.split(" ", 1))]
+    return not [what for what, _ in seen if not permitted(*what.split(" ", 1), activated)]
 
 
 def spy(page):
@@ -134,8 +136,10 @@ def test_de_la_creation_a_l_usage(alone, open_page, width):
         theirs.goto(alone.url + path)
         connected(theirs)
         theirs.wait_for_timeout(500)
-        assert theirs.url == alone.url + ("/compte" if path == "/compte" else "/ressources"), (path, theirs.url)
-        for word in ("Certificat", "Créer un compte", "Canvas"):
+        assert theirs.url == alone.url + ("/" if path in ("/canvas", "/connexion") else path), (path, theirs.url)
+        assert not theirs.get_by_text("Bientôt", exact=True).count() and not theirs.get_by_text("Pas encore activé").count(), path
+        expect(theirs.get_by_role("button", name=f"Mes crédits : {GIFT}")).to_be_visible()
+        for word in ("Certificat", "Créer un compte", "Canvas", "Carte graphique", "Crédits de base", "Prix, en crédits"):
             assert not theirs.get_by_text(word, exact=True).count(), (path, word)
         assert not theirs.locator(".tile").count(), path
         nothing_private(theirs)
@@ -175,12 +179,16 @@ def test_changer_de_compte_dans_le_meme_onglet(alone, real):
     page = c.page
     page.set_default_timeout(8000)
     page.add_init_script("addEventListener('pageshow', e => { window.kept = e.persisted; })")
-    page.goto(alone.url + "/connexion")
-    page.wait_for_timeout(500)
-    page.goto(alone.url + "/logo.svg")
-    page.go_back(wait_until="commit")
-    page.wait_for_timeout(500)
-    assert page.evaluate("() => window.kept"), "témoin : ce navigateur ne garde pas les pages quittées"
+    for _ in range(5):  # quittée avant d'être posée, une page est parfois jetée (IgnoreEventAndEvict, « circonstanciel » pour Chromium)
+        page.goto(alone.url + "/connexion", wait_until="networkidle")
+        page.wait_for_timeout(500)
+        page.goto(alone.url + "/logo.svg")
+        page.go_back(wait_until="commit")
+        page.wait_for_timeout(500)
+        if page.evaluate("() => window.kept"):
+            break
+    else:
+        raise AssertionError("témoin : ce navigateur ne garde pas les pages quittées")
     c.login()
     c.go("/generer", project="toits", prompt="PRIVE-brouillon")
     page.locator(".tile-open").first.wait_for()

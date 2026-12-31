@@ -121,6 +121,7 @@ export function Dialog({ title, children, onClose, wide, firm }: { title: string
   </dialog>, document.body);
 }
 
+/** Reste ouverte si `onConfirm` rend `false` : la raison est dans un message, un nouveau clic est possible. */
 export function Confirm({ title, text, action, back = "Annuler", onConfirm, onClose }: {
   title: string; text: string; action: string; back?: string; onConfirm: () => Promise<unknown>; onClose: () => void;
 }) {
@@ -130,7 +131,7 @@ export function Confirm({ title, text, action, back = "Annuler", onConfirm, onCl
     <footer>
       <button type="button" className="button" data-autofocus onClick={onClose}>{back}</button>
       <button type="button" className="button danger-solid" disabled={busy}
-        onClick={async () => { setBusy(true); await onConfirm(); onClose(); }}>{action}</button>
+        onClick={async () => { setBusy(true); if (await onConfirm() === false) setBusy(false); else onClose(); }}>{action}</button>
     </footer>
   </Dialog>;
 }
