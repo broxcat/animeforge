@@ -66,7 +66,7 @@ ls tests/test_*.py | xargs -P 6 -I{} sh -c 'n=$(basename {} .py); nice .venv/bin
 - Sans `ANIMEFORGE_E2E`, `.venv/bin/pytest` ignore ces tests.
 - `tests/e2e/monde.py` : trois comptes remplis (images, film, prises, personnage), et l'inventaire de ce que chacun possède, base et fichiers.
 - `tests/e2e/demarrage.py` : tout ce que `serve` fait avant d'écouter, migration comprise, puis s'arrête. Le HOME de chaque serveur d'essai est `DOSSIER/maison` : ses sauvegardes n'iront jamais dans le vrai `~/sauvegardes`.
-- `ANIMEFORGE_E2E_VRAIE=DOSSIER` : copie de la vraie base à lire (celle du 29/12/2026 par défaut). Absente, `test_isolation_base.py` échoue. Il lit aussi les fichiers de `/srv/projects`, sans rien y écrire.
+- `ANIMEFORGE_E2E_VRAIE=DOSSIER` : copie d'une vraie base à lire, seulement avec l'accord du chef. Sans elle, `test_isolation_base.py` est sauté. Il lit aussi les fichiers de `/srv/projects`, sans rien y écrire.
 - « Code figé » : relever les empreintes (`sha256sum`) avant, et les comparer après. Un code changé pendant le contrôle le rend nul.
 - Code en cours d'écriture par les autres : copier **`src/` seul** (3 Mo) dans un dossier jetable, et lancer depuis le dépôt avec `PYTHONPATH=COPIE/src`. Jamais le dépôt, `moteur-voix/`, `.venv` ni `web/node_modules` : ces copies ont rempli le disque le 30/12/2026.
 - Avant toute série : `df -BG /`. Moins de 10 Go libres : ne rien lancer, prévenir le chef. Tout dossier d'essai s'efface à la fin, échec compris : `trap 'rm -rf DOSSIER' EXIT`.
@@ -98,6 +98,7 @@ ls tests/test_*.py | xargs -P 6 -I{} sh -c 'n=$(basename {} .py); nice .venv/bin
 - `cancel`, `retry` et `DELETE` ne lisent pas de corps : une demande dont seul le corps est retenu part avant le signal. `salvo` retient alors la fin des en-têtes.
 - `ANIMEFORGE_E2E_CLEANUP=0.3` : un passage de la suppression automatique toutes les 0,3 s, au lieu de 60. `DOSSIER_JETABLE/mort` tue le serveur à l'étape écrite (`journal`, `ligne`, `fichier`, `fin`).
 - Pour voir une suppression : vieillir `media.created`, ajouter 7 jours à `cleanup.counter`, et redonner un seul lien physique aux images d'exemple. Rien ne part tant que le modèle est chargé : raccourcir aussi `ANIMEFORGE_E2E_IDLE` après une création.
+- « Trop de parts » : le lanceur en accepte 121, la suite entière en compte davantage. La lancer en deux moitiés de fichiers, `lancer.py DOSSIER FICHIERS`.
 - Chaque partie prend aussi trois ports HTTP, 363 plus bas. « address already in use » : un autre essai les occupe, changer `ANIMEFORGE_E2E_PORT`.
 - Disque plein : petit disque en mémoire de 24 Mo, visible du seul serveur d'essai (`unshare`).
 
@@ -281,6 +282,26 @@ Aussi, propres aux films :
 - [ ] Réplique de test : 1 ms de recouvrement, scène renommée ou remplacée, copie renommée, ligne ajoutée après coup. `09_train.py` est lancé pour de vrai, avec et sans `--dataset`. Aussi : ancien manifeste sans empreinte, fichier substitué avant leur ajout, `--resume` après une réplique réservée, note absente ou modifiée.
 - [ ] Regroupement et parole perdue mesurés sur d'autres personnes que celles de l'essai, avec 2, 3 et 4 personnes.
 - [ ] Base ouverte par la version précédente, puis de nouveau par la nouvelle : images calculées, demandes de voix intactes.
+
+## 11. Page Voix (AF-43)
+
+Essais : `test_voix_depot.py`, `test_voix_isolation.py`, `test_voix_ecran.py` (outils dans `voix.py`), moteurs simulés. L'instance pose un dossier `moteur-voix/` à elle : jamais celui de Lucas.
+
+- [ ] Parcours par la page à 1440, 1024 et 390 px : créer (VO ou VF), déposer, donner le nombre de personnes, « C'est lui », second clip reconnu seul, doutes, passages, statistiques, renommer, supprimer sans reste.
+- [ ] Dépôt : fichier corrompu, tronqué, faux, sans son ou playlist au milieu de bons ; autre contenu à la reprise ; morceau rejoué, décalé, trop gros ; quatre envois simultanés du même fichier ; deux onglets.
+- [ ] Serveur tué pendant un morceau, pendant la vérification, à chaque étape, et entre la fin de l'analyse et l'effacement de la vidéo : tout reprend, rien n'est compté deux fois.
+- [ ] Disque : 10 Go toujours libres, place pour un dépôt mais pas pour deux, place perdue en cours d'envoi, disque réellement plein (petit disque en mémoire). Vidéo effacée dès que l'audio est extrait, aucune image de vidéo écrite.
+- [ ] Annuler depuis la page, la file et le terminal, voix du terminal comprise : le calcul s'arrête. Supprimer la voix ou le clip pendant que l'arrêt n'est pas fini (`mode` `tetu` : l'étape finit et écrit quand même) : aucun fichier sans maître.
+- [ ] Suppression : jamais hors de la voix, avec un lien à la place d'un dossier, d'un fichier, ou d'un dossier parent. Les voix du terminal restent intactes.
+- [ ] Accès : liste des routes tirée de l'application ; chaque route à identifiant répond comme pour une voix inexistante, octet pour octet, dans les trois sens, liste fermée ouverte (`ANIMEFORGE_E2E_OUVERT`). File, espace et événements compris.
+- [ ] Émotion et réponses comptées aussitôt, file en pause, dans la page. Une émotion seule sur un passage douteux ne compte pas : c'est le contrat.
+- [ ] Carte trop chaude pendant chaque étape de voix, par la vraie protection (`DOSSIER_JETABLE/protege`) : pause dite sur le clip, ou dans l'en-tête pour `review` et `drop` ; à 109 °C la file s'arrête et le dit, rien en échec, rien relancé sans accord. Sans `protege`, l'instance relance seule après une coupure, comme pour un film : ne rien conclure.
+- [ ] Gros fichier, sauté par défaut (2,2 Go de disque, rendus à la fin) ; à lancer une fois par lot : `ANIMEFORGE_E2E=1 ANIMEFORGE_E2E_GROS=1 .venv/bin/pytest -s -p no:cacheprovider --basetemp=DOSSIER tests/e2e/test_voix_ecran.py -k gros_fichier`. Mémoire du serveur et du navigateur affichée, site vif.
+- [ ] Retour arrière, `ANIMEFORGE_E2E_ANCIEN=DOSSIER/src` (code de la version d'avant) : nouvelle, ancienne, nouvelle, sans boucle dans la file.
+- [ ] Fautes volontaires, `mutations_voix.py DOSSIER_JETABLE --src COPIE/src` : les dix-sept trouvées, témoin vert. Environ 1 min.
+- [ ] Vrai moteur, avec un créneau de moteurs : deux clips par la page, annulation pendant une vraie séparation, processus mort et VRAM rendue.
+
+Dans l'instance : `DOSSIER_JETABLE/libre` (octets libres annoncés), `lent` (disque lent), `ANIMEFORGE_E2E_RESERVE` (réserve en octets), `tue` avec `morceau`, `controle`, `controle-fini`, `menage`, `menage-fini` ou une étape. Tout essai se fait sur une copie figée de `src/` (`PYTHONPATH=COPIE/src`) : un fichier modifié pendant la série donne de faux échecs.
 
 ## Notes
 

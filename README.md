@@ -25,7 +25,7 @@ Le projet est en construction. Aujourd'hui, il crée de vraies images et de vrai
 | Scène muette depuis une idée (Qwen4, Anima, AniSora) | **Marche**, dans l'écran Films. Tu valides le storyboard, puis choisis une image sur trois par plan. En 832x480. Personnages et objets changent encore d'un plan à l'autre |
 | File commune, pause, reprise après une coupure | **Marche**, éprouvé en coupant un vrai rendu |
 | Film avec voix et musique (`demo`) | **Factice** : moteurs simulés, pour éprouver la chaîne complète |
-| Extraire la voix d'un personnage : séparation, découpage, tri par personne (AF-42) | **Au terminal seulement** (`animeforge voice`), éprouvé sur un extrait fabriqué. Seuils à régler sur de vrais extraits |
+| Extraire la voix d'un personnage : séparation, découpage, tri par personne (AF-42) | **Marche** au terminal et sur une instance d'essai de la page Voix (AF-43, administrateur seulement), sur des extraits fabriqués. Seuils à régler sur de vrais extraits |
 | Voix jouées dans un film, musique | Pas encore |
 | Agrandissement (vidéos en 1080p, 2K, 4K) | Pas encore. SeedVR2 essayé sur des images seulement (AF-32), jamais sur une vidéo |
 | Bruitages | Pas encore. Modèle choisi, pas téléchargé |

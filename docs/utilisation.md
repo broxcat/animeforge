@@ -38,6 +38,7 @@ La barre de gauche est présente partout. Sur téléphone, elle est en bas. Voic
 | **Accueil** | créer, reprendre un projet, revoir ses images |
 | **Générer** | travailler dans un projet |
 | **Films** | d'une idée à une scène : storyboard, images, vidéos, film |
+| **Voix** | créer la voix d'un personnage à partir de clips ; administrateur seulement. Sur téléphone, dans le menu **…** |
 | **Canvas** | page d'attente, « À venir ». Sur téléphone, dans le menu **…** |
 | **Ressources** | toutes les images et les personnages |
 | Cloche | créations terminées ou en échec, films qui attendent ton accord, finis ou arrêtés ; un clic les ouvre |
@@ -183,19 +184,45 @@ Si une correction rend des images ou des vidéos inutilisables, une boîte donne
 
 Le menu **…** du film permet de le **Renommer**, de passer en « sans arrêt » ou de **Supprimer le film**. Supprimer efface toutes ses prises, sans corbeille.
 
+## Voix
+
+Pour l'administrateur seulement. La page apprend à reconnaître la voix d'un personnage dans tes clips et garde les passages propres. **Usage privé** : rien ne se partage ni ne se télécharge. La création de répliques avec cette voix n'existe pas encore.
+
+1. **Nouvelle voix** : un nom et la langue, VO japonais ou VF. La langue ne change plus ensuite.
+2. **Dépose des clips** MP4, MKV ou MOV, de 8 Go et 45 min au plus. Si tu sais combien de personnes parlent, écris-le : compte celles qui disent au moins une phrase d'environ 3 s. **Garde l'original** : la vidéo est effacée du serveur une fois son audio extrait.
+3. **Réponds aux questions** dans la ligne du clip : piste audio, nombre de personnes, puis **C'est lui** après avoir écouté chacune, ou **Personne de ce clip**. Après 5 passages de référence, la personne est reconnue toute seule.
+4. **Doutes** : écoute les passages incertains, un par un.
+5. **Passages** : relis ce qui est retenu ou rejeté, change d'avis, indique l'émotion. **Statistiques** : ce qu'il manque pour atteindre l'objectif.
+
+Le moteur n'entend pas les émotions : c'est à toi de les indiquer, si tu veux. Sur un passage retenu, indiquer une émotion confirme aussi que c'est bien la personne : écoute-le d'abord, il peut alors servir de référence.
+
+| Pendant l'envoi | Ce qui se passe |
+|---|---|
+| tu changes de page dans AnimeForge | l'envoi continue |
+| le réseau se coupe, ou le service redémarre | l'envoi reprend tout seul |
+| tu fermes ou recharges la page | le navigateur te prévient. Au retour, **Choisir le fichier** sur la ligne « Dépôt interrompu » : prends le même, l'envoi repart de ce qui est reçu |
+| le disque est plein | libère de la place, puis **Réessayer** ; les autres fichiers continuent |
+| un fichier est refusé | la raison est écrite, les autres continuent |
+
+- **Relancer** : reprend un clip en échec ou annulé, sans refaire ce qui est fini.
+- **Refaire** (flèche en rond) : oublie la personne choisie pour ce clip, et recalcule aussi les clips reconnus tout seuls après lui. Tes réponses sur les passages restent.
+- **Annuler les calculs** : arrête tout pour cette voix ; ce qui est fini est gardé.
+- **Supprimer la voix**, dans le menu **…** : efface ses clips, passages, réponses et références du serveur. Tes vidéos d'origine ne sont pas touchées.
+
 ## File d'attente
 
 ![Une création au pas 5 sur 8 et deux en attente, en tête de la grille](captures/file-1440.webp)
 
 *Une création en cours et deux en attente. Moteur simulé ; les autres images sont les vignettes de l'interface, importées.*
 
-Une seule file sert aux films et aux images. Un calcul à la fois, dans l'ordre. Tu peux changer de page ou fermer le navigateur : la file continue sur la machine. Après un redémarrage du service, elle reprend.
+Une seule file sert aux films, aux images et aux voix. Un calcul à la fois, dans l'ordre. Tu peux changer de page ou fermer le navigateur : la file continue sur la machine. Après un redémarrage du service, elle reprend.
 
 La file est dans la page **Films**, et derrière le bouton à liste numérotée d'un film. Ce qui suit est la file de l'administrateur ; un utilisateur voit [Mes demandes](#mes-demandes).
 
 - **Flèches** : changer l'ordre. L'étape commencée finit d'abord, pour ne pas recharger les modèles sans cesse. La ligne dit quand la demande commencera.
 - **Mettre en pause**, pour un film ou pour toute la file : le calcul en cours finit, ce qui prend plusieurs minutes pour une vidéo.
 - **Croix** : annuler. Le calcul en cours s'arrête tout de suite ; ce qui est fini est gardé.
+- **Une voix** : son nom ouvre sa page. Une voix créée au terminal n'a pas de page ; la croix l'annule aussi.
 
 Un film qui attend ton accord sort de la file. Validé, il revient à la fin.
 
@@ -472,6 +499,10 @@ Tout ce qui marche sur ordinateur est présent. Ce qui change :
 | 1 à 9 | montrer cette image, dans le comparateur |
 | Entrée | choisir l'image montrée et passer au plan suivant, dans le comparateur |
 | C | côte à côte, dans le comparateur |
+| Espace | écouter le passage, dans Doutes d'une voix |
+| O, N | c'est lui, ce n'est pas lui, dans Doutes |
+| 1 à 7, 0 | émotion, aucune émotion, dans Doutes |
+| Flèches gauche et droite | passage précédent ou suivant, dans Doutes |
 | Échap | fermer un menu, une boîte, la vue agrandie ou la barre de création |
 | Tab | passer d'un bouton à l'autre |
 

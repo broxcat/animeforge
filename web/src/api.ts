@@ -55,8 +55,47 @@ export interface Role {
 export interface Thing { id: string; description: string }
 export interface FilmDetail extends Film { title: string; characters: Role[]; places: Thing[]; objects: Thing[]; plans: Plan[]; montages?: Take[]; warnings?: string[] }
 /** `mine: false` : demande d'un autre compte, sans nom, film ni lot. `owner` : à qui elle est, pour l'administrateur seulement ; null si le compte n'existe plus. `ahead` : pour un utilisateur, qui ne voit que les siennes, les demandes de tous placées avant. */
-export interface QueueEntry { id: string; kind: "film" | "images"; mine?: boolean; owner?: string | null; film?: string | null; batch?: string | null; name?: string; running: boolean; paused: boolean; estimate: number; starts_in: number; ahead?: number }
+export interface QueueEntry { id: string; kind: "film" | "images" | "voice"; voice?: string | null; mine?: boolean; owner?: string | null; film?: string | null; batch?: string | null; name?: string; running: boolean; paused: boolean; estimate: number; starts_in: number; ahead?: number }
 export interface QueueState { paused: boolean; waiting: string | null; error: string | null; holding: { id: string; stage: string; left: number; seconds: number } | null; entries: QueueEntry[] }
+/** Voix (AF-43), administrateur seulement. Aucun chemin de fichier ne vient du serveur. */
+export type Lang = "jpn" | "fra";
+export type VoiceStep = "analysis" | "separation" | "speakers" | "review" | "drop";
+export interface References { count: number; needed: number; missing: number }
+export interface Voice {
+  id: string; name: string; lang: Lang; usage: string; created: number; updated: number; busy: boolean;
+  clips: Record<"total" | "uploading" | "waiting" | "running" | "question" | "done" | "failed" | "cancelled", number>;
+  clean_minutes: number; target_minutes: number; doubts: number; references: References;
+}
+export interface Excerpt { n: number; duration_s: number }
+/** `track` : quelle piste. `speakers` : combien de personnes, au plus `max`. `target` : laquelle est la personne à apprendre. */
+export interface Question {
+  id: string; kind: "track" | "speakers" | "target"; text: string; max: number | null; examples: Excerpt[];
+  choices: { value: string; examples: Excerpt[]; passages?: number; speech_s?: number; language?: string; codec?: string; channel_layout?: string; title?: string }[];
+}
+export type ClipState = "uploading" | "waiting" | "running" | "question" | "done" | "failed" | "cancelled";
+export type ClipAction = "complete" | "retry" | "redo" | "delete";
+export interface Clip {
+  id: string; name: string; size: number; received: number; created: number; duration_s: number | null; state: ClipState; step: VoiceStep | "upload" | null; error: string | null;
+  speakers: number | null; track: string | null; recognized: "user" | "auto" | null; question: Question | null; actions: ClipAction[];
+  result: { accepted: number; doubts: number; rejected: number; warnings: string[] } | null;
+}
+export interface VoiceDetail extends Omit<Voice, "clips"> { clips: Clip[] }
+export interface VoiceShelf {
+  usage: string; voices: Voice[]; emotions: string[]; disk: { free_bytes: number; reserve_bytes: number; available_bytes: number };
+  limits: { file_bytes: number; clip_seconds: number; chunk_bytes: number; extensions: string[] };
+}
+/** `validated` : retenu, rejeté, ou null, à écouter. `applied` : réponse déjà écrite dans le jeu de données. */
+export interface Passage {
+  id: string; clip: string | null; start_s: number; end_s: number; duration_s: number; validated: boolean | null; by: "auto" | "manual"; emotion: string | null;
+  reason: string | null; similarity: number | null; pitch_hz: number | null; applied: boolean;
+}
+export interface VoiceStatistics {
+  clean_minutes: number; target_minutes: number; passages: { kept: number; doubt: number; rejected: number; held_for_test: number };
+  emotions: { name: string; minutes: number; target: number | null }[]; pitches: { name: string; minutes: number }[];
+  discarded: { rejected_minutes: number; too_short_minutes: number }; references: References; advice: string;
+}
+export interface VoiceLive { clip: string | null; step: VoiceStep; pause?: string | null; value: number; max: number; elapsed: number; receivedAt?: number }
+
 export const takeFile = (id: number) => `/api/takes/${id}/file`;
 export const takeThumb = (id: number) => `/api/takes/${id}/thumb`;
 

@@ -2,6 +2,18 @@
 
 Une entrée par carte Trello, la plus récente en haut. Le détail est dans les commits (`git log --grep AF-09`), les chiffres dans [docs/mesures.md](docs/mesures.md).
 
+## AF-43 · Page Voix, lot 1 (31/12/2026)
+
+- Page **Voix**, pour l'administrateur seulement et sans crédit : créer la voix d'un personnage (VO japonais ou VF), déposer des clips, suivre les calculs, répondre aux questions, écouter les doutes, lire les statistiques.
+- **Dépôt** de .mp4, .mkv et .mov en morceaux, 8 Go et 45 min au plus : il reprend après une coupure ou un rechargement. Un fichier refusé n'arrête pas les autres. La vidéo est effacée dès que son audio est extrait ; aucune image n'en est tirée.
+- **Disque** : 10 Go restent toujours libres, vérifiés avant le dépôt, à chaque morceau et avant chaque étape.
+- **« C'est lui »** au début, puis le personnage est reconnu seul dès 5 passages de référence. Le nombre de personnes est demandé, jamais deviné.
+- **Annuler** une voix depuis la page ou la file arrête vraiment le calcul.
+- Une voix appartient à un compte ; celle d'un autre répond comme si elle n'existait pas. Usage privé : ni partage, ni téléchargement.
+- `scripts/calibrate-voice.py` compare les réglages de découpage sur un extrait, sans changer la configuration.
+- Éprouvé par la page avec le vrai moteur, sur des extraits fabriqués ; 17 fautes introduites exprès, toutes trouvées.
+- Limites : aucun vrai anime essayé, seuils à régler. Les émotions sont indiquées à la main. Page rechargée pendant l'écriture des réponses : l'en-tête ne dit pas ce qui se calcule.
+
 ## AF-39 · Écrans d'administration et de compte (31/12/2026)
 
 - Page **Administration**, pour l'administrateur seulement : comptes avec rôle et solde, crédits, prix, certificat, file et **activité**. Un utilisateur n'en voit ni lien ni menu, et toute route d'administration lui répond 403.

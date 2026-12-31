@@ -32,6 +32,8 @@ Largeurs de contrôle : 1440, 1024 et 390 px.
 | `/generer` | Générer | `web/src/pages/Generate.tsx` |
 | `/films` | Films : nouveau film, file, liste | `web/src/pages/Films.tsx` |
 | `/films/{id}` | Un film, étape par étape | `web/src/pages/Film.tsx` |
+| `/voix` | Voix : liste, création (AF-43, administrateur seulement) | `web/src/pages/Voices.tsx` |
+| `/voix/{id}` | Une voix : clips, doutes, passages, statistiques | `web/src/pages/Voice.tsx` |
 | `/ressources` | Ressources | `web/src/pages/Resources.tsx` |
 | `/canvas` | Canvas, « À venir » (lot C) | `web/src/lots/Canvas.tsx` |
 | `/compte` | Compte, depuis le menu « … » (dans la barre pour un compte pas encore activé) | `web/src/pages/Account.tsx` |
@@ -39,7 +41,7 @@ Largeurs de contrôle : 1440, 1024 et 390 px.
 | `/espace/{uid}` | Espace d'un autre compte, administrateur, lecture seule | `web/src/pages/Space.tsx` |
 | toutes, avec un mot de passe provisoire | Première connexion | `web/src/pages/FirstPassword.tsx` |
 
-**Barre latérale** (administrateur, tous les écrans sauf Connexion) : logo, Accueil, Générer, Films, Canvas, Ressources ; en bas, notifications (une par demande d'images terminée, et une par film qui attend un accord, se termine ou se bloque, avec pastille), état de la carte graphique (Libre, Calcul, Occupée, Absente), menu « … » : compte, administration, réglages, déconnexion. Un point signale un certificat à vérifier. Celle d'un utilisateur : voir « Rôles ».
+**Barre latérale** (administrateur, tous les écrans sauf Connexion) : logo, Accueil, Générer, Films, Voix, Canvas, Ressources (sur téléphone, Voix et Canvas sont dans le menu « … », faute de place) ; en bas, notifications (une par demande d'images terminée, et une par film qui attend un accord, se termine ou se bloque, avec pastille), état de la carte graphique (Libre, Calcul, Occupée, Absente), menu « … » : compte, administration, réglages, déconnexion. Un point signale un certificat à vérifier. Celle d'un utilisateur : voir « Rôles ».
 
 **Connexion** : identifiant, mot de passe (« Afficher » ou « Masquer »), case « Rester connecté » (30 jours ; sinon 12 heures au plus, ou jusqu'à la fermeture du navigateur), décochée au départ.
 - Le bouton reste actif quand un champ est vide : un gestionnaire de mots de passe peut remplir les champs sans prévenir la page. Un champ vide est signalé à l'envoi ; ici comme dans Compte, l'erreur d'un champ disparaît dès qu'on y écrit.
@@ -131,6 +133,20 @@ Pour un utilisateur : une pause de la file ou une panne n'a pas d'action, la bar
 - Tant qu'il n'y a ni voix ni musique, le film est dit « muet » là où les répliques se lisent et là où il se regarde.
 
 **Vue agrandie** : image (sa vignette en attendant l'original), puis détails, favori, téléchargement, menu. Actions : Varier (dé, nouvelle graine), Refaire avec la même graine (flèches en rond), Modifier (garde la graine), Réutiliser (graine au hasard). Ces mots et ces icônes sont les mêmes partout. Flèches gauche et droite pour changer d'image, y compris au-delà de la page chargée.
+
+**Voix** (AF-43, administrateur seulement) : ni entrée de menu, ni requête pour un autre compte ; l'adresse suit la règle des adresses interdites (« Rôles »). « Usage privé » est écrit sur la liste et sur chaque voix. Aucun bouton de partage ni de téléchargement, même grisé : la fonction n'est pas prévue.
+- **Liste** : une carte par voix (nom, langue, minutes propres sur l'objectif, ce qui attend une réponse, ce qui se calcule ou s'envoie). « Nouvelle voix » ouvre une boîte : nom libre, langue « VO japonais » ou « VF » ; un refus s'écrit sous le nom. La recherche apparaît avec la première voix.
+- **Une voix** : retour, nom, langue, « Annuler les calculs » s'il y en a (une croix seule sur téléphone, pour que la page ne bouge pas quand un calcul commence), menu (renommer, supprimer). Dessous, un résumé toujours visible : minutes propres sur l'objectif, références, et la phrase de conseil du serveur. Puis quatre vues : Clips, Doutes, Passages, Statistiques. Celles qui attendent une réponse portent leur nombre.
+- **Dépôt** : une zone où glisser des fichiers, et un bouton. Les limites, la place disponible, qui compter comme « personne » et « garde l'original : la vidéo est effacée du serveur une fois son audio extrait » sont écrits avant tout choix. Les fichiers choisis se relisent d'abord, avec un nombre de personnes facultatif chacun ; un fichier refusé dit pourquoi et ne part pas, les autres si.
+- **Envoi** : un fichier à la fois. Il continue quand on change de page dans AnimeForge ; fermer ou recharger la page prévient, se déconnecter aussi. Réseau coupé : la ligne le dit et reprend seule. Disque plein : la ligne attend « Réessayer », les suivants continuent. Après un rechargement, le navigateur n'a plus le fichier : la ligne « Dépôt interrompu » demande de choisir à nouveau le même, et l'envoi repart de ce qui est reçu.
+- **Clip** : une ligne par clip, dans cet ordre : question, échec, en cours, dépôt, attente, annulé, terminé. L'étape est toujours écrite (« Étape 2 sur 3 : séparation des voix »), avec une barre seulement si le serveur donne l'avancement, sinon le temps écoulé. Carte trop chaude : la pause est écrite après l'étape, avec la phrase du serveur ; l'icône ne tourne plus et le temps ne défile plus. Seules les actions données par le serveur sont montrées. Dix clips terminés, puis « Afficher les autres ».
+- **Questions** : dans la ligne du clip. Piste audio, nombre de personnes, ou « Laquelle est X ? » : chaque personne a ses extraits à écouter et « C'est lui » ; « Personne de ce clip » est toujours proposé. L'écran dit combien de passages de référence manquent avant la reconnaissance automatique. Après une réponse, le focus passe à la question suivante, sinon au titre de la liste.
+- **Doutes** : un passage à la fois. Espace : écouter. O : c'est lui. N : ce n'est pas lui. 1 à 9 : émotion, 0 : aucune. Flèches : précédent, suivant. Une réponse affiche le suivant aussitôt et le joue (réglable) ; un refus du serveur ramène au passage, avec le message. Revenir en arrière permet de corriger. Après chaque réponse le focus est sur le bouton d'écoute : Espace ne valide jamais rien. L'écran dit que le moteur n'entend pas les émotions et que c'est à l'utilisateur de les indiquer.
+- **Passages** : retenus ou rejetés, 50 à la fois. Écouter, changer l'émotion, changer d'avis. Sous « Retenus », l'écran dit qu'indiquer une émotion confirme aussi la personne, et que le passage peut alors servir de référence. « Pas encore écrit » tant que `applied` est faux.
+- **Statistiques** : barres d'une seule teinte neutre, celle des jauges ; l'accent reste à l'action. Émotions : chacune sur son propre objectif. Hauteurs : même échelle pour toutes. La valeur est toujours écrite à côté. « Non précisée » et « non mesurée » sont des phrases, pas des barres. Objectif atteint : une coche et le mot, jamais la couleur seule.
+- **Écoute** : un seul son à la fois dans toute la page ; quitter la page l'arrête.
+- **Supprimer une voix** dit ce qui disparaît et que les vidéos de l'ordinateur ne sont pas touchées.
+- **File** : une voix y a son nom, qui ouvre sa page (sauf une voix du terminal, qui n'en a pas), et sa propre confirmation d'annulation. Ni pause ni durée : le serveur n'en donne pas.
 
 **Ressources** : onglets Créations, Imports, Personnages, Favoris ; recherche, filtres, import, sélection de plusieurs images (déplacer, télécharger, supprimer).
 
@@ -238,6 +254,11 @@ Icônes : tailles données à Lucide, de 13 à 28 px selon le bouton.
 | `ActivityCard` | `Activity.tsx` | chargement, erreur, vide, liste, suite en chargement ou en panne (la liste reste), action inconnue |
 | `BaseCard`, `BaseNote` | `Credits.tsx` | chargement, inchangé, modifié, champ refusé, envoi, erreur ; phrase de la boîte de création : nombre connu, inconnu, zéro |
 | `PriceCard` | `Credits.tsx` | chargement, inchangé, modifié, champ refusé, envoi, erreur |
+| `useVoices`, `useVoice`, `Listen` | `voices.tsx` | liste et voix tenues à jour en direct ; chargement, erreur, supprimée ; écoute : arrêtée, en cours, extrait disparu |
+| `uploads.ts` | `uploads.ts` | file d'envoi, hors de React : en attente, lecture, envoi, contrôle, réseau coupé, session finie, disque plein, refusé |
+| `ClipsView` | `VoiceClips.tsx` | dépôt : vide, survolé, fichiers à relire, disque plein ; clip : tous les états du contrat ; questions |
+| `DoubtsView`, `PassagesView` | `VoicePassages.tsx` | chargement, erreur, vide, à écouter, répondu, tout écouté, longue liste |
+| `Minutes`, `StatsView` | `VoiceStats.tsx` | chargement, erreur, vide, valeurs, objectif atteint |
 | `FilmBar` | `FilmBar.tsx` | les situations du tableau ci-dessus |
 | `Storyboard`, `ShotDialog`, `SheetDialog` | `Storyboard.tsx` | en écriture, écrit, plan en réécriture, avertissement, confirmation de ce qui est écarté |
 | `Picks`, `Compare` | `Picks.tsx` | place vide, en calcul, à choisir, choisie, en échec, écartée ; une par une ou côte à côte |

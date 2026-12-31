@@ -70,7 +70,7 @@ def test_les_24_combinaisons(site, open_page, width):
             return b.left < p.left || b.right > p.right || b.bottom > p.bottom }).length""") == 0
     place = box.bounding_box()
     assert place["x"] >= 0 and place["y"] >= 0 and place["x"] + place["width"] <= int(width)
-    assert page.evaluate("() => document.documentElement.scrollWidth - innerWidth") <= 0 and page.evaluate(CLIPPED) == []
+    assert page.evaluate("() => document.documentElement.scrollWidth - screen.width") <= 0 and page.evaluate(CLIPPED) == []
 
 
 @pytest.mark.parametrize("width, ratio", [("1440", "21:9"), ("1024", "16:9"), ("390", "9:16")])
@@ -258,7 +258,7 @@ def test_la_grande_image_attend(monkeypatch, tmp_path, tls, open_page, width, ta
         expect(texts.first).to_contain_text("Carte occupée, la file réessaie", use_inner_text=True)
         for box in (texts, page.locator(".queue-notice p")):  # rien de coupé
             assert box.evaluate_all("l => l.every(e => e.scrollHeight <= e.clientHeight + 1 && e.scrollWidth <= e.clientWidth + 1)")
-        assert page.evaluate("() => document.documentElement.scrollWidth - innerWidth") <= 0
+        assert page.evaluate("() => document.documentElement.scrollWidth - screen.width") <= 0
         page.locator(".tile", has=page.locator(".pending")).last.get_by_role("button", name="Annuler").click()
         until(lambda: status(site, large) == [], 3)
         if fits:

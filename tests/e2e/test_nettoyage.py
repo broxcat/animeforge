@@ -250,7 +250,7 @@ def test_parcours_complet(alone, open_page, width):
     expect(dialog.get_by_role("button", name="Garder : ")).to_have_count(4)
     focus = page.evaluate("() => { const a = document.activeElement; return [!!a.closest('dialog'), a.getAttribute('aria-label') || a.textContent]; }")
     assert focus[0] and focus[1] in ("Annuler", "Fermer"), focus  # Entrée ne supprime rien
-    assert page.evaluate("() => document.documentElement.scrollWidth - innerWidth") <= 0
+    assert page.evaluate("() => document.documentElement.scrollWidth - screen.width") <= 0
     dialog.get_by_role("button", name="Garder : ").first.click()
     expect(dialog.get_by_role("button", name="Garder : ")).to_have_count(3)
     dialog.get_by_role("button", name="Activer la suppression").click()

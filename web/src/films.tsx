@@ -6,7 +6,7 @@ import { useStore } from "./store";
 
 const NO_QUEUE: QueueState = { paused: false, waiting: null, error: null, holding: null, entries: [] };
 /** Nom d'une demande. Celle d'un autre compte n'a que son propriétaire, et seulement chez l'administrateur. Celui d'images est le début de leur texte : le serveur peut couper au milieu d'un personnage cité. */
-export const entryName = (e: QueueEntry) => e.mine === false || e.name === undefined ? e.owner ? `${e.kind === "film" ? "Film" : "Images"} de ${e.owner}` : "Demande d'un autre compte" : e.kind === "film" ? e.name : `${plain(e.name).replace(/@\[([^\]]*)(\].*)?$/, "$1").trim()}${e.name.length >= 80 ? "…" : ""}`;
+export const entryName = (e: QueueEntry) => e.mine === false || e.name === undefined ? e.owner ? `${e.kind === "film" ? "Film" : "Images"} de ${e.owner}` : "Demande d'un autre compte" : e.kind !== "images" ? e.name : `${plain(e.name).replace(/@\[([^\]]*)(\].*)?$/, "$1").trim()}${e.name.length >= 80 ? "…" : ""}`;
 /** Demandes placées avant celle-ci, -1 si elle n'est pas en file. Un utilisateur ne voit que les siennes : le serveur compte pour lui. */
 export function ahead(queue: QueueState, test: (e: QueueEntry) => boolean) {
   const at = queue.entries.findIndex(test);
@@ -22,7 +22,7 @@ const Context = createContext<Shelf>({ films: [], queue: NO_QUEUE, loading: true
 export const useFilms = () => useContext(Context);
 
 /** Écoute plusieurs événements de la page, et les retire ensemble. */
-function listen(actions: Record<string, (data: any) => void>) {
+export function listen(actions: Record<string, (data: any) => void>) {
   const stop = new AbortController();
   for (const [name, action] of Object.entries(actions)) events.addEventListener(name, (e) => action((e as CustomEvent).detail), { signal: stop.signal });
   return () => stop.abort();
@@ -182,7 +182,7 @@ export function useFilmActions() {
 export type FilmActions = ReturnType<typeof useFilmActions>;
 
 /** Temps écoulé d'un calcul, qui avance entre deux nouvelles du serveur. */
-export function Elapsed({ live }: { live: FilmLive }) {
+export function Elapsed({ live }: { live: Pick<FilmLive, "elapsed" | "receivedAt"> }) {
   const [, tick] = useState(0);
   useEffect(() => { const t = setInterval(() => tick((n) => n + 1), 1000); return () => clearInterval(t); }, []);
   return <>{seconds(live.elapsed + (performance.now() - (live.receivedAt ?? performance.now())) / 1000)}</>;

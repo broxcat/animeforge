@@ -11,6 +11,7 @@ Le fichier DOSSIER/mode décide de ce que fait le moteur, à chaque pas :
     vram           carte prise                 lost     carte perdue        error  erreur inconnue
     oom            mémoire épuisée au calcul   vram-ours  place prise par nos propres moteurs
     sourd          comme hold, mais une annulation n'est vue qu'au changement de mode
+    tetu           comme hold, et une annulation n'est jamais vue : au changement de mode, le calcul finit et écrit ses fichiers
     burn           chaque calcul monte à 111 °C, la carte refroidit pendant l'attente
     flash          huit pas presque immédiats, pour les longs parcours
 Un mode peut ne viser qu'une étape, ou un plan : « hold:video », « error:image:p2 ». Ailleurs, le moteur va vite (flash).
@@ -33,6 +34,14 @@ DOSSIER/maison : le HOME du serveur, où vont les sauvegardes faites avant une m
 ANIMEFORGE_E2E_OUVERT : les routes de calcul sont ouvertes aux utilisateurs, pour éprouver le second verrou.
 ANIMEFORGE_E2E_COUPE=1 : DOSSIER/coupe, « avant débit » ou « apres remboursement », tue le serveur (SIGKILL) juste avant ou juste
     après la validation de la première transaction qui écrit cette sorte de mouvement de crédits, une seule fois.
+DOSSIER/moteur-voix : dossier des voix simulées (AF-43), jamais le vrai. Les étapes analysis, separation, speakers, review et drop
+    obéissent aux mêmes modes et aux mêmes coupures : « hold:separation », « milieu analysis », « apres speakers ».
+    Autres moments de DOSSIER/tue : « morceau » (la moitié d'un morceau écrite), « controle » (fichier vérifié, pas encore enregistré),
+    « controle-fini » (enregistré, réponse pas partie), « menage » (analyse enregistrée, vidéo pas effacée),
+    « menage-fini » (vidéo effacée, pas encore noté).
+DOSSIER/lent : secondes d'attente de chaque mesure du disque des voix, comme sous une forte charge.
+DOSSIER/libre : octets libres annoncés au contrôle du disque des voix, à la place de la vraie mesure.
+ANIMEFORGE_E2E_RESERVE : octets toujours libres pour les voix, 10 Go en vrai.
 ANIMEFORGE_E2E_DECODE : secondes d'attente d'un import quand deux images se décodent déjà, 30 en vrai.
 ANIMEFORGE_E2E_CLEANUP : secondes entre deux passages de la suppression automatique, 60 en vrai.
 DOSSIER/device imite les compteurs de VRAM : la vraie carte n'est jamais lue.
@@ -107,6 +116,10 @@ def settings(folder: Path, **more):
         more["backup_dir"] = folder / "maison/sauvegardes"
     if "decode_wait" in Settings.__dataclass_fields__ and "ANIMEFORGE_E2E_DECODE" in os.environ:  # 30 s en vrai
         more["decode_wait"] = float(os.environ["ANIMEFORGE_E2E_DECODE"])
+    if "voice_dir" in Settings.__dataclass_fields__:  # absent des anciennes versions
+        more.setdefault("voice_dir", folder / "moteur-voix")  # jamais celui du dépôt
+    if "voice_reserve_bytes" in Settings.__dataclass_fields__ and "ANIMEFORGE_E2E_RESERVE" in os.environ:
+        more["voice_reserve_bytes"] = int(os.environ["ANIMEFORGE_E2E_RESERVE"])
     return Settings(**more, projects_dir=folder / "projets", gpu_lock=folder / "gpu.lock",
                     config_dir=folder / "acces", comfy_url="http://127.0.0.1:9",
                     idle_seconds=float(os.environ.get("ANIMEFORGE_E2E_IDLE", 300)))
@@ -232,7 +245,8 @@ def open_routes():
     """ANIMEFORGE_E2E_OUVERT : la liste fermée des utilisateurs laisse passer les calculs. Le second verrou doit suffire."""
     from animeforge import auth
     auth.USER_ROUTES = (*auth.USER_ROUTES, ("POST", "/api/creations"), ("POST", "/api/films"), ("POST", "/api/films/.*"),
-                        ("POST", "/api/media/[0-9a-z-]+/redo"), ("POST", "/api/media/[0-9a-z-]+/retry"), ("POST", "/api/takes/.*"))
+                        ("POST", "/api/media/[0-9a-z-]+/redo"), ("POST", "/api/media/[0-9a-z-]+/retry"), ("POST", "/api/takes/.*"),
+                        *((method, "/api/voices.*") for method in ("GET", "POST", "PUT", "PATCH", "DELETE")))
 
 
 def die_on_money(folder: Path):
@@ -481,13 +495,14 @@ def engines(folder: Path):
         line = {"event": event, "pid": os.getpid(), "model": engine.model, "used": scenario.card.usage().used, "external": scenario.card.external, **more}
         if job:
             line |= {"step": job.step, "shot": job.shot, "seed": job.seed, "prompt": job.prompt, "out": str(job.out or "")}
+            line |= {k: job.params[k] for k in ("voice", "scene", "file", "speakers", "target") if job.params.get(k)} if job.step in VOICE_STEPS else {}
         with suppress(OSError), open(folder / "calculs.jsonl", "a") as file:  # essai du disque plein
             file.write(json.dumps(line, ensure_ascii=False) + "\n")
 
-    def piloted(base, step: str, held: int):
+    def piloted(base, step: str, held: int, **options):
         class Piloted(base):
             needed = size = held
-            process = None
+            process = stubborn = None
 
             def run(self, job):
                 """Le calcul passe par la vraie protection, comme avec Comfy.unit."""
@@ -564,14 +579,16 @@ def engines(folder: Path):
                 while True:
                     self.fail(job)
                     mode = self.mode(job)
+                    if mode == "tetu":
+                        self.stubborn = job
                     if mode == "burn" and value > 2:
                         heat.write_text("111")
                     guard.check()
                     if self.process.poll() is not None:
                         raise ComfyDown("processus tué")
-                    if mode != "sourd" and job.cancelled and job.cancelled():
+                    if mode != "sourd" and self.stubborn is not job and job.cancelled and job.cancelled():
                         raise Cancelled("demande annulée")
-                    if not (mode in ("hold", "sourd") and value > 5 or mode == "burn" and value > 3):
+                    if not (mode in ("hold", "sourd", "tetu") and value > 5 or mode == "burn" and value > 3):
                         break
                     time.sleep(.05)
                 time.sleep({"slow": .5, "flash": .005}.get(mode, .05))
@@ -584,9 +601,97 @@ def engines(folder: Path):
                                              ensure_ascii=False)
                 return result
         Piloted.__name__ = f"essai-{step}"  # nom du modèle dans les journaux et les prises
-        return Piloted(scenario=scenario)
+        return Piloted(scenario=scenario, **options)
     return Engines(llm=piloted(FakeLLM, "storyboard", 20_800_000_000), voice=None, image=piloted(FakeImage, "image", 6_800_000_000),
-                   video=piloted(FakeVideo, "video", 21_000_000_000), upscale=None, music=None, reclaim=reclaimer(folder))
+                   video=piloted(FakeVideo, "video", 21_000_000_000), upscale=None, music=None, reclaim=reclaimer(folder), **voice_steps(folder, piloted))
+
+
+VOICE_STEPS = ("analysis", "separation", "speakers", "review", "drop")
+
+
+def voice_steps(folder: Path, piloted) -> dict:
+    """Les étapes de la page Voix. Rien pour une version d'avant AF-43."""
+    try:
+        from animeforge.engines import fakevoice
+    except ImportError:
+        return {}
+    place = folder / "moteur-voix"
+    fakevoice.prepare_folder(place)
+    return {step: guarded(folder, step, piloted(getattr(fakevoice, f"Fake{step.capitalize()}"), step, 4_000_000_000 if step == "separation" else 0, folder=place))
+            for step in VOICE_STEPS}
+
+
+def guarded(folder: Path, step: str, engine):
+    """DOSSIER/protege : l'étape passe d'abord par le vrai `VoiceStep.run` (pause, coupure, annulation), autour d'un processus
+    qui attend tant que `mode` contient « hold:étape ». Le moteur simulé ne fait ensuite que son résultat.
+    Sans cela une coupure serait relancée seule, comme pour un film : le vrai moteur voix, lui, ne relance pas."""
+    from animeforge.engines import voice
+
+    class Protected(getattr(voice, f"{step.capitalize()}Engine")):
+        needed = 0
+
+        def __init__(self):
+            self.model, self.comfy, self.tree, self.folder = f"essai-{step}", None, voice.Tree(f"essai-{step}"), folder / "moteur-voix"
+
+        def check(self):
+            pass  # pas de ComfyUI ici
+
+        def command(self, job, report):
+            return ["sh", "-c", 'while grep -q "hold:$3" "$1"; do sleep .1; done; echo \'{"status": "ok"}\' > "$2"', "sh", str(folder / "mode"), str(report), step]
+
+    simple = engine.run
+
+    def run(job):
+        if (folder / "protege").exists():
+            with open(folder / "calculs.jsonl", "a") as file:
+                file.write(json.dumps({"event": "start", "step": step}) + "\n")
+            Protected().run(job)
+        return simple(job)
+    engine.run = run
+    return engine
+
+
+def voice_accidents(folder: Path):
+    """Coupures du dépôt et du ménage des vidéos, et place libre annoncée."""
+    try:
+        from animeforge import voices
+    except ImportError:
+        return
+    write, complete, sweep, remove, free = os.write, voices.complete, voices.sweep, voices.remove_video, voices.disk_free
+
+    def half(file, data):
+        if len(data) > 100_000 and armed(folder, "morceau"):
+            write(file, data[:len(data) // 2])
+            die()
+        return write(file, data)
+
+    def finished(*args):
+        found = complete(*args)
+        armed(folder, "controle-fini") and die()
+        return found
+
+    def request(db, voice, scene, name, step, *more):
+        step == "analysis" and armed(folder, "controle") and die()
+        return ask(db, voice, scene, name, step, *more)
+
+    def clean(db, settings):
+        db.conn.execute("SELECT 1 FROM voice_clips WHERE analysed = 1 AND cleared = 0").fetchone() and armed(folder, "menage") and die()
+        return sweep(db, settings)
+
+    def erased(settings, clip):
+        remove(settings, clip)
+        clip["analysed"] and armed(folder, "menage-fini") and die()
+
+    def room(path):
+        with suppress(OSError, ValueError):
+            time.sleep(float((folder / "lent").read_text()))
+        try:
+            return int((folder / "libre").read_text())
+        except (OSError, ValueError):
+            return free(path)
+    ask = voices.voicejobs.request
+    os.write, voices.complete, voices.sweep, voices.remove_video, voices.disk_free = half, finished, clean, erased, room
+    voices.voicejobs.request = request
 
 
 def reclaimer(folder: Path):
@@ -802,6 +907,7 @@ def main():
     api.CLEANUP_EVERY = float(os.environ.get("ANIMEFORGE_E2E_CLEANUP", 60))
     die_at(folder)
     die_in_montage(folder)
+    voice_accidents(folder)
     if args.static:
         api.STATIC = args.static.resolve()
     if os.environ.get("ANIMEFORGE_E2E_OUVERT"):

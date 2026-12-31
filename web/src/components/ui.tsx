@@ -136,15 +136,16 @@ export function Confirm({ title, text, action, back = "Annuler", onConfirm, onCl
   </Dialog>;
 }
 
-export function NameDialog({ title, action, initial = "", onSave, onClose }: {
-  title: string; action: string; initial?: string; onSave: (name: string) => Promise<unknown>; onClose: () => void;
+/** `max` : un nom libre, de cette longueur au plus. Sans lui, 80 signes et pas de crochets. */
+export function NameDialog({ title, action, initial = "", max, onSave, onClose }: {
+  title: string; action: string; initial?: string; max?: number; onSave: (name: string) => Promise<unknown>; onClose: () => void;
 }) {
   const [name, setName] = useState(initial);
   const { attempt } = useStore();
   return <Dialog title={title} onClose={onClose}>
     <form onSubmit={async (e) => { e.preventDefault(); if (await attempt(() => onSave(name.trim()))) onClose(); }}>
       <label className="field">Nom
-        <input value={name} data-autofocus maxLength={80} pattern="[^\[\]]+" title="Sans crochets" required onChange={(e) => setName(e.target.value)} />
+        <input value={name} data-autofocus maxLength={max ?? 80} pattern={max ? undefined : "[^\\[\\]]+"} title={max ? undefined : "Sans crochets"} required onChange={(e) => setName(e.target.value)} />
       </label>
       <footer>
         <button type="button" className="button" onClick={onClose}>Annuler</button>

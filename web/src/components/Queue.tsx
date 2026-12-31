@@ -1,9 +1,9 @@
-/** File commune aux films et aux images : ordre, pause, annulation. Un utilisateur n'y voit que ses demandes. */
-import { ArrowDown, ArrowUp, Clapperboard, Clock, ImageIcon, LoaderCircle, Pause, Play, TriangleAlert, X } from "lucide-react";
+/** File commune aux films, aux images et aux voix : ordre, pause, annulation. Un utilisateur n'y voit que ses demandes. */
+import { ArrowDown, ArrowUp, AudioLines, Clapperboard, Clock, ImageIcon, LoaderCircle, Pause, Play, TriangleAlert, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { about, call, many, type Media, type QueueEntry } from "../api";
 import { entryName, heldBy, label, nameOf, stepOf, useFilmActions, useFilms } from "../films";
-import { go } from "../router";
+import { go, type Path } from "../router";
 import { useStore } from "../store";
 import { useCredits } from "./Credits";
 import { Confirm, cx, Dialog } from "./ui";
@@ -34,10 +34,13 @@ function useCancel() {
     const { items } = await call<{ items: Media[] }>("GET", "media?status=active&limit=200");
     for (const m of items.filter((m) => m.batch === batch)) await call("POST", `media/${m.id}/cancel`);
   });
-  return { ask: setCancelling, dialog: cancelling && <CancelDialog entry={{ kind: cancelling.kind, name: entryName(cancelling) }} onClose={() => setCancelling(undefined)} onConfirm={() => cancelling.film ? actions.cancel(cancelling.film) : cancelImages(cancelling.batch!)} /> };
+  return { ask: setCancelling, dialog: cancelling && <CancelDialog entry={{ kind: cancelling.kind, page: hasPage(cancelling), name: entryName(cancelling) }} onClose={() => setCancelling(undefined)} onConfirm={() => cancelling.voice ? attempt(() => call("POST", `voices/${cancelling.voice}/cancel`)) : cancelling.film ? actions.cancel(cancelling.film) : cancelImages(cancelling.batch!)} /> };
 }
-/** Le film d'une demande. La boîte de la file se ferme en y allant. */
-const FilmLink = ({ id, name }: { id: string; name: string }) => <a href={`/films/${id}`} onClick={(ev) => { if (ev.ctrlKey || ev.metaKey) return; ev.preventDefault(); document.querySelector<HTMLDialogElement>("dialog.dialog[open]")?.dispatchEvent(new Event("cancel", { cancelable: true })); go(`/films/${id}`); }}>{name}</a>;
+const ICONS = { film: Clapperboard, images: ImageIcon, voice: AudioLines };
+/** Une voix créée au terminal est dans la file, mais n'a pas de page : son identifiant n'a pas cette forme. */
+const hasPage = (e: QueueEntry) => /^v[0-9a-f]{12}$/.test(e.voice ?? "");
+/** Le film ou la voix d'une demande. La boîte de la file se ferme en y allant. */
+const FilmLink = ({ to, name }: { to: Path; name: string }) => <a href={to} onClick={(ev) => { if (ev.ctrlKey || ev.metaKey) return; ev.preventDefault(); document.querySelector<HTMLDialogElement>("dialog.dialog[open]")?.dispatchEvent(new Event("cancel", { cancelable: true })); go(to); }}>{name}</a>;
 
 /** `owners` : écrire aussi que les demandes de l'administrateur sont à lui, là où la file se lit compte par compte. */
 export const Queue = (props: { heading?: boolean; owners?: boolean }) => useStore().admin ? <WholeQueue {...props} /> : <MyQueue heading={props.heading} />;
@@ -54,12 +57,12 @@ function MyQueue({ heading = true }: { heading?: boolean }) {
     {!entries.length ? <p className="muted">Tes films validés et les images demandées dans Générer attendent ici leur tour.</p> : <>
       <ol>{entries.map((e) => {
         const film = films.find((f) => f.id === e.film), name = film ? nameOf(film) : entryName(e), before = e.ahead ?? 0;
-        const Icon = e.kind === "film" ? Clapperboard : ImageIcon;
+        const Icon = ICONS[e.kind];
         const place = e.running ? [film ? label(film).text : "En cours", film?.live && stepOf(film.live), e.estimate > 0 && `encore ${about(e.estimate)}`]
           : e.paused ? ["En pause"] : [before ? `${many(before, "demande")} devant toi` : "Ton tour arrive", before > 0 && !held && e.starts_in > 0 && `début dans ${about(e.starts_in)}`, e.estimate > 0 && `${about(e.estimate)} de calcul`];
         return <li key={e.id} data-entry={e.id} className={cx(e.running && "running", e.paused && "paused")}>
           <i className="queue-icon" aria-hidden>{e.running ? <LoaderCircle size={17} className="spin" /> : e.paused ? <Pause size={17} /> : <Icon size={17} />}</i>
-          <div>{film ? <FilmLink id={film.id} name={name} /> : <b>{e.kind === "images" ? `Images : ${name}` : name}</b>}<small>{place.filter(Boolean).join(" · ")}</small></div>
+          <div>{film ? <FilmLink to={`/films/${film.id}`} name={name} /> : <b>{e.kind === "images" ? `Images : ${name}` : name}</b>}<small>{place.filter(Boolean).join(" · ")}</small></div>
           <span className="queue-actions"><button type="button" className="icon-button" aria-label={`Annuler : ${name}`} title="Annuler" onClick={() => ask(e)}><X size={16} /></button></span></li>;
       })}</ol>
       <p className="queue-help">Un calcul à la fois, pour tous les comptes. Les temps sont des estimations.</p></>}
@@ -95,16 +98,16 @@ function WholeQueue({ heading = true, owners }: { heading?: boolean; owners?: bo
       {!queue.error && (entries.length > 0 || queue.paused) && <button type="button" className="button small" onClick={() => actions.queue(!queue.paused)}>
         {queue.paused ? <><Play size={14} aria-hidden />Reprendre la file</> : <><Pause size={14} aria-hidden />Mettre en pause</>}</button>}</header>
     <QueueNotice />
-    {!entries.length ? <p className="muted">Les films validés et les images demandées dans Générer attendent ici leur tour.</p> : <>
+    {!entries.length ? <p className="muted">Les films validés, les images demandées dans Générer et les voix attendent ici leur tour.</p> : <>
       <ol>{entries.map((e, i) => {
         const film = films.find((f) => f.id === e.film);
         const name = film ? nameOf(film) : entryName(e);
         const live = film?.live;
         const held = !e.paused && !queue.paused && heldBy(queue, i);
-        const Icon = e.kind === "film" ? Clapperboard : ImageIcon;
+        const Icon = ICONS[e.kind];
         return <li key={e.id} data-entry={e.id} className={cx(e.running && "running", e.paused && "paused")}>
           <i className="queue-icon" aria-hidden>{e.running ? <LoaderCircle size={17} className="spin" /> : e.paused ? <Pause size={17} /> : <Icon size={17} />}</i>
-          <div>{film ? <FilmLink id={film.id} name={name} /> : <b>{e.kind === "images" && e.mine !== false ? `Images : ${name}` : name}</b>}
+          <div>{film ? <FilmLink to={`/films/${film.id}`} name={name} /> : hasPage(e) ? <FilmLink to={`/voix/${e.voice}`} name={name} /> : <b>{e.kind === "images" && e.mine !== false ? `Images : ${name}` : name}</b>}
             <small>{[owners && (e.mine !== false ? `${e.owner ?? "Toi"} (toi)` : !e.owner && "Compte supprimé"), film ? label({ ...film, paused: e.paused }).text : e.running ? "En cours" : "En file", live && stepOf(live), e.estimate > 0 && about(e.estimate)].filter(Boolean).join(" · ")}</small>
             {held && <small className="queue-held">Commence quand l'étape en cours de « {entryName(held.entry)} » finit, dans {about(held.seconds)}</small>}</div>
           <span className="queue-actions">
@@ -119,9 +122,11 @@ function WholeQueue({ heading = true, owners }: { heading?: boolean; owners?: bo
   </section>;
 }
 
-export function CancelDialog({ entry, onConfirm, onClose }: { entry: { kind: "film" | "images"; name: string }; onConfirm: () => Promise<unknown>; onClose: () => void }) {
+export function CancelDialog({ entry, onConfirm, onClose }: { entry: { kind: QueueEntry["kind"]; name: string; page?: boolean }; onConfirm: () => Promise<unknown>; onClose: () => void }) {
   const { pays } = useCredits();
   const confirm = async () => { await onConfirm(); };
+  if (entry.kind === "voice") return <Confirm title={`Annuler les calculs de « ${entry.name.replace(/^Voix /, "")} » ?`} back="Revenir" action="Annuler les calculs" onClose={onClose} onConfirm={confirm}
+    text={`Le calcul en cours s'arrête tout de suite, et les clips qui ne sont pas finis passent en « Annulé ». Ce qui est fini est gardé.${entry.page ? " Tu pourras relancer chaque clip depuis la page de la voix, et tes réponses sur les passages restent enregistrées." : ""}`} />;
   return entry.kind === "film"
     ? <Confirm title="Annuler ce film ?" back="Revenir" action="Annuler le film" onClose={onClose} onConfirm={confirm} text={`Le calcul en cours s'arrête tout de suite. Ce qui est fini est gardé : tu pourras reprendre le film là où il en est${pays ? ", sans repayer. Annuler ne rend pas ses crédits" : ""}.`} />
     : <Confirm title="Annuler ces images ?" back="Revenir" action="Annuler les images" onClose={onClose} onConfirm={confirm} text={`Les images de cette demande qui ne sont pas finies sont retirées de la file.${pays ? " Leurs crédits te sont rendus, sauf pour celle qui se calcule déjà." : ""}`} />;

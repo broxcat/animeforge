@@ -25,7 +25,7 @@ def test_rien_ne_deborde(site, open_page, screen, width):
     path, options = SCREENS[screen]
     c.go(path, **options)
     c.page.wait_for_timeout(500)
-    assert c.page.evaluate("() => document.documentElement.scrollWidth - innerWidth") <= 0
+    assert c.page.evaluate("() => document.documentElement.scrollWidth - screen.width") <= 0
     assert c.page.evaluate(CLIPPED) == []
 
 
@@ -98,7 +98,7 @@ def test_connexion_ne_deborde_pas(site, open_page, width):
     for act in (None, lambda: c.page.get_by_role("button", name="Se connecter").click(), lambda: c.sign("faux mot de passe")):
         act and act()
         c.page.wait_for_timeout(500)
-        assert c.page.evaluate("() => document.documentElement.scrollWidth - innerWidth") <= 0
+        assert c.page.evaluate("() => document.documentElement.scrollWidth - screen.width") <= 0
         assert c.page.evaluate(CLIPPED) == []
         expect(c.page.locator("form button.primary")).to_be_in_viewport(ratio=1)
 
@@ -281,7 +281,7 @@ def test_cause_lisible_sur_telephone(site, open_page, way):
     assert text.evaluate(whole)
     expect(tile.get_by_role("button", name="Réessayer")).to_be_in_viewport()
     assert c.page.evaluate(CLIPPED) == []
-    assert c.page.evaluate("() => document.documentElement.scrollWidth - innerWidth") <= 0
+    assert c.page.evaluate("() => document.documentElement.scrollWidth - screen.width") <= 0
 
 
 # Couleur au survol : fond opaque et voile par-dessus ; rend (rouge, vert, bleu) et le contraste du texte.

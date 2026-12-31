@@ -40,7 +40,7 @@ class Eye:
     def look(self, name, focus=True):
         page = self.page
         page.wait_for_timeout(600)
-        if (over := page.evaluate("() => document.documentElement.scrollWidth - innerWidth")) > 0:
+        if (over := page.evaluate("() => document.documentElement.scrollWidth") - int(self.width)) > 0:  # innerWidth grandit avec la page sur téléphone
             self.bad.append(f"{name} : la page déborde de {over} px")
         self.bad += [f"{name} : bouton coupé, {x}" for x in ([] if page.locator("dialog[open]").count() else page.evaluate(CLIPPED))]  # une boîte défile
         self.bad += [f"{name} : contraste, {x}" for x in page.evaluate(FAINT)]

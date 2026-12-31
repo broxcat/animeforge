@@ -23,3 +23,4 @@
 - [Liste des fichiers à l'accord](accord-liste-fichiers.md) — la donner exacte avec ACCEPTÉ, puis ne plus y toucher
 - [Écrans des crédits, AF-38](preparation-ecrans-af38.md) — lot 3 refusé puis accepté ; une fuite volontaire peut être rouge sans fuir
 - [Administration, AF-39](preparation-admin-af39.md) — lots 1 et 2 acceptés ; faux échecs de mes essais, simuler la charge par SIGSTOP
+- [Page Voix, AF-43](controle-page-voix-af43.md) — accepté, vrai moteur compris ; débordement invisible à 390 px, `protege` pour la coupure thermique

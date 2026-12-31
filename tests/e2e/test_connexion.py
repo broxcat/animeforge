@@ -277,7 +277,7 @@ def test_commande_de_secours(alone, open_page, width):
     assert text in (Path(__file__).parents[2] / "docs/securite.md").read_text() and text.startswith("/home/forge/")
     line.click()
     assert c.page.evaluate("() => getSelection().toString()").strip() == text
-    assert c.page.evaluate("() => document.documentElement.scrollWidth - innerWidth") <= 0
+    assert c.page.evaluate("() => document.documentElement.scrollWidth - screen.width") <= 0
 
 
 def test_deconnexion_efface_les_brouillons(alone, open_page):

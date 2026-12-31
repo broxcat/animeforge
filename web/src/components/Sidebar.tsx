@@ -1,4 +1,4 @@
-import { Bell, CircleCheck, Clapperboard, Eye, ListOrdered, CircleUserRound, Cpu, Ellipsis, Folder, House, LogOut, UserRound, Settings, ShieldUser, TriangleAlert, WandSparkles, Workflow } from "lucide-react";
+import { AudioLines, Bell, CircleCheck, Clapperboard, Eye, ListOrdered, CircleUserRound, Cpu, Ellipsis, Folder, House, LogOut, UserRound, Settings, ShieldUser, TriangleAlert, WandSparkles, Workflow } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { go as size, many, seconds, takeThumb, thumbUrl, titleOf, type Media } from "../api";
 import { go, usePath, type Path } from "../router";
@@ -8,11 +8,13 @@ import { Balance } from "./Credits";
 import { label as filmLabel, nameOf, useFilms } from "../films";
 import { useBelow, useMedia, useSaved, useStore } from "../store";
 import { QueueDialog } from "./Queue";
-import { cx, Dialog, Menu, Popover, Segmented, Soon } from "./ui";
+import { pending, useUploads } from "../uploads";
+import { Confirm, cx, Dialog, Menu, Popover, Segmented, Soon } from "./ui";
 
 const PAGES: { path: Path; label: string; icon: typeof House }[] = [
   { path: "/", label: "Accueil", icon: House }, { path: "/generer", label: "Générer", icon: WandSparkles },
   { path: "/films", label: "Films", icon: Clapperboard },
+  { path: "/voix", label: "Voix", icon: AudioLines },
   { path: "/canvas", label: "Canvas", icon: Workflow }, { path: "/ressources", label: "Ressources", icon: Folder },
 ];
 /** Un utilisateur qui peut créer a les mêmes, sans Canvas. Avant : ce qui marche, puis ce qui arrive. */
@@ -23,7 +25,9 @@ export function Sidebar() {
   const path = usePath();
   const { admin, canRender, signOut, certificate, cleanup } = useStore();
   const [settings, setSettings] = useState(false);
-  const phone = useBelow(760); // Canvas, « À venir », laisse sa place sur téléphone : il est dans le menu
+  const [leaving, setLeaving] = useState(false); // se déconnecter pendant un envoi
+  const sending = useUploads().filter(pending).length;
+  const phone = useBelow(760); // cinq entrées ne tiennent pas sur téléphone : Voix et Canvas sont dans le menu
   useEffect(() => { // « Voir », depuis l'alerte du nettoyage
     const open = () => setSettings(true);
     events.addEventListener("settings", open);
@@ -32,22 +36,25 @@ export function Sidebar() {
   const home = canRender ? "/" : "/ressources", menu = canRender ? "Compte, réglages et déconnexion" : "Réglages et déconnexion";
   return <nav className="sidebar" aria-label="Navigation">
     <a href={home} className="logo" aria-label="AnimeForge, accueil" onClick={(e) => { e.preventDefault(); go(home); }}><img src="/logo.svg" alt="" width={30} height={30} /></a>
-    <div className="nav">{(canRender ? PAGES : USER_PAGES).filter((p) => p.path !== "/canvas" || admin && !phone).map((p) => <a key={p.path} href={p.path} className="nav-item" aria-current={path === p.path || p.path === "/films" && path.startsWith("/films/") ? "page" : undefined}
+    <div className="nav">{(canRender ? PAGES : USER_PAGES).filter((p) => p.path !== "/canvas" && p.path !== "/voix" || admin && !phone).map((p) => <a key={p.path} href={p.path} className="nav-item" aria-current={path === p.path || (p.path === "/films" || p.path === "/voix") && path.startsWith(`${p.path}/`) ? "page" : undefined}
       onClick={(e) => { if (e.ctrlKey || e.metaKey) return; e.preventDefault(); go(p.path); }}>
       <p.icon size={21} strokeWidth={1.8} aria-hidden /><span>{p.label}</span></a>)}
       {!canRender && USER_SOON.map((p) => <div key={p.label} className="nav-item off"><p.icon size={21} strokeWidth={1.8} aria-hidden /><span>{p.label}</span><Soon text="Bientôt" /></div>)}</div>
     <div className="nav-bottom">
       {canRender && <><Notifications />{admin ? <GpuState /> : <Balance />}</>}
-      <Popover side="right" className={cx("nav-icon", (canRender && path === "/compte" || path === "/administration") && "current")} label={certificate?.error ? `${menu}. Certificat à vérifier` : menu} width="sm"
+      <Popover side="right" className={cx("nav-icon", (canRender && path === "/compte" || path === "/administration" || phone && path.startsWith("/voix")) && "current")} label={certificate?.error ? `${menu}. Certificat à vérifier` : menu} width="sm"
         button={<><Ellipsis size={20} aria-hidden />{certificate?.error && <i className="dot" />}</>}>
         {(close) => <Menu label={menu} close={close} items={[
+          admin && phone && { id: "voices", label: "Voix", icon: AudioLines, run: () => go("/voix") },
           canRender && { id: "account", label: "Compte", icon: CircleUserRound, run: () => go("/compte") },
           admin && { id: "admin", label: "Administration", icon: ShieldUser, note: certificate?.error ? "Certificat à vérifier" : undefined, run: () => go("/administration") },
           { id: "settings", label: "Réglages", icon: Settings, note: cleanup?.suspended ? "Nettoyage arrêté par prudence" : undefined, run: () => setSettings(true) },
           admin && phone && { id: "canvas", label: "Canvas", icon: Workflow, note: "À venir", run: () => go("/canvas") },
-          { id: "out", label: "Se déconnecter", icon: LogOut, run: signOut }]} />}
+          { id: "out", label: "Se déconnecter", icon: LogOut, run: () => sending ? setLeaving(true) : signOut() }]} />}
       </Popover>
     </div>
+    {leaving && <Confirm title="Se déconnecter pendant un envoi ?" action="Arrêter et se déconnecter" back="Rester" onClose={() => setLeaving(false)} onConfirm={signOut}
+      text={`${sending > 1 ? `${sending} vidéos ne sont pas encore entièrement envoyées` : "Une vidéo n'est pas encore entièrement envoyée"}. Ce qui est déjà reçu reste sur le serveur : au retour, choisis à nouveau ${sending > 1 ? "les mêmes fichiers" : "le même fichier"} pour continuer.`} />}
     {settings && <SettingsDialog onClose={() => setSettings(false)} />}
   </nav>;
 }
@@ -104,7 +111,7 @@ function GpuState() {
   const model = studio.models.find((m) => m.available)!;
   const { queue, films } = useFilms();
   const [showing, setShowing] = useState(false);
-  const film = films.find((f) => f.state === "running");
+  const film = films.find((f) => f.state === "running"), voice = queue.entries.find((e) => e.kind === "voice" && e.running);
   return <><Popover side="right" className={cx("gpu", gpu.working && "busy")}
     label={`Carte graphique : ${label}${gpu.used === null ? "" : `, ${size(gpu.used)} utilisés`}`}
     button={<><svg viewBox="0 0 36 36" aria-hidden><circle cx="18" cy="18" r="15.5" /><circle cx="18" cy="18" r="15.5" pathLength={100} strokeDasharray={`${part * 100} 100`} /></svg>
@@ -113,7 +120,7 @@ function GpuState() {
       {gpu.used === null ? <p className="muted">La carte ne répond pas. Redémarre le container.</p> : <>
         <div className="progress"><i style={{ width: `${part * 100}%` }} /></div>
         <p><b>{size(gpu.used)}</b> utilisés sur {size(gpu.total!)}</p>
-        <p className="muted">{gpu.working ? film ? `Film « ${nameOf(film)} » : ${filmLabel(film).text}.` : "Une création est en cours." : gpu.external ? "Un rendu lancé dans le terminal utilise la carte."
+        <p className="muted">{gpu.working ? voice ? `${voice.name} : calcul en cours.` : film ? `Film « ${nameOf(film)} » : ${filmLabel(film).text}.` : "Une création est en cours." : gpu.external ? "Un rendu lancé dans le terminal utilise la carte."
           : gpu.short ? "Un autre programme occupe la carte. La file attend et réessaie seule. Pour aller plus vite, éteins le container Ollama."
           : gpu.loaded ? `${model.name} est prêt. Il est déchargé après 5 minutes sans demande.` : `Aucun modèle chargé. La prochaine création prendra environ ${seconds(model.load_seconds ?? 0)} de plus.`}</p></>}
       <h3>File d'attente</h3>

@@ -1,6 +1,6 @@
 """Passage de la base à l'isolement (AF-37), sur une COPIE de la vraie : rien de perdu, coupures, démarrages simultanés, retour.
 
-La copie du 29/12/2026 (ANIMEFORGE_E2E_VRAIE pour une autre) est lue seulement ; les fichiers de /srv/projects aussi."""
+Sautés sauf si ANIMEFORGE_E2E_VRAIE nomme une copie de la base, lue seulement ; les fichiers de /srv/projects aussi."""
 
 import hashlib
 import io
@@ -22,7 +22,8 @@ from instance import PASSWORD, ROOT, USER, Instance
 from monde import belongings
 from test_comptes import before, command, dump  # noqa: F401 (before : base d'accès d'avant AF-36)
 
-REAL = Path(os.environ.get("ANIMEFORGE_E2E_VRAIE", "/home/forge/sauvegardes/af37-20261229-085536"))
+REAL = Path(os.environ.get("ANIMEFORGE_E2E_VRAIE", "/nonexistent"))
+pytestmark = pytest.mark.skipif("ANIMEFORGE_E2E_VRAIE" not in os.environ, reason="copie une vraie base : seulement si le chef en nomme une dans ANIMEFORGE_E2E_VRAIE")
 FILES = Path("/srv/projects")
 PREVIOUS = "ba3f4f8"  # dernier commit avant l'isolement
 TRUTH = {"projects": 5, "media": 127, "takes": 62, "films": 2, "characters": 0}  # constaté le 29/12/2026

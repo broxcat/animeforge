@@ -11,7 +11,7 @@ WIDTHS = ["1440", "1024", "390"]
 
 
 def flat(page):
-    assert page.evaluate("() => document.documentElement.scrollWidth - innerWidth") <= 0, "la page déborde en largeur"
+    assert page.evaluate("() => document.documentElement.scrollWidth - screen.width") <= 0, "la page déborde en largeur"
 
 
 def button(page, name):

@@ -35,6 +35,12 @@ FILLED = {t: {"account", "by"} for t in ACTION.values()} | {t: {"account", "by",
     | {t: {"account", "by", "balance"} for t in ("credits_unlimited", "credits_limited")} | {"price_changed": {"by", "item", "value"}, "base_changed": {"by", "value"}} \
     | {t: {"account", "amount", "balance", "item"} for t in ("debit", "refund")}
 
+VOICES = {("GET", ""), ("POST", ""), ("GET", "/{}"), ("PATCH", "/{}"), ("DELETE", "/{}"), ("POST", "/{}/cancel"), ("GET", "/{}/statistics"),
+          ("GET", "/{}/passages"), ("PATCH", "/{}/passages/{}"), ("GET", "/{}/passages/{}/audio"),
+          ("POST", "/{}/clips"), ("DELETE", "/{}/clips/{}"), ("PUT", "/{}/clips/{}/chunk"), ("GET", "/{}/clips/{}/audio"),
+          *(("POST", "/{}/clips/{}/" + verb) for verb in ("complete", "answer", "retry", "redo"))}
+FOR_ADMIN |= {(method, "/api/voices" + path) for method, path in VOICES}  # AF-43
+
 
 # --- qui entre
 
