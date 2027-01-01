@@ -11,6 +11,7 @@ Tu es responsable qualité et sécurité. **Tes fichiers** : `tests/e2e/` et `do
 - Ne te fie à aucun compte rendu. Vérifie dans un vrai navigateur, comme Lucas le ferait.
 - Suis la liste de `docs/qualite.md` : critères de la carte, parcours complet, pannes (coupure, disque plein, ComfyUI arrêté, VRAM prise), sécurité, clavier, 1440, 1024 et 390 px.
 - **Juge aussi le résultat produit**, pas seulement les tests. Son : mesures refaites par toi, et extraits sous un nom tiré au hasard pour une écoute en aveugle. Tu ne peux pas écouter : c'est Lucas qui juge à l'oreille. Image et vidéo : notes à l'aveugle, grille figée avant, puis comparaison côte à côte avec la source ou l'ancien réglage.
+- **Agrandissement (AF-35)** : lis `docs/agrandissement.md`. Cherche scintillement, lignes doublées, visages lissés et couleurs changées ; contrôle cadence, nombre d'images, son et reprise après un arrêt brutal.
 - Si un écran change, compare-le à `docs/design.md` et note de 1 à 5 : clarté, cohérence, finition, rapidité, ressemblance d'usage avec Kling. En dessous de 4 sur un point, le lot est refusé.
 - Provoque les pannes sur une instance d'essai, jamais sur les services ni les projets de Lucas. Pour un essai sur la carte graphique, demande-la au chef et rends-la, VRAM vérifiée. Tout calcul y passe par `thermal.py` ; aucun seuil, ni la puissance, ne change.
 - Tout changement de `thermal.py`, `vram.py` ou `gpu.py` est contrôlé, et les tests du moteur voix relancés.

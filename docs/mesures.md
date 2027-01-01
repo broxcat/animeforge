@@ -16,7 +16,8 @@ Tout ce qui a été mesuré sur la carte, avec les commandes et les preuves. Ré
 - **Chaleur** : point chaud à 107 °C au plus pendant les 20 plans du banc, sans pause ni coupure.
 - **Qualité** : des défauts restent à chaque étape. Ils sont décrits dans chaque section.
 - **Voix** : séparation et découpage passent par la file, sur un extrait fabriqué ([AF-42](#séparation-et-découpage-des-voix-af-42-30122026)), jusqu'à 45 min ([AF-43](#clips-longs-références-et-calibrage-des-voix-af-43-31122026)) ; entraînement et conversion éprouvés seuls ([AF-28](#composants-de-la-page-voix-af-28-29122026)).
-- **Jamais mesurés** : synthèse vocale, bruitages, agrandissement d'une vidéo, et interpolation. Musique : un seul essai, son non jugé.
+- **Agrandissement d'une vidéo** : un film AnimeForge passe en 1080p à environ 100 images/s avec animevideov3 ([AF-35](#agrandissement-avec-real-esrgan-af-35-01012027)).
+- **Jamais mesurés** : synthèse vocale, bruitages et interpolation. Musique : un seul essai, son non jugé.
 
 Conditions communes, sauf mention contraire : RX 7900 XTX, ComfyUI v0.50.0, PyTorch 2.14.1 pour ROCm 7.2, llama.cpp b13708. Limite de puissance de la carte : 303 W, sauf dans les sections qui disent 272 W. Les chemins sous `/srv/projects` désignent les preuves gardées sur la machine, hors du dépôt.
 
@@ -43,6 +44,7 @@ Conditions communes, sauf mention contraire : RX 7900 XTX, ComfyUI v0.50.0, PyTo
 - [Moteur voix sous ROCm (AF-42, 30/12/2026)](#moteur-voix-sous-rocm-af-42-30122026)
 - [Séparation et découpage des voix (AF-42, 30/12/2026)](#séparation-et-découpage-des-voix-af-42-30122026)
 - [Clips longs, références et calibrage des voix (AF-43, 31/12/2026)](#clips-longs-références-et-calibrage-des-voix-af-43-31122026)
+- [Agrandissement avec Real-ESRGAN (AF-35, 01/01/2027)](#agrandissement-avec-real-esrgan-af-35-01012027)
 
 ## llama-server avec Vulkan (AF-04, 25/12/2026)
 
@@ -1013,3 +1015,80 @@ Deux clips de la même scène, stéréo puis 5.1, trois personnes, par les vrais
 | 1,5 s | 800 ms | 0 % | 13 | 16 % | 10 |
 
 Sur cet extrait, allonger le silence réunit deux personnes dans un même passage, alors que baisser la durée minimale perd moins de parole. **Aucun seuil n'a été changé** : à refaire sur un vrai extrait, à l'écoute. Arrêté pendant la séparation, ou avec une piste inexistante, l'outil n'a rien laissé derrière lui. Tué net (`SIGKILL`), il laisserait son dossier.
+
+## Agrandissement avec Real-ESRGAN (AF-35, 01/01/2027)
+
+Carte à 272 W, PyTorch ROCm en demi-précision, `spandrel` 0.4.2. Mesures de video ; qualite en a refait 12, toutes à 5 % près. Preuves : `/srv/projects/af35-essai/rapports`, et `qualite/` pour le contrôle.
+
+Sources : 10 s d'un film AnimeForge (832x480, 160 images, 16 images/s) pour l'anime ; un film en 3D (720x358, 240 images) pour les images réelles, **qui n'est pas une vraie prise de vues** ; un épisode 1080p fabriqué.
+
+### Vitesse, mémoire et chaleur
+
+Images/s de toute la chaîne : lecture, modèle, réduction, encodage x264 medium CRF 16. Démarrage non compté.
+
+| Modèle | Petite source : 1080p / 1440p / 4K | Source 1080p : 1440p / 4K | VRAM de la carte, petite source / 1080p | Point chaud, petite source |
+|---|---|---|---|---|
+| animevideov3 | 98 / 60 / 37 | 17,6 / 15,4 | 1,1 / 1,6 Go | 89 °C |
+| v2-xsx2 | 108 / 65 / 41 | 18,8 / 16,4 | 1,0 / 1,4 Go | 89 °C |
+| v2-xsx4 | 100 / 75 / 39 | 17,0 / 15,7 | 1,1 / 1,6 Go | 91 °C |
+| x4plus-anime | 10,1 / 10,0 / 9,7 | 1,8 / 1,8 | 3,1 / 13,4 Go | 91 °C |
+| general, débruitage 0,5 | 87 / 77 / 36 | environ 10 / 9,3 | 1,0 / 1,6 Go | 93 °C |
+| x2plus | 18,5 / 18,4 / 17,6 | 2,6 / 2,6 | 2,2 / 3,9 Go | 98 °C |
+| x4plus | 5,2 / 5,2 / 5,1 | 0,60 / 0,60 | 6,8 / 14,4 Go | 96 °C |
+
+- **Source 1080p** : 24 images seulement pour les trois modèles lourds, 240 pour les autres.
+- **Chaleur** : 102 °C au plus (x2plus, source 1080p), aucune pause. Sur 5 min, animevideov3 et x4plus restent à 88 °C au plus.
+- **Demi-précision suffisante** : aucune image noire ; moins de 0,08 niveau d'écart moyen avec la précision complète, sur 4 images.
+- **Première image lente** : ROCm cherche un réglage à chaque nouvelle taille d'image, puis le garde dans `~/.config/miopen` et `~/.cache/miopen`. 84 s pour x4plus-anime en 832x480, 798 s en 1080p. `MIOPEN_FIND_MODE=FAST` : moins d'une seconde, mais un calcul 12 à 26 % plus lent.
+- **Tuiles** : aucun raccord visible sur les 6 réglages regardés ; près du raccord, le même écart que sur toute l'image.
+
+### Estimations
+
+Calculées, jamais mesurées sur un film entier. Prévoir au moins 25 % de marge. Épisode et film à 24000/1001.
+
+| Modèle | 20 s AnimeForge, 1080p / 4K | 24 min, 832x480 vers 1080p / 4K | 24 min, 1080p vers 4K | 2 h, 1080p vers 4K |
+|---|---|---|---|---|
+| animevideov3 | 8 / 14 s | 6 / 16 min | 37 min | 3,1 h |
+| v2-xsx2 | 8 / 13 s | 5 / 14 min | 35 min | 2,9 h |
+| v2-xsx4 | 8 / 13 s | 6 / 15 min | 37 min | 3,1 h |
+| x4plus-anime | 37 / 38 s | 57 / 59 min | 5,4 h | 26,8 h |
+| general 0,5 | 11 / 19 s | 10 / 25 min | 62 min | 5,1 h |
+| x2plus | 32 / 33 s | 48 / 51 min | 3,8 h | 18,8 h |
+| x4plus | environ 2 min | 2,9 h | 16,1 h | 80,3 h |
+
+Poids avec animevideov3, extrapolé de 10 s : 24 min font environ 1,0 Go en 1080p, 1,7 Go en 1440p et 3,9 Go en 4K.
+
+### Rendu des modèles d'anime, en 1080p
+
+Suites de 6 à 9 images regardées côte à côte ; **la lecture en mouvement reste à juger**.
+
+| Modèle | Blocs immobiles variant de plus d'un niveau | Vu |
+|---|---|---|
+| animevideov3 | 0,48 % | le plus stable et le plus fidèle |
+| v2-xsx4 | 0,63 % | peau plus jaune, halo clair |
+| x4plus-anime | 0,75 % | trait très net, peau plus rose, détails redessinés |
+| v2-xsx2 | 0,82 % | contraste forcé, halos |
+
+Les quatre perdent la couleur de l'iris sur un petit visage. Les gros plans sont bons.
+
+### ncnn et encodage
+
+- **ncnn**, images PNG comprises, contre le modèle seul sous ROCm : 15,6 contre 118 images/s (animevideov3), 2,6 contre 10,6 (x4plus-anime), 0,93 contre 3,3 (x4plus).
+
+| Encodage | 1080p / 1440p / 4K, images/s | Poids de 10 s en 4K | Lu par Chromium |
+|---|---|---|---|
+| x264 medium CRF 16, processeur | 122 / 69 / 30 | 18,2 Mo | oui |
+| x264 veryfast CRF 16, processeur | 284 / 164 / 75 | 16,7 Mo | oui |
+| x265 medium CRF 20, processeur | 46 / 30 / 14 | 5,4 Mo | non |
+| AV1 preset 8 CRF 24, processeur | 44 / 30 / 19 | 3,9 Mo | oui |
+| H.264 QP 18, carte | 288 / 208 / 98 | 8,4 Mo | oui |
+| HEVC QP 20, carte | 390 / 271 / 146 | 8,1 Mo | non |
+| AV1 qualité 60, carte | 512 / 368 / 178 | 4,9 Mo | oui, avec bande noire |
+
+HEVC et AV1 sur la carte ajoutent une bande, même en 1920x1080 exact : 1088 et 1082 lignes décodées. Seul H.264 est juste dans toutes les tailles.
+
+### Le site échoue si la carte est prise
+
+Pendant une mesure, une image demandée sur le site a échoué avec « Un rendu est déjà en cours sur cette machine », puis a réussi une fois relancée. Le site n'attend pas le verrou (`studio.py`, `_use`) : à corriger avant d'y mettre l'agrandissement.
+
+**Non mesurés** : une vraie prise de vues, une vidéo longue entière, la chaîne complète avec H.264 sur la carte, un autre navigateur, un vrai téléphone.

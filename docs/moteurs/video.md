@@ -1,6 +1,6 @@
 # Images et vidéos : ce qu'on sait
 
-À lire par l'agent `video` au départ. Il propose ses ajouts à la fin, avec leur source ; le chef les inscrit. Rien sans source : sinon, « non mesuré ». État au 31/12/2026. Détail : [mesures](../mesures.md). Versions, modèles et licences : [moteurs](../moteurs.md).
+À lire par l'agent `video` au départ. Il propose ses ajouts à la fin, avec leur source ; le chef les inscrit. Rien sans source : sinon, « non mesuré ». État au 01/01/2027. Agrandissement d'une vidéo : lire aussi [agrandissement](../agrandissement.md). Détail : [mesures](../mesures.md). Versions, modèles et licences : [moteurs](../moteurs.md).
 
 ## Faits mesurés
 
@@ -46,6 +46,19 @@
 - **Défauts d'AniSora** : texte parasite sur 3 vidéos sur 20, objets inventés, mains floues dans l'action, yeux déformés sur une seule image. (AF-08)
 - **Le code accepte des images trouées** ou au mauvais chignon : toujours regarder. (AF-15)
 
+**Agrandissement (AF-35, 01/01/2027 ; preuves dans `/srv/projects/af35-essai`)**
+- **Marge de tuiles** : 10 laisse une couture, jusqu'à 33 niveaux. Retenu : 32 pour les modèles légers, 64 pour x4plus-anime, 96 pour x4plus, 128 pour x2plus ; 1,1 niveau d'écart au plus.
+- **Couleurs** : les modèles éclaircissent un peu, 0 à 4 niveaux sur 3 images d'un film ; ncnn fait pareil. Ne pas juger sur des aplats gris, où l'écart monte à 19.
+- **Débruitage de general** : 0,5 par défaut dans le code officiel, pas 1.
+- **Indice de scintillement** : moyenne aveugle à un clignotement local, non comparable d'une résolution à l'autre. Regarder la vidéo.
+- **Extrait tiré d'un .mkv** : enlever les chapitres, remettre la cadence en fraction exacte, `-fps_mode passthrough` si elle varie.
+- **Les 8 modèles tournent sous ROCm** en demi-précision, sans image noire. animevideov3 : 98 images/s de 832x480 vers 1080p, mais 15 de 1080p vers 4K. C'est la taille d'entrée qui coûte.
+- **Première image lente à chaque nouvelle taille** (MIOpen) : jusqu'à 798 s, puis gardé. Prévoir un message, ou `MIOPEN_FIND_MODE=FAST`, 12 à 26 % plus lent ensuite.
+- **Encodage VAAPI** : HEVC et AV1 ajoutent une bande noire, même en 1920x1080 ; H.264 est juste. Contrôler la taille de l'image décodée, pas celle annoncée. AV1 se règle par `-global_quality`, `-qp` est ignoré sans erreur.
+- **ncnn** : 3 à 8 fois plus lent que ROCm ; les 3 modèles communs marchent sous ROCm, pas besoin de secours.
+- **Une mesure qui tient le verrou fait échouer une image demandée sur le site** : calculs courts, et site inactif.
+- **SSIM ou PSNR contre du brut** : même base de temps (`settb`), et un témoin sans perte d'abord.
+
 **Machine**
 - **ComfyUI rend son résultat gardé** pour une demande identique : une mesure sur la même graine ne prouve rien. (mémoire de video)
 - **Cache de fichiers plein** : AniSora se charge à 50 Mo/s ; le vider avant. Bon aussi pour Qwen4, mauvais pour Anima, qui perd 11 s. (AF-07, AF-10)
@@ -59,7 +72,7 @@
 
 ## Non mesuré
 
-- **Agrandissement d'une vidéo** : ni SeedVR2, ni Real-ESRGAN, qui n'est pas installé. Vitesse, VRAM, chaleur, scintillement : inconnus. Images réelles (films, séries) : modèle à proposer (carte AF-35, 01/01/2027).
+- **Agrandissement d'une vidéo** : SeedVR2 ; Real-ESRGAN sur de vraies prises de vues, sur une vidéo longue entière, et jugé en mouvement. (AF-35)
 - 2K et 4K. RIFE v4.26 : téléchargé, jamais exécuté (AF-13).
 - Une longue série de vidéos à 272 W ; une vraie coupure à 109 °C.
 - Contrôle des images par Qwen4 : module téléchargé, jamais exécuté (AF-12).

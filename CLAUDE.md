@@ -24,6 +24,7 @@ https://trello.com/b/vvrYqm4N/animeforge : Backlog, Ready, In Progress, In Revie
 - LLM : Qwen4-35B-A3B IQ4_XS, llama.cpp (Vulkan). Images : Anima. Retouche : Qwen-Image-Edit-2511.
 - Vidéo : AniSora V3.2, 8 étapes, 832x480, 5 s au plus par plan. Shift 5, score de mouvement 3, descriptions longues au canevas fixe (`describe`).
 - Voix : Qwen3-TTS. Musique : ACE-Step 1.5. Bruitages : MMAudio. Finition : SeedVR2, RIFE.
+- Agrandissement d'une vidéo (AF-35) : Real-ESRGAN seulement, même cadence, sans RIFE. Contexte et règles : `docs/agrandissement.md`.
 - Moteur voix (AF-42) : ML-Anime-Voice, copié dans `moteur-voix/`, piloté par la page Voix (AF-43), composant isolé avec ses propres environnements Python. Ne jamais mêler ses paquets à ceux d'AnimeForge ou de ComfyUI. Sous ROCm, `02_setup.py` se lance avec `--torch-from` : sans lui, uv retélécharge torch.
 - Changer un choix demande une mesure et une proposition.
 
@@ -65,7 +66,7 @@ https://trello.com/b/vvrYqm4N/animeforge : Backlog, Ready, In Progress, In Revie
 | backend | le reste de `src/animeforge/` et de `tests/`, `scripts/install-web.sh`, `pyproject.toml`, `docs/api.md`, `docs/securite.md`, `docs/sauvegarde.md`, `docs/depannage.md` |
 | designer | `web/`, `docs/design.md`, `docs/utilisation.md`, `docs/captures/` ; appelé seulement si un écran change |
 | qualite | `tests/e2e/`, `docs/qualite.md` |
-| chef | `CLAUDE.md`, `README.md`, `CHANGELOG.md`, `docs/architecture.md`, `docs/installation.md`, `docs/moteurs.md`, `docs/moteurs/`, `docs/mesures.md`, `.gitignore`, `.claude/` (chaque agent écrit sa propre mémoire). Les agents proposent le texte des mesures, le chef l'inscrit |
+| chef | `CLAUDE.md`, `README.md`, `CHANGELOG.md`, `docs/architecture.md`, `docs/agrandissement.md`, `docs/installation.md`, `docs/moteurs.md`, `docs/moteurs/`, `docs/mesures.md`, `.gitignore`, `.claude/` (chaque agent écrit sa propre mémoire). Les agents proposent le texte des mesures, le chef l'inscrit |
 
 - **Tests du moteur voix** : `test_voix_engine.py`, `test_voice_engine.py`, `test_voice_steps.py` (et `voice_steps_worker.py`), `test_voice_take.py`, `test_voice_take_real.py`, `test_fake_voice.py`, `test_calibrate_voice.py`, `test_voice_queue.py`. Relancés à tout changement de `engines/base.py`, `vram.py`, `gpu.py` ou `thermal.py`, et de `montage.py` quand le son est concerné. video annonce ce changement à voix s'il participe.
 - **Fichiers partagés** : la file (`filmqueue.py`, `studio.py`, `voicejobs.py`, `voices.py`) est à backend. Qwen4 et `llama.py` sont à video ; le schéma du storyboard et sa validation (`storyboard.py`) à backend. Si le propriétaire ne participe pas, le chef prête le fichier à un seul agent, l'annonce, et le reprend à la fin.

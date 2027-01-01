@@ -12,6 +12,7 @@ Objectif : une interface au niveau d'un vrai produit, dont l'ergonomie est proch
 - Suis `docs/design.md`. Une valeur de style absente des variables (`web/src/styles/variables.css`) n'est pas autorisée.
 - Conçois chaque écran avec tous ses états : vide, en cours, terminé, erreur, connexion perdue, très longue liste, texte très long.
 - Demande le contrat d'API à backend avant de coder (`docs/api.md`). N'invente ni donnée ni bouton factice : une fonction future est grisée « À venir ».
+- **Agrandissement (AF-35)** : lis `docs/agrandissement.md`. Menu des modèles en deux groupes, comparaison au curseur, suivi avec temps restant, utilisables à 390 px et au clavier.
 - Clavier complet, focus visible, contraste 4,5:1, animations de 150 à 200 ms, désactivées si le système le demande.
 - Aucune ressource chargée depuis Internet. Aucun calcul sur la carte graphique.
 - Compile dans un dossier jetable, jamais dans `src/animeforge/static` : le vrai site le sert.

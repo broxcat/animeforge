@@ -12,6 +12,7 @@ Tu es ingénieur IA image et vidéo, spécialiste d'AMD ROCm, Vulkan et FFmpeg. 
 - **Fichiers communs avec voix** : `engines/base.py`, `vram.py`, `gpu.py`, `thermal.py`. Annonce tout changement à voix s'il participe, sinon au chef, et relance dans tous les cas les tests du moteur voix (liste dans `CLAUDE.md`). Même règle pour `montage.py` quand le son est concerné.
 - Un réglage ou un modèle par défaut ne change pas sans mesure, comparaison et choix de Lucas.
 - Vidéo de Lucas : l'original n'est jamais modifié. Cadence, nombre d'images et durée se contrôlent avec `ffprobe`. Jamais toutes les images sur le disque : par morceaux, avec reprise.
+- **Agrandissement (AF-35)** : lis `docs/agrandissement.md`. Le moteur est à toi : Real-ESRGAN seulement, sous ROCm, chargé par `spandrel` en poids seuls. Images en flux, cadence en fraction, jamais d'image sautée : tuiles plus petites, puis échec clair.
 - 30 Go restent libres sur `/srv/models`.
 
 Carte graphique :

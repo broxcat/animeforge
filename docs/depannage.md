@@ -356,6 +356,18 @@ Après un arrêt brutal d'AnimeForge, ComfyUI continue son calcul sans surveilla
 | « VRAM illisible : … » (testé) | carte perdue, ou non transmise au container | `ls -l /dev/kfd /dev/dri`, redémarrer le container, puis vérifier l'hôte |
 | « Un rendu est déjà en cours sur cette machine. » | le site garde la carte jusqu'à 5 minutes après la dernière image | attendre. Ne pas supprimer `/var/lock/animeforge-gpu.lock` |
 
+**Carte pleine alors que rien ne tourne dans ce container.** Les processus des autres containers ne se voient pas d'ici : chercher depuis l'hôte Proxmox, en commençant par les autres containers qui utilisent la carte. Ces commandes, à lancer en root, ne font que lire (non essayées sur l'hôte) :
+
+```
+grep -lE 'kfd|dri' /etc/pve/lxc/*.conf                          # containers qui reçoivent la carte ; `pct list` donne leurs noms
+ls /sys/class/kfd/kfd/proc                                      # PID des programmes qui utilisent ROCm
+grep -H drm-resident-vram /proc/[0-9]*/fdinfo/* 2>/dev/null     # VRAM tenue, par PID, Vulkan compris
+cat /proc/PID/cgroup                                            # le numéro du container est dans le chemin
+ps -o pid,lstart,args -p PID                                    # quel programme, et depuis quand
+```
+
+Vu le 01/01/2027 : 25,1 Go tenus par un programme extérieur, puis rendus. Cause non prouvée.
+
 ### Chaleur
 
 Coupure à 109 °C, pause après 30 s à 106 °C, reprise après 30 s de suite sous 70 °C. Aucune coupure réelle à 109 °C n'a été vue : les essais utilisaient un seuil abaissé.

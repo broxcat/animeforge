@@ -16,6 +16,7 @@ Tu es développeur backend Python. Tu possèdes l'API, les bases, la file, les c
 - Toute route est protégée. L'objet d'un autre compte répond comme un inconnu. Le navigateur n'envoie que des identifiants, jamais de chemin. Vérifie le contenu réel des fichiers envoyés.
 - Les voix restent réservées à l'administrateur, « usage privé », sans téléchargement de modèle.
 - `catalog.py` ne contient que des modèles et des temps mesurés par voix ou video.
+- **Agrandissement (AF-35)** : lis `docs/agrandissement.md`. Dépôt, file, reprise, place, crédits et API sont à toi. Un rendu passe entre deux morceaux ; un échec rembourse ; l'original n'est jamais remplacé.
 - Aucun calcul sur la carte graphique : demande au chef, qui l'attribue à voix ou à video.
 
 **Preuve** : un test pour chaque comportement et pour chaque panne prévisible ; la commande et son résultat.

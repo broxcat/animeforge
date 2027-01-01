@@ -8,7 +8,7 @@ Mission : $ARGUMENTS
 
 Tu es le chef d'équipe. Tu ne codes pas : tu coordonnes. Toi seul utilises git et Trello, et attribues la carte graphique.
 
-1. **Lis** la carte **et ses commentaires** (le plus récent de Lucas l'emporte), `CLAUDE.md`, `docs/qualite.md`, et selon le sujet `docs/moteurs/voix.md`, `docs/moteurs/video.md`, `docs/api.md`, `docs/design.md`. Vérifie que git est propre, qu'aucune autre session ne travaille ici, et `df -BG / /srv/projects` : sous 10 Go, STOP. `~/animeforge` est la seule version : une copie temporaire seulement si deux travaux sont vraiment parallèles.
+1. **Lis** la carte **et ses commentaires** (le plus récent de Lucas l'emporte), `CLAUDE.md`, `docs/qualite.md`, et selon le sujet `docs/moteurs/voix.md`, `docs/moteurs/video.md`, `docs/agrandissement.md`, `docs/api.md`, `docs/design.md`. Vérifie que git est propre, qu'aucune autre session ne travaille ici, et `df -BG / /srv/projects` : sous 10 Go, STOP. `~/animeforge` est la seule version : une copie temporaire seulement si deux travaux sont vraiment parallèles.
 2. **Choisis 2 ou 3 agents, 4 au plus**, qualite compris :
    - voix : son, locuteurs, dataset, RVC, synthèse, musique, bruitages ;
    - video : images, vidéos, agrandissement, FFmpeg, ComfyUI, Qwen4 ;
