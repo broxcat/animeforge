@@ -24,3 +24,4 @@
 - [Écrans des crédits, AF-38](preparation-ecrans-af38.md) — lot 3 refusé puis accepté ; une fuite volontaire peut être rouge sans fuir
 - [Administration, AF-39](preparation-admin-af39.md) — lots 1 et 2 acceptés ; faux échecs de mes essais, simuler la charge par SIGSTOP
 - [Page Voix, AF-43](controle-page-voix-af43.md) — accepté, vrai moteur compris ; débordement invisible à 390 px, `protege` pour la coupure thermique
+- [Trois épisodes entiers, AF-46](controle-episodes-af46.md) — partie A : durées, question de piste oubliée, correction à revoir, pièges d'essais en série

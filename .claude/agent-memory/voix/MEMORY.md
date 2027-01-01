@@ -3,3 +3,4 @@
 - [Étapes 05 et 06, AF-42](af42-etapes-05-06.md) — prouvées sur extrait fabriqué ; seuils à recalibrer sur un vrai anime ; ECAPA à 8 fils
 - [Moteur voix pilotable, AF-43](af43-moteur-voix-pilotable.md) — VRAM constante jusqu'à 45 min ; calibrage à faire sur le vrai extrait de Lucas
 - Notes communes, dans `../video/` : [seuils thermiques](../video/seuils-thermiques-banc.md), [cache de ComfyUI et verrou gardé 5 min](../video/epreuves-comfyui-cache.md), [scratchpad partagé](../video/scratchpad-partage.md)
+- [Épisode de 24 min, AF-46](af46-episode-24-min.md) — passe en 12 min ; panne si ComfyUI garde un modèle étranger ; recette d’instance jetable
