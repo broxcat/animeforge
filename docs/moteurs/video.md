@@ -56,7 +56,7 @@
 - **Première image lente à chaque nouvelle taille** (MIOpen) : jusqu'à 798 s, puis gardé. Prévoir un message, ou `MIOPEN_FIND_MODE=FAST`, 12 à 26 % plus lent ensuite.
 - **Encodage VAAPI** : HEVC et AV1 ajoutent une bande noire, même en 1920x1080 ; H.264 est juste. Contrôler la taille de l'image décodée, pas celle annoncée. AV1 se règle par `-global_quality`, `-qp` est ignoré sans erreur.
 - **ncnn** : 3 à 8 fois plus lent que ROCm ; les 3 modèles communs marchent sous ROCm, pas besoin de secours.
-- **Une mesure qui tient le verrou fait échouer une image demandée sur le site** : calculs courts, et site inactif.
+- **Une mesure qui tient le verrou fait attendre les demandes du site**, par essais toutes les 30 s ; le journal écrit « en échec » à tort. Calculs courts, et site inactif.
 - **SSIM ou PSNR contre du brut** : même base de temps (`settb`), et un témoin sans perte d'abord.
 
 **Machine**

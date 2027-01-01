@@ -1046,6 +1046,8 @@ Images/s de toute la chaîne : lecture, modèle, réduction, encodage x264 mediu
 
 Calculées, jamais mesurées sur un film entier. Prévoir au moins 25 % de marge. Épisode et film à 24000/1001.
 
+Pour general, x2plus et x4plus, la vitesse vient d'une source de 720x358. Les durées en 832x480 la corrigent du nombre de pixels (1,55 fois plus) : 87 images/s deviennent environ 56, donc 10 min et non 6,6 pour 24 min. Vérifié ensuite par une mesure directe de general en 832x480 : 57 images/s sur 1 280 images, soit 10,1 min.
+
 | Modèle | 20 s AnimeForge, 1080p / 4K | 24 min, 832x480 vers 1080p / 4K | 24 min, 1080p vers 4K | 2 h, 1080p vers 4K |
 |---|---|---|---|---|
 | animevideov3 | 8 / 14 s | 6 / 16 min | 37 min | 3,1 h |
@@ -1087,8 +1089,8 @@ Les quatre perdent la couleur de l'iris sur un petit visage. Les gros plans sont
 
 HEVC et AV1 sur la carte ajoutent une bande, même en 1920x1080 exact : 1088 et 1082 lignes décodées. Seul H.264 est juste dans toutes les tailles.
 
-### Le site échoue si la carte est prise
+### Image demandée pendant une mesure
 
-Pendant une mesure, une image demandée sur le site a échoué avec « Un rendu est déjà en cours sur cette machine », puis a réussi une fois relancée. Le site n'attend pas le verrou (`studio.py`, `_use`) : à corriger avant d'y mettre l'agrandissement.
+Le 01/01/2027, une image demandée pendant une mesure a trouvé la carte prise. Le journal du site l'annonce « en échec », mais la file a attendu 30 s (`busy_retry`), a repris seule et a fini l'image à 18:24:22, sans erreur en base. Le mot « échec » du journal est trompeur. Une première version de cette page parlait d'un échec : c'était faux.
 
 **Non mesurés** : une vraie prise de vues, une vidéo longue entière, la chaîne complète avec H.264 sur la carte, un autre navigateur, un vrai téléphone.

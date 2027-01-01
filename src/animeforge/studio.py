@@ -137,6 +137,14 @@ def waits(error: Exception, row=None) -> str | None:
     return None
 
 
+def note(error: Exception, waiting: str | None, what: str, failed: str):
+    """Au journal. Une carte prise n'est pas un échec : une ligne qui le dit, sans trace."""
+    if waiting:
+        log.info("%s : %s", what, waiting)
+    else:
+        log.error("%s %s", what, failed, exc_info=error)
+
+
 def out_of_memory(resolution: str) -> str:
     """Ce qu'il faut choisir, selon la résolution demandée. Vide : un calcul de film, sans choix à faire."""
     advice = {"1080p": "Choisis 720p ou 480p, ou réessaie.", "720p": "Choisis 480p, ou réessaie."}.get(
@@ -684,6 +692,7 @@ class Studio:
                 self._retire(db)  # ce qu'un compte fermé a vu revenir en attente ne se calcule pas
                 found = filmqueue.pick(db)
                 if found is None:
+                    self._nothing_waits(db)
                     return None
                 kind, row = found
                 table = voicejobs.table(row) if kind == "voice" else {"images": "media", "film": "tasks"}[kind]
@@ -707,6 +716,14 @@ class Studio:
         elif kind == "film":
             self._film_live()
         return found
+
+    def _nothing_waits(self, db: Database):
+        """Rien à calculer : ce qui attendait la carte est parti ou a été mis en pause, sa phrase part avec lui. Une
+        file en pause ou arrêtée garde son état."""
+        now = filmqueue.state(db)
+        if now["waiting"] and not (now["paused"] or now["error"]):
+            filmqueue.set_state(db, waiting=None)
+            self.blocked = None
 
     def _work(self, row):
         ident, started = row["id"], time.monotonic()
@@ -734,10 +751,10 @@ class Studio:
                 else:  # arrêt du service : la demande reprendra au redémarrage
                     self.update([ident], status="queued")
         except Exception as error:
-            log.exception("création %s en échec", ident)
+            waiting = waits(error, row)
+            note(error, waiting, f"création {ident}", "en échec")
             self._release()  # la prochaine demande rechargera le moteur et recontrôlera la VRAM
             text, general = explain(error, resolution=row["resolution"])
-            waiting = waits(error, row)
             stop = general and not waiting
             with self.lock:  # même règle qu'à la réussite : l'annulation se décide sous le verrou
                 try:  # d'abord retirée ou en attente, puis l'arrêt annoncé : jamais « arrêtée » avec un calcul en cours
@@ -782,10 +799,11 @@ class Studio:
             else:
                 error_text = text
         except Exception as error:
-            log.exception("film %s, %s %s interrompu", task["project"], task["kind"], task["shot"])
+            waiting = waits(error)  # lue avant de rendre la carte : les Go libres sont ceux de l'attente
+            note(error, waiting, f"film {task['project']}, {task['kind']} {task['shot']}".rstrip(), "interrompu")
             self._release()
             status = "queued"
-            if waiting := waits(error):
+            if waiting:
                 with self.lock:
                     if self.cancel.is_set():  # film annulé pendant l'essai : rien à attendre pour lui
                         self._unblock()
@@ -846,10 +864,8 @@ class Studio:
         except Cancelled:
             pass  # annulation (la demande n'existe plus) ou arrêt : elle reprendra au redémarrage
         except Exception as error:
-            if waiting := waits(error):  # rien n'a échoué : la phrase suffit, sans trace
-                log.info("voix %s : %s", row["voice"], waiting)
-            else:
-                log.exception("voix %s, étape %s en échec", row["voice"], row["step"])
+            waiting = waits(error)
+            note(error, waiting, f"voix {row['voice']}, étape {row['step']}", "en échec")
             self._release()
             if waiting:
                 with self.lock:

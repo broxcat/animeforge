@@ -54,6 +54,29 @@ Contexte commun aux agents, à lire au départ. Carte : https://trello.com/c/gQS
 - Chacun ne voit que ses vidéos (AF-37).
 - Crédits selon la durée et la résolution, prix réglable par l'administrateur, remboursés en cas d'échec, jamais comptés deux fois (AF-38).
 
+## Décisions de Lucas pour la phase B (01/01/2027)
+
+- **Défauts** : anime, animevideov3 ; images réelles, general avec débruitage 0,5, marqué « à confirmer ». Les modèles lents restent proposés, avec leur durée et un avertissement avant de lancer.
+- **Encodage** : x264 en 1080p et 1440p. En 4K, mesurer la chaîne complète : x264 s'il allonge le temps de moins de 10 % et si la taille reste raisonnable, sinon H.264 sur la carte. HEVC et AV1 écartés : ils ajoutent une bande noire.
+- **Carte prise**, même par un programme extérieur : le site attend et le dit. Reprise automatique, annulation possible, crédits non perdus.
+- **Défauts de l'outil d'essai à corriger avant de le reprendre** : première image perdue avec un son AAC à 23,976, son décalé si la vidéo ne commence pas à zéro, fichier abîmé accepté, titre perdu, cadence variable refusée.
+- **Premier lancement** : afficher « Préparation de la carte », garder le réglage après un redémarrage, proposer de le faire d'avance pour les tailles courantes. Il compte dans le temps annoncé.
+- **Estimations** : 25 % de marge ajoutés dans l'interface.
+- **« Garder les couleurs d'origine »** : luminance du modèle, couleurs de la source agrandies classiquement. Désactivée par défaut. Peau, yeux et liserés mesurés sur les 4 modèles d'anime ; Lucas choisira en comparant.
+- **Petits visages** : la page dit qu'ils peuvent être simplifiés.
+- **Chaleur** : suivie sur la vidéo de 24 min entière, aucun seuil changé.
+
+Fichiers nouveaux et propriétaires :
+
+| Qui | Fichiers |
+|---|---|
+| video | `engines/upscale*.py`, `engines/fakeupscale.py`, `scripts/*upscale*`, `tests/test_upscale_engine*.py` |
+| backend | `upscales.py`, `upscaleapi.py`, les autres `tests/test_upscale*.py`, le contrat dans `docs/api.md` |
+| designer | `web/src/pages/Upscale.tsx`, `web/src/components/Upscale*.tsx`, `web/src/upscales.tsx` |
+| qualite | `tests/e2e/*agrandir*` |
+
+**Le vrai site tourne depuis ce dossier.** `npm run build` sans option remplace l'interface en service : compiler avec `--outDir` vers un dossier jetable, et le donner aux essais par `ANIMEFORGE_E2E_STATIC`. Si le service tombe, systemd le relance avec le code présent : ne jamais laisser une migration à moitié écrite.
+
 ## Interdit
 
 Chercher ou télécharger une vidéo en ligne, utiliser un service en ligne ou un autre agrandisseur, changer un seuil thermique, mettre une vidéo ou un modèle dans git, redémarrer le vrai site ou essayer sur les vraies bases avant la phase C.

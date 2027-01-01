@@ -18,7 +18,7 @@ Outil et page de `/srv/projects/af35-essai` contrôlés sur processeur ; mes scr
 Dans un essai Playwright : `wait_for_function` échoue sous une CSP stricte, et `source` ou `a` dans `evaluate` désigne la variable de la page, pas l'élément.
 
 Second contrôle, le même soir, sur la carte : accepté. Mes vitesses à 5 % près de celles de video, fichiers de même taille. Méthode à reprendre :
-- `qualite/carte.sh NOM GO COMMANDE` : attend verrou libre et 10 min sans ligne au journal du site, coupe à 55 s, cherche `GpuBusy`. La création du site échoue au lieu d'attendre quand le verrou est pris (`studio.py`, `_use`).
+- `qualite/carte.sh NOM GO COMMANDE` : attend verrou libre et 10 min sans ligne au journal du site, coupe à 55 s, cherche `GpuBusy`. Le site attend 30 s puis reprend quand le verrou est pris (`waits` dans `studio.py`) : seul le journal dit « en échec ». Vérifier la base avant de parler d'échec.
 - Une nouvelle taille d'image lance un long réglage MIOpen : `MIOPEN_FIND_MODE=FAST` pour les essais de tuiles ; l'écart moyen de 0,05 à 0,2 niveau vient alors du calcul, pas d'un raccord (même valeur loin du raccord).
 - HEVC et AV1 VAAPI ajoutent une bande noire même en 1920x1080 exact, pas seulement en 1872x1080.
 - Extrait d'un fichier au son AAC à 23,976 ou 24 : la première image est perdue par la page (59 sur 60).
