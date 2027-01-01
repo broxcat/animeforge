@@ -1,4 +1,4 @@
-"""Base d'avant AF-38 : ouverte par cette version, puis par ab52043 (retour arrière), puis de nouveau par cette version."""
+"""Base d'avant AF-38 : ouverte par cette version, puis par 10a64fc (retour arrière), puis de nouveau par cette version."""
 
 import io
 import sqlite3
@@ -13,7 +13,7 @@ from films import Films, wait
 from instance import ROOT, Instance
 from test_isolation_base import boot, content, missing
 
-BEFORE = "ab52043"
+BEFORE = "10a64fc"
 
 
 @pytest.fixture(scope="module")
@@ -26,7 +26,7 @@ def before38(tmp_path_factory):
 
 
 def test_base_d_avant_aller_et_retour(before38, tmp_path, tls):
-    """Base d'essai remplie par ab52043 (images, films fini, en attente et en file) : aucune ligne changée, dans un sens ni dans l'autre."""
+    """Base d'essai remplie par 10a64fc (images, films fini, en attente et en file) : aucune ligne changée, dans un sens ni dans l'autre."""
     from conftest import PORT
     folder = tmp_path / "site"
     with Instance(folder, PORT + 1, tls=tls, source=before38) as site:
@@ -48,7 +48,7 @@ def test_base_d_avant_aller_et_retour(before38, tmp_path, tls):
 
 
 def test_l_ancien_code_travaille_sur_la_base_des_credits(tmp_path, tls, before38):
-    """Avec de vrais soldes et des demandes en attente : ab52043 calcule et supprime sans erreur, et au retour les comptes sont justes."""
+    """Avec de vrais soldes et des demandes en attente : 10a64fc calcule et supprime sans erreur, et au retour les comptes sont justes."""
     from conftest import PORT
     folder = tmp_path / "site"
     with Instance(folder, PORT + 1, tls=tls) as site:
@@ -90,7 +90,7 @@ def test_l_ancien_code_travaille_sur_la_base_des_credits(tmp_path, tls, before38
 
 
 def test_comptes_crees_par_chaque_version(tmp_path, tls, before38):
-    """Lot 2, ab52043, lot 2, encore les deux : chaque compte garde ses crédits, celui créé par l'ancien code reste fermé, aucun cadeau en double."""
+    """Lot 2, 10a64fc, lot 2, encore les deux : chaque compte garde ses crédits, celui créé par l'ancien code reste fermé, aucun cadeau en double."""
     from comptes import Admin, access, veteran
     from conftest import PORT
     folder, people = tmp_path / "site", {}

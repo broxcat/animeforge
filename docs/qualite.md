@@ -88,7 +88,7 @@ ls tests/test_*.py | xargs -P 6 -I{} sh -c 'n=$(basename {} .py); nice .venv/bin
 - `DOSSIER_JETABLE/requetes.txt` note ce que le serveur a reçu sous `/api`. C'est la seule preuve du nombre de téléchargements : ni Playwright ni CDP n'annoncent la demande d'un lien `download` (vérifié avec un lien témoin sans cet attribut).
 - **Crédits (AF-38)**, `test_credits_*.py`. `caisse.py` : `Bank` (comptes et crédits), `salvo` (demandes déjà dans le serveur, sauf leur dernier octet, puis lâchées ensemble), `second` (deuxième processus sur les mêmes bases) et `audit`, le vérificateur d'invariants, passé après chaque essai. `test_credits_outils.py` prouve qu'il trouve chaque faute.
 - `Studio.accept` (`caisse.py`) fait comme la page : lire le coût du 409, puis confirmer en le renvoyant. Un `confirm` envoyé sans `cost` reçoit un 409, et un essai qui tolère les 409 passe alors pour rien.
-- Un compte neuf a ses crédits de base et il est activé. `veteran` (`comptes.py`), `Bank.old` et `people(..., old=True)` donnent un compte d'avant AF-38, jamais réglé : ligne écrite dans access.db avec les seules colonnes d'ab52043. Les essais d'AF-37 s'en servent.
+- Un compte neuf a ses crédits de base et il est activé. `veteran` (`comptes.py`), `Bank.old` et `people(..., old=True)` donnent un compte d'avant AF-38, jamais réglé : ligne écrite dans access.db avec les seules colonnes d'10a64fc. Les essais d'AF-37 s'en servent.
 - Deux séries en même temps : un `--basetemp` et des ports à chacune. Avec le même dossier, la seconde efface les bases de la première : connexions refusées (401) et lignes en trop, sans aucun défaut du produit.
 - `ANIMEFORGE_E2E_GRAINES=20-39` : d'autres suites au hasard pour `test_credits_gratuits.py`, `test_credits_melange.py` et `test_credits_nouveaux.py`.
 - `ANIMEFORGE_E2E_COUPE=1` et `DOSSIER_JETABLE/coupe` (« avant débit », « apres remboursement », « avant recharge ») : le serveur se tue juste avant ou juste après la validation de la transaction qui écrit ce mouvement. À la création d'un compte : « avant compte » (sa ligne d'access.db), « avant ouverture » (sa ligne de crédits), et de même « apres ».
@@ -168,7 +168,7 @@ ls tests/test_*.py | xargs -P 6 -I{} sh -c 'n=$(basename {} .py); nice .venv/bin
 - [ ] Crédits, calculs gratuits (`test_credits_gratuits.py`) : ce que les moteurs ont fini, comparé à ce qui est payé ; ruses connues, suites d'actions au hasard (graines neuves à chaque contrôle), suppression en route, calcul coupé puis réécrit, en échec ou supprimé, image changée pendant une réécriture.
 - [ ] Crédits, tout mêlé (`test_credits_melange.py`) : images hors film, illimité, prix changés et pannes générales dans une même suite au hasard ; terminal ; phrases et champs de `docs/api.md`.
 - [ ] Crédits, coupures sans résultat, terminal, suppression automatique, agrandissement, coût accepté (`test_credits_coupes.py`).
-- [ ] Crédits, retour arrière (`test_credits_base.py`) : base d'essai remplie par ab52043, ouverte par cette version, par ab52043, puis de nouveau par cette version ; et l'inverse, avec des comptes créés par chacune.
+- [ ] Crédits, retour arrière (`test_credits_base.py`) : base d'essai remplie par 10a64fc, ouverte par cette version, par 10a64fc, puis de nouveau par cette version ; et l'inverse, avec des comptes créés par chacune.
 - Limite acceptée pour AF-38 (30/12/2026) : les numéros de prises (`/api/takes/N`) sont communs à tous les comptes, depuis AF-37 ; un utilisateur peut en déduire l'activité des autres. Les changer est un travail à part.
 - `test_isolation_base.py` lit une sauvegarde de la vraie base et `/srv/projects` : écarté de la suite pour AF-38, à écrire dans le rendu.
 - [ ] Crédits, droits (`test_credits_droits.py`) : ses crédits, ceux d'un autre, prix, pause et ordre de la file, adresses et méthodes déguisées, champs ajoutés aux corps.
@@ -348,7 +348,7 @@ Pour chacun : gravité, étapes pour le reproduire, preuve (capture, journal ou 
 | `sudo systemctl start, stop, restart` | sauvegarde, sécurité, dépannage | non essayées : service de Lucas |
 | `install-web.sh --verifier`, `--unite` | dépannage, CLAUDE | essayées dans la copie. L'unité affichée est celle posée |
 | `install-web.sh` | installation, dépannage, CLAUDE | non essayée : redémarre le site. `npm ci` et la compilation, essayées dans la copie, donnent les mêmes fichiers que le site |
-| `git status --short`, `git log`, `git switch --detach 458b1a9`, `git switch main` | dépannage | essayées dans un clone, avec compilation et `--verifier` de l'ancien commit. Son `install-web.sh --sans-retour` : non essayé, lu seulement |
+| `git status --short`, `git log`, `git switch --detach a7bc369`, `git switch main` | dépannage | essayées dans un clone, avec compilation et `--verifier` de l'ancien commit. Son `install-web.sh --sans-retour` : non essayé, lu seulement |
 | `id`, `ls -l /dev/…`, `cat …vram_total`, `systemctl status, is-active, is-enabled`, `journalctl`, `curl …/system_stats`, `llama-server --list-devices`, `vulkaninfo --summary`, `df -h`, `ss -ltnp` | installation, dépannage, README | essayées en lecture seule |
 | `download-models.py status` | installation, dépannage, CLAUDE | essayée |
 | `download-models.py start, stop, verify` | installation, dépannage, CLAUDE | non essayées : téléchargement interdit ; `verify` relit tous les modèles |

@@ -1,4 +1,4 @@
--- Schéma de la base avant AF-10 (src/animeforge/db.py au commit 6869555), pour tester la migration.
+-- Schéma de la base avant AF-10 (src/animeforge/db.py au commit 985d730), pour tester la migration.
 CREATE TABLE IF NOT EXISTS projects (
     id TEXT PRIMARY KEY,
     idea TEXT NOT NULL,

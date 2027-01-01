@@ -19,7 +19,7 @@ from films import Films, tree
 from instance import COOKIE, HOST, PASSWORD, ROOT, USER
 from test_securite import cookies, routes
 
-OLD = "61f0f5f"  # dernier commit avant les comptes multiples
+OLD = "8a22977"  # dernier commit avant les comptes multiples
 EXTRAS = {"role": "admin", "admin": True, "is_admin": 1, "disabled": False, "temporary_until": None, "must_change_password": False}
 QUERY = "role=admin&admin=true&disabled=0&must_change_password=false"
 FOR_TEMPORARY = {("GET", "/api/session"), ("DELETE", "/api/session"), ("POST", "/api/account/password")}

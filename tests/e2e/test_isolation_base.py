@@ -25,7 +25,7 @@ from test_comptes import before, command, dump  # noqa: F401 (before : base d'ac
 REAL = Path(os.environ.get("ANIMEFORGE_E2E_VRAIE", "/nonexistent"))
 pytestmark = pytest.mark.skipif("ANIMEFORGE_E2E_VRAIE" not in os.environ, reason="copie une vraie base : seulement si le chef en nomme une dans ANIMEFORGE_E2E_VRAIE")
 FILES = Path("/srv/projects")
-PREVIOUS = "ba3f4f8"  # dernier commit avant l'isolement
+PREVIOUS = "5bfb6bb"  # dernier commit avant l'isolement
 TRUTH = {"projects": 5, "media": 127, "takes": 62, "films": 2, "characters": 0}  # constaté le 29/12/2026
 START = Path(__file__).parent / "demarrage.py"
 
@@ -262,7 +262,7 @@ def test_personnages_aussi(real, tmp_path):
 # --- ancien code
 
 def test_ancien_code_sur_la_base_migree(real, previous, tmp_path, tls):
-    """ba3f4f8 lit et écrit la base migrée ; ce qu'il y ajoute revient à l'administrateur au retour, avec une ligne au journal."""
+    """5bfb6bb lit et écrit la base migrée ; ce qu'il y ajoute revient à l'administrateur au retour, avec une ligne au journal."""
     folder, uid = copied(real, tmp_path, "site"), real[1]
     base = folder / "projets/animeforge.db"
     assert boot(folder).returncode == 0

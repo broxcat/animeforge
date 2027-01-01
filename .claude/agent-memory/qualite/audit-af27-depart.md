@@ -8,7 +8,7 @@ metadata:
 Notes de départ du 25/12/2026, avant corrections : clarté 3, cohérence 3, finition 2, rapidité 3, usage Kling 3.
 
 **Why:** Lucas veut comparer avant et après ; un point sous 4 fait refuser le lot.
-**How to apply:** reprendre ces notes comme base du verdict suivant. La copie figée de l'ancienne interface était dans un dossier temporaire : pour la refaire, compiler `web/` au commit 2f7562d.
+**How to apply:** reprendre ces notes comme base du verdict suivant. La copie figée de l'ancienne interface était dans un dossier temporaire : pour la refaire, compiler `web/` au commit 350f97c.
 
 Pièges : la politique de sécurité de la page interdit `wait_for_function` de Playwright (eval) ; utiliser `Camera.until`. Les captures « avant » viennent de `tests/e2e/captures.py` : ne pas changer ses données tant que la comparaison n'est pas finie.
 

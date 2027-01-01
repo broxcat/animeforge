@@ -846,7 +846,7 @@ def test_a_protected_creation_with_a_missing_file_is_not_reported_as_refused(wor
 
 
 def test_the_new_base_still_works_with_the_previous_version(world):
-    """Retour à 57116c8 : ses écritures passent, et ce qu'elle garde annule bien l'annonce."""
+    """Retour à 3aa866d : ses écritures passent, et ce qu'elle garde annule bien l'annonce."""
     world.media()
     world.activate(7)
     old = sqlite3.connect(world.settings.db_path)

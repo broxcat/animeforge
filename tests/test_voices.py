@@ -1124,7 +1124,7 @@ def test_progress_of_a_step_reaches_the_owner(world, media):
 # --- retour arrière
 
 def old_schema() -> str:
-    """La base de d08b8da : la même, sans les tables d'AF-43."""
+    """La base de 3433a23 : la même, sans les tables d'AF-43."""
     start, end = SCHEMA.index("-- Page Voix (AF-43)"), SCHEMA.index("-- Crédits (AF-38). Tables à part")
     return SCHEMA[:start] + SCHEMA[end:]
 

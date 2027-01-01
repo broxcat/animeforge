@@ -156,7 +156,7 @@ class Person:
 
 
 def veteran(site, name, source="127.0.0.201") -> tuple[str, str]:
-    """Un compte d'avant AF-38, jamais réglé : sa ligne est écrite dans access.db avec les seules colonnes d'ab52043, il y a un an.
+    """Un compte d'avant AF-38, jamais réglé : sa ligne est écrite dans access.db avec les seules colonnes de 10a64fc, il y a un an.
 
     Aucun mouvement, aucun crédit. Rend (uid, cookie)."""
     with closing(sqlite3.connect(site.folder / "acces/access.db", timeout=20, isolation_level=None)) as db:

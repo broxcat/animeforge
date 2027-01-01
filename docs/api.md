@@ -715,7 +715,7 @@ L'avancement d'un envoi se suit dans la page, à partir de `received`.
 
 ### Base
 
-Tables ajoutées : `voices`, `voice_clips`, `voice_work` (étapes `analysis`, `review` et `drop`, le retrait d'un clip supprimé), `voice_answers` (réponses sur les passages). `voice_requests` garde les séparations et découpages. Aucune table existante n'est modifiée : d08b8da ouvre la base et ignore les nouvelles. Ses clips pas encore analysés attendent alors le retour de la nouvelle version ; un découpage qu'elle aurait fini est repris sur son clip au démarrage suivant. Les voix, leurs passages et leurs vidéos sont dans `moteur-voix/`, hors de la base.
+Tables ajoutées : `voices`, `voice_clips`, `voice_work` (étapes `analysis`, `review` et `drop`, le retrait d'un clip supprimé), `voice_answers` (réponses sur les passages). `voice_requests` garde les séparations et découpages. Aucune table existante n'est modifiée : 3433a23 ouvre la base et ignore les nouvelles. Ses clips pas encore analysés attendent alors le retour de la nouvelle version ; un découpage qu'elle aurait fini est repris sur son clip au démarrage suivant. Les voix, leurs passages et leurs vidéos sont dans `moteur-voix/`, hors de la base.
 
 ## File d'attente
 

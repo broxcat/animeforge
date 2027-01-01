@@ -229,10 +229,10 @@ scripts/install-web.sh
 
 Limites :
 
-- Pour le commit `458b1a9` et les plus anciens, le script exige une copie qui n'existe plus : lance `scripts/install-web.sh --sans-retour`.
-- Ne reviens pas avant le commit `0901722` : les versions plus anciennes n'ont ni le compte ni le HTTPS actuels.
+- Pour le commit `a7bc369` et les plus anciens, le script exige une copie qui n'existe plus : lance `scripts/install-web.sh --sans-retour`.
+- Ne reviens pas avant le commit `3501a6d` : les versions plus anciennes n'ont ni le compte ni le HTTPS actuels.
 
-Essayé le 26/12/2026 sans toucher au service : le commit `458b1a9`, copié dans un dossier temporaire, a passé `install-web.sh --verifier` avec un compte et des certificats jetables. **Non essayé** : `git switch`, la compilation et le redémarrage du service sur un ancien commit.
+Essayé le 26/12/2026 sans toucher au service : le commit `a7bc369`, copié dans un dossier temporaire, a passé `install-web.sh --verifier` avec un compte et des certificats jetables. **Non essayé** : `git switch`, la compilation et le redémarrage du service sur un ancien commit.
 
 ### Revenir avant les comptes multiples (AF-36)
 
@@ -275,7 +275,7 @@ Essayé le 28/12/2026 sur une base jetable : créée par l'ancien code, transfor
 
 ### Revenir avant l'isolement des créations (AF-37)
 
-**Aucune base à restaurer** : l'ancienne version (commit `ba3f4f8`) marche sur la base migrée, elle ignore la colonne `owner`.
+**Aucune base à restaurer** : l'ancienne version (commit `5bfb6bb`) marche sur la base migrée, elle ignore la colonne `owner`.
 
 Ce que l'administrateur voit alors : **tout**, sans retaper de mot de passe et sans aucune trace dans le journal des actions : les projets, images et personnages de tous les comptes mélangés aux siens (les projets par défaut des autres s'appellent aussi « Mes créations »). Les utilisateurs ne voient plus rien à eux : tout leur est refusé. Plus de quota. Et **la suppression automatique, si elle est active, s'applique alors aussi à leurs créations**.
 
@@ -287,7 +287,7 @@ Ce que l'administrateur voit alors : **tout**, sans retaper de mot de passe et s
 sudo systemctl stop animeforge-web
 cd /home/forge/animeforge
 git status --short          # s'il affiche des fichiers, arrête-toi : ne les perds pas
-git switch --detach ba3f4f8
+git switch --detach 5bfb6bb
 scripts/install-web.sh      # compile l'ancienne interface et redémarre
 ```
 
@@ -303,7 +303,7 @@ scripts/install-web.sh
 
 Chacun retrouve ses créations. Ce que l'ancienne version a créé n'a pas de propriétaire : c'est attribué à l'administrateur au démarrage, avec une ligne au journal (« … sans propriétaire attribués à l'administrateur »). La copie des bases n'est pas refaite. Remets alors la suppression automatique comme tu la veux.
 
-**Essayé** le 29/12/2026, moteurs simulés, sur une copie jetable des vraies bases et des fichiers qu'elles désignent : migration ; puis le code `ba3f4f8` (extrait dans un dossier temporaire) a tout listé et lu, créé un projet, importé, créé une image, ajouté un personnage et un film, supprimé une image et un projet ; puis le code AF-37 a tout retrouvé et attribué les nouvelles lignes. La procédure entière a aussi été suivie, sur un clone du dépôt et une copie des bases et des fichiers : `git switch`, la compilation par `install-web.sh` et l'ancienne interface dans un navigateur ont réussi, comme le retour à AF-37. **Non essayé** : le vrai systemd et le vrai service (`sudo` et `systemctl` étaient simulés), la vraie carte graphique, `pip` et `npm` en ligne, et la suppression automatique active pendant le retour (elle était sur « jamais »).
+**Essayé** le 29/12/2026, moteurs simulés, sur une copie jetable des vraies bases et des fichiers qu'elles désignent : migration ; puis le code `5bfb6bb` (extrait dans un dossier temporaire) a tout listé et lu, créé un projet, importé, créé une image, ajouté un personnage et un film, supprimé une image et un projet ; puis le code AF-37 a tout retrouvé et attribué les nouvelles lignes. La procédure entière a aussi été suivie, sur un clone du dépôt et une copie des bases et des fichiers : `git switch`, la compilation par `install-web.sh` et l'ancienne interface dans un navigateur ont réussi, comme le retour à AF-37. **Non essayé** : le vrai systemd et le vrai service (`sudo` et `systemctl` étaient simulés), la vraie carte graphique, `pip` et `npm` en ligne, et la suppression automatique active pendant le retour (elle était sur « jamais »).
 
 ### Des créations ont disparu après une restauration (nouvel `uid`)
 

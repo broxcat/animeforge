@@ -32,7 +32,7 @@ Contrôle 2 (30/12/2026, 18:30) : lot 1 accepté, graines 40 à 99 comprises.
 - `PYTHONPATH` fait échouer `test_voice_engine.py` pour rien : le lancer sans.
 - Au lot 2 : lancer `test_credits_isolation.py`, sans ANIMEFORGE_E2E_LOT1. Au lot 3 : essais d'écran à écrire.
 
-Pour le lot 2 (lot 1 commité en ad2ac8a) :
+Pour le lot 2 (lot 1 commité en adb7b34) :
 - `test_terminal_refait_un_plan` n'accepte plus que `bank.admin.uid` (correction de `redo` rendue le 30/12).
 - Essais prêts le 30/12/2026, passés sur un src/ encore en cours d'écriture : à rejouer. ANIMEFORGE_E2E_LOT1 et `--lot1` n'existent plus : `Bank` active ses comptes en réglant leurs crédits.
 - `FOR_USERS` : compte jamais réglé ; `FOR_ACTIVATED` : ce qu'un compte activé a en plus.
