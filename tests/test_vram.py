@@ -114,5 +114,13 @@ def test_only_a_lasting_spill_stops_comfyui(monkeypatch):
     assert "ComfyUI ne tient plus en VRAM : 1,0 Go repoussés en RAM" in str(error) and error.external
 
 
+def test_an_intruder_leaving_between_two_readings_leaves_room():
+    """Carte prise au premier relevé, rendue au suivant : la place est là, le modèle se charge."""
+    readings = iter([Vram(24 * GO, 23 * GO)] + [Vram(24 * GO, GO)] * 9)
+    assert vram.require_vram(10 * GO, "essai", lambda: next(readings)).free == 23 * GO
+    readings = iter([Vram(24 * GO, 23 * GO)] * 2 + [Vram(24 * GO, GO)] * 9)  # rendue entre les deux relevés de `usage`
+    assert vram.require_vram(10 * GO, "essai", lambda: next(readings)).free == 23 * GO
+
+
 def test_shortage_can_be_written_down():
     json.dumps(Usage(1, 1, "", {"ComfyUI": 1}, 0).__dict__)

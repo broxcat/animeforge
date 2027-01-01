@@ -23,7 +23,9 @@ FAKE = f"""#!{sys.executable}
 import json, os, signal, sys, time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 mode = open(sys.argv[sys.argv.index("--model") + 1]).read()
-if mode == "crash":
+if mode.startswith("taken "):  # un autre programme prend la carte pendant le lancement
+    open(mode[6:], "w").write("23000000000")
+if mode == "crash" or mode.startswith("taken "):
     sys.exit("ErrorOutOfDeviceMemory")
 if mode == "stubborn":
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
@@ -105,6 +107,14 @@ def test_failed_start_reports_the_log(server):
 def test_failed_start_is_a_general_failure(server):
     with pytest.raises(LlamaDown):
         server("crash").start()
+
+
+def test_card_taken_while_starting_is_a_wait_not_a_breakdown(server, tmp_path):
+    """Contrôle réussi, puis un programme extérieur remplit la carte avant que llama-server ne charge."""
+    llama = server(f"taken {tmp_path / 'mem_info_vram_used'}")
+    with pytest.raises(VramShortage) as error:
+        llama.start()
+    assert error.value.external and llama.process is None
 
 
 def test_lost_card_is_recognized_in_the_log(server):

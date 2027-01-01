@@ -176,6 +176,11 @@ class LlamaServer:
             if cancelled and cancelled():
                 raise Cancelled("demande annulée")
             if self.process.poll() is not None:
+                try:
+                    vram.require_vram(self.needed, self.model.name)
+                except vram.VramShortage as shortage:
+                    if shortage.external:  # carte prise depuis le contrôle : il faut attendre, llama-server n'a rien
+                        raise
                 raise self._stopped(LlamaDown)
             try:
                 with _http.open(f"http://{HOST}:{self.port}/health", timeout=2):

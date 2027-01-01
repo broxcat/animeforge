@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 from PIL import Image
 
+from animeforge import vram
 from test_references import film, heat  # noqa: F401 : faux film et fausse carte
 
 SCRIPTS = Path(__file__).parents[1] / "scripts"
@@ -66,7 +67,10 @@ class Tool:
 
 
 @pytest.mark.skipif(not abc.ROOMS["porte"].exists(), reason="planches absentes")
-def test_a_second_subject_is_added_on_the_first(film, tmp_path):  # noqa: F811
+def test_a_second_subject_is_added_on_the_first(film, tmp_path, monkeypatch):  # noqa: F811
+    for name, size in (("total", 24 * 10**9), ("used", 0)):  # jamais la vraie carte, même occupée
+        (tmp_path / f"mem_info_vram_{name}").write_text(str(size))
+    monkeypatch.setattr(vram.read_vram, "__defaults__", (tmp_path,))
     (tmp_path / "power1_cap").write_text("272000000")
     tool = Tool()
     trio = abc.Trio(tmp_path / "out", "a", True, film, tmp_path, tool)

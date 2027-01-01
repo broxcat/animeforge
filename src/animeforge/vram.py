@@ -134,6 +134,8 @@ def require_vram(needed: int, model: str, read=read_vram, held: int = 0) -> Vram
     vram = read()
     if vram.free + held < needed:
         found = vram if isinstance(vram, Usage) else usage(read)
+        if found.free + held >= needed:  # rendue entre les deux relevés
+            return found
         # Extérieur seulement si, même nos moteurs déchargés, la place manquerait encore.
         external = found.external > 0 and found.total - RESTING - found.external < needed
         kept = f" et {gb(held)} déjà tenus par ce moteur" if held > RESTING else ""
