@@ -81,3 +81,11 @@
 - Une longue série de vidéos à 272 W ; une vraie coupure à 109 °C.
 - Contrôle des images par Qwen4 : module téléchargé, jamais exécuté (AF-12).
 - Source à cadence variable, entrelacée, avec sous-titres ou plusieurs pistes : rien d'essayé.
+
+### Taille et écriture finale (AF-35, 02/01/2027)
+
+Source : `/srv/projects/af35-essai/outils-b/taille-gel/`.
+
+- **Annoncer la taille d'une sortie :** peser de courts passages agrandis classiquement vers la taille visée, avec le même encodage (4K : `-qp 18 -bf 0`). Un décor net qui glisse pèse jusqu'à 2 fois plus que prévu, le grain jusqu'à 4 fois moins : annoncer une fourchette.
+- **Écrire un gros fichier :** un seul `fsync` final de 5 Go bloque la base environ 6 s, même sur un disque rapide. Écriture étalée : 0,33 s au plus, mais 81 s au lieu de 11,5.
+- **`episode1.mkv` d'AF-46 est une mire bruitée :** ne jamais la présenter comme un film.

@@ -12,6 +12,7 @@ import fcntl
 import json
 import os
 import queue
+import re
 import shutil
 import signal
 import struct
@@ -449,8 +450,8 @@ def weigh(source: Source, times: Timeline, cancelled=None) -> dict | None:
     """Courts passages agrandis classiquement puis encodés, en quelques secondes de processeur.
 
     Par taille, et par passage : [bits par pixel de la première image, des suivantes]. « rough » : en 1440p aussi, mais
-    réduit d'abord à 480 lignes ; l'écart avec « 1440p » dit combien de détails fins le modèle effacera. « at » : la
-    première image de chaque passage. Le débit du fichier ne dirait rien : il dépend de son encodeur.
+    réduit d'abord à 480 lignes ; l'écart avec « 1440p » dit combien de détails fins le modèle effacera. « moves » :
+    écart moyen entre deux images, de 0 à 255. « at » : la première image de chaque passage. Le débit du fichier ne dirait rien : il dépend de son encodeur.
     None si la mesure échoue, elle n'est pas nécessaire.
     """
     passages = max(1, min(40, len(times) // 12))
@@ -460,16 +461,22 @@ def weigh(source: Source, times: Timeline, cancelled=None) -> dict | None:
     small = 480 / min(source.width, source.height)
     if small < 1 and "1440p" in sizes:
         sizes["rough"] = sizes["1440p"]
+    sizes["moves"] = tuple(2 * round(side * small / 2) for side in (source.width, source.height))
 
     def passage(job):
         (name, (width, height)), first = job
         if cancelled and cancelled():
             return None
         when = max(0, float((times.raw[max(0, first - 1)] + times.raw[first]) * times.raw_base / 2) - source.start)
+        read = ["ffmpeg", "-nostdin", "-v", "error", *(["-ss", f"{when:.6f}"] if first else []), "-i", f"file:{source.path}",
+                "-map", f"0:{source.index}", "-frames:v", str(length), "-fps_mode", "passthrough", "-vf"]
+        if name == "moves":
+            done = subprocess.run([*read, f"scale={width}:{height}:flags=area,signalstats,metadata=print:"
+                                   "key=lavfi.signalstats.YDIF:file=-", "-f", "null", "-"], capture_output=True, text=True)
+            moves = [float(value) for value in re.findall(r"YDIF=([\d.]+)", done.stdout)][1:]
+            return None if done.returncode else round(sum(moves) / max(1, len(moves)), 3)
         done = subprocess.run(
-            ["ffmpeg", "-nostdin", "-v", "error", *(["-ss", f"{when:.6f}"] if first else []), "-i", f"file:{source.path}",
-             "-map", f"0:{source.index}", "-frames:v", str(length), "-fps_mode", "passthrough",
-             "-vf", (f"scale=iw*{small:.5f}:ih*{small:.5f}:flags=area," if name == "rough" else "") +
+            [*read, (f"scale=iw*{small:.5f}:ih*{small:.5f}:flags=area," if name == "rough" else "") +
              f"scale={width}:{height}:flags=bicubic", "-c:v", "libx264", "-preset", "veryfast",
              *(["-qp", "18", "-bf", "0"] if name == "4k" else ["-crf", "16"]), "-pix_fmt", "yuv420p", "-threads", "4",
              "-f", "framecrc", "-"], capture_output=True, text=True)

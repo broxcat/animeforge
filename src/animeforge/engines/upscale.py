@@ -47,6 +47,10 @@ FITTED = {
     "4k": ((0.813, 1.017, 1.125, 0.994, 0.976, 1.239, 1.044), 0.86, 0.26, (-0.51, -0.77))}
 LOWER, UPPER = 0.23, 0.32  # écart au réel : toutes les mesures y tiennent, plans jamais vus compris
 # Bits par pixel, en moins et en plus : une image presque noire ne suit pas la règle.
+# Un décor net qui glisse se compresse très bien, sauf une fois passé par un modèle : en plus, sur le haut.
+SLIDE = {"1080p": 0.45, "1440p": 0.8, "4k": 0.15}
+GRAIN = 0.62  # en moins, sur le bas : du grain s'efface bien plus que des détails
+SHAKY = 0.25  # en moins, sur le bas, quand l'image bouge beaucoup : le grain s'y voit mal
 FAINT = {"1080p": (0.004, 0.012), "1440p": (0.006, 0.01), "4k": (0.003, 0.002)}
 GOP = {"1080p": 250, "1440p": 250, "4k": 120}  # une image entière au moins toutes les tant
 WRITING = 55_000_000  # octets assemblés par seconde quand le disque est lent
@@ -254,7 +258,8 @@ class Files(Upscaler):
 
     def video_bytes(self, source: Source, choice: Choice, size: tuple[int, int], frames: int) -> tuple[int, int, int]:
         """Taille de ces images une fois encodées : (la plus probable, au moins, au plus). (x, 0, 0) sans pesée."""
-        found = (source.weights or {}).get(choice.resolution)
+        weights = source.weights or {}
+        found = weights.get(choice.resolution) if "moves" in weights else None  # un relevé d'avant n'en a pas
         pixels = size[0] * size[1] * frames
         if not found:
             return self.detailed_bytes(choice, source, pixels), 0, 0
@@ -268,9 +273,15 @@ class Files(Upscaler):
         plain = factor * math.exp(flat)
         likely = plain * math.exp(effect * (0.5 if share is None else share))
         least, most = (plain * math.exp(effect), plain) if share is None else (likely, likely)
+        least *= 1 - GRAIN * (1 if share is None else share)
+        moves = sum(source.weights["moves"]) / len(found)
+        least *= 1 - SHAKY * min(1.0, max(0.0, (moves - 6) / 3))
+        sharp = source.weights.get("1440p", found)
+        slide = min(1.0, max(0.0, 2 - 100 * sum(rest for _, rest in sharp) / len(sharp) / (moves + 0.01)))
+        likely *= 1 + SLIDE[choice.resolution] * slide / 2
         doubt = 2 * sampling(rests, len(found) * source.weights["length"] / max(1, source.frames))
         low = max(0.0, least * (1 - math.hypot(LOWER, doubt)) - FAINT[choice.resolution][0])
-        high = most * (1 + math.hypot(UPPER, doubt)) + FAINT[choice.resolution][1]
+        high = most * (1 + math.hypot(UPPER, doubt) + SLIDE[choice.resolution] * slide) + FAINT[choice.resolution][1]
         return tuple(round(HEADER + pixels * bits / 8) for bits in (likely, low, high))
 
     @staticmethod

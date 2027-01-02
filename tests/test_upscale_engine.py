@@ -783,7 +783,7 @@ def weighed(rest=0.3, frames=1440, passages=40, **more):
     found = [[0.8, value] for value in rests]
     at = [(frames - 12) * n // max(1, len(rests) - 1) for n in range(len(rests))]
     return Source(832, 480, 832, 480, "24/1", frames, frames / 24, "mp4", copied_bytes=0, weights={
-        "at": at, "length": 12, "1080p": found, "1440p": found, "4k": found, **more})
+        "at": at, "length": 12, "moves": [3.0] * len(rests), "1080p": found, "1440p": found, "4k": found, **more})
 
 
 def test_a_busy_picture_is_announced_heavier(tmp_path, small):
@@ -792,7 +792,7 @@ def test_a_busy_picture_is_announced_heavier(tmp_path, small):
     for n, path in enumerate((calm, heavy(tmp_path / "bruit.mkv"))):
         engine.scan(path, tmp_path / str(n))
         told.append(engine.scanned(path, tmp_path / str(n)))
-    assert [set(source.weights) for source in told] == [{"at", "length", "1080p", "1440p", "4k"}] * 2
+    assert [set(source.weights) for source in told] == [{"at", "length", "moves", "1080p", "1440p", "4k"}] * 2
     calm, busy = (engine.estimate(source, choice()) for source in told)
     assert busy.out_bytes > 3 * calm.out_bytes
     for source, found in zip(told, (calm, busy)):
@@ -807,7 +807,7 @@ def test_only_useful_sizes_are_weighed(tmp_path):
     subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=1920x1080:r=24:d=1", "-c:v", "libx264",
                     "-preset", "ultrafast", str(path)], check=True)
     weights = media.scan(media.probe(path)).weights
-    assert set(weights) == {"at", "length", "1440p", "4k", "rough"}
+    assert set(weights) == {"at", "length", "moves", "1440p", "4k", "rough"}
     assert weights["at"] == [0, 12] and all(len(weights[name]) == 2 for name in ("1440p", "4k", "rough"))
 
 
@@ -824,11 +824,21 @@ def test_fine_details_are_erased_by_the_model():
     engine = FakeUpscaleEngine()
     plain, rough = weighed(), weighed(rough=[[0.8, 0.15]] * 40)
     assert engine.estimate(rough, choice()).out_bytes < 0.7 * engine.estimate(plain, choice()).out_bytes
+    older = weighed()
+    del older.weights["moves"]
+    assert engine.estimate(older, choice()).out_bytes_high == 0
     unknown = weighed()
     del unknown.weights["1440p"]  # une source déjà en 1440p : les deux cas restent possibles
     found = engine.estimate(unknown, choice(resolution="4k"))
     assert found.out_bytes_high >= engine.estimate(plain, choice(resolution="4k")).out_bytes_high
     assert found.out_bytes_low <= engine.estimate(rough, choice(resolution="4k")).out_bytes_low
+
+
+def test_a_sliding_picture_may_weigh_more():
+    engine, still = FakeUpscaleEngine(), weighed(0.04, moves=[1.0] * 40)
+    moving = weighed(0.04, moves=[12.0] * 40)
+    calm, slide = (engine.estimate(source, choice()) for source in (still, moving))
+    assert slide.out_bytes_high > 1.25 * calm.out_bytes_high and slide.out_bytes_low < calm.out_bytes_low
 
 
 def test_an_uneven_film_has_a_wider_range():

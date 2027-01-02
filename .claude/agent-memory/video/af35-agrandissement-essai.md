@@ -47,3 +47,10 @@ Phase B, moteur écrit et essayé sur la carte le 01/01/2027. Outils : `outils-b
 - Taille d'une sortie : le débit de la source ne dit rien ; réencoder quelques passages (x264 crf 16) sépare calme et action. 8 passages ne suffisent pas sur 24 min, 24 oui.
 - Une mutation « détectée » en moins d'une seconde avec `-x` peut n'être qu'un essai déjà en échec : toujours un témoin.
 
+
+**Fourchette de taille et gel (02/01/2027, soir)** :
+- RELIRE CETTE NOTE AVANT D'ÉCRIRE UN BILAN : j'ai annoncé « vidéo réelle » pour `episode1.mkv`, qui est une mire bruitée, alors que c'était écrit plus haut. Regarder une image de chaque source avant de la nommer.
+- Peser par un agrandissement classique vers la taille visée (x264 crf 16 ; en 4K `-qp 18 -bf 0`, comme VAAPI en CQP), première image à part, prévoit bien mieux que peser la source.
+- Ce qui trompe la pesée : un décor net qui glisse (réel jusqu'à 2 fois la prévision), le grain (réel jusqu'à 4 fois moins). Un jeu d'essai fait seulement de nos plans 832x480 ne montre ni l'un ni l'autre.
+- Banc du gel : morceau dans `/dev/shm`, sortie et site d'essai sur le même disque. L'ancien code fige 6 s même quand le disque est rapide.
+- Outils et mesures : `mes.py`, `pese.py`, `juge.py`, `gel5.py`, `mes.jsonl`, `pese.json`, dans `/srv/projects/af35-essai/outils-b/taille-gel/`.
