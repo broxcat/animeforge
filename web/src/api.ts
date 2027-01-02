@@ -261,10 +261,11 @@ export function weight(bytes: number) {
   const [size, unit] = bytes >= 1e9 ? [bytes / 1e9, "Go"] : bytes >= 1e6 ? [bytes / 1e6, "Mo"] : [bytes / 1e3, "ko"];
   return `${size.toLocaleString("fr-FR", { maximumFractionDigits: size < 10 ? 1 : 0 })} ${unit}`;
 }
-/** Une taille annoncée : « entre 1,4 et 1,9 Go », ou une seule valeur si les bornes se touchent. `short` : « 1,4 à 1,9 Go ». */
+/** Une taille annoncée : « entre 1,4 et 1,9 Go », une seule valeur si les bornes se touchent, « 11 Mo au plus » si le haut dépasse quatre fois le bas. `short` : « 1,4 à 1,9 Go ». */
 export function weights({ bytes, out_bytes_low: low, out_bytes_high: high }: { bytes: number; out_bytes_low: number; out_bytes_high: number }, short = false) {
   const [a, b] = [weight(low), weight(high)];
   if (a === b || high < low * 1.1) return `${short ? "" : "environ "}${weight(bytes)}`.replaceAll(" ", "\u00a0");
+  if (high > low * 4) return `${b} au plus`.replaceAll(" ", "\u00a0"); // trop large pour dire quelque chose
   const [n, unit] = a.split(/ (?=\D+$)/), from = b.endsWith(` ${unit}`) ? n : a;
   return (short ? `${from} à ${b}` : `entre ${from} et ${b}`).replaceAll(" ", "\u00a0");
 }

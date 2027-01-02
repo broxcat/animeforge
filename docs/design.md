@@ -280,7 +280,7 @@ Icônes : tailles données à Lucide, de 13 à 28 px selon le bouton.
 - **Comparateur** : un trait à glisser à la souris, au doigt ou aux flèches. Les deux vidéos restent sur la même image.
 - **Durée** : celle du serveur, marge et préparation comprises. L'écran n'ajoute rien.
 - **Annuler** : la confirmation dit si les crédits reviennent, d'après `refundable`.
-- **Taille** : une fourchette, « entre 1,4 et 1,9 Go », et « 1,4 à 1,9 Go » dans la barre du téléphone. Une seule valeur si les bornes s'affichent pareil ou s'écartent de moins de 10 %. Un essai n'annonce pas de taille.
+- **Taille** : une fourchette, « entre 1,4 et 1,9 Go », et « 1,4 à 1,9 Go » dans la barre du téléphone. Une seule valeur si les bornes s'affichent pareil ou s'écartent de moins de 10 %. « 11 Mo au plus » si le haut dépasse quatre fois le bas. Un essai n'annonce pas de taille.
 - **Étapes** : « Préparation de la carte » tant qu'aucune image n'est faite, puis « Agrandissement, 35 % », puis « Assemblage du fichier ». Un temps restant nul ou inconnu ne s'écrit pas.
 - **Suivi** : ce qui calcule d'abord, puis ce qui attend, puis le reste. Un seul trait de couleur : ce qui calcule.
 
