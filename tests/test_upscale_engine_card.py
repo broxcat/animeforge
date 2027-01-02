@@ -231,6 +231,31 @@ def test_missing_files_are_said(bench):
     assert all("pas installé" in model.unavailable for model in bench.engine.models())
 
 
+def test_a_busy_card_needs_its_own_preparation(bench, monkeypatch):
+    """Un programme extérieur impose de plus petites fenêtres : leur réglage est annoncé, et dit."""
+    chosen, phases = Choice("animevideov3", "1080p"), []
+    bench.run()
+    assert bench.engine.prepared(bench.source, chosen)
+    monkeypatch.setattr(upscale, "BASE_VRAM", 1_000_000)
+    monkeypatch.setattr(upscale, "USUAL_FREE", 200_000_000)
+    monkeypatch.setattr(vram, "RESTING", 0)
+    monkeypatch.setattr(vram, "FOREIGN", 0)
+    outside = vram.Usage(25_000_000_000, 0, "", {}, 25_000_000_000 - 30_000_000)
+    monkeypatch.setattr(vram, "usage", lambda *_: outside)
+    bench.engine.looked = -10
+    assert not bench.engine.prepared(bench.source, chosen)
+    whole = upscale.SPECS["animevideov3"].prepare * bench.source.width * bench.source.height / 1e6
+    assert 0 < bench.engine.estimate(bench.source, chosen).prepare_seconds <= round(whole, 1)
+    bench.engine.room_left, bench.engine.looked = 200_000_000, float("inf")  # la carte est prise juste après ce contrôle
+    bench.free = 30_000_000
+    for chunk in (bench.folder / "morceaux").glob("morceau-*.mp4"):
+        chunk.unlink()
+    out, report = bench.run(phase=phases.append, progress=lambda done, total: phases.append(done))
+    assert report["status"] == "done" and bench.asked()[-1]["grid"] != [1, 1]
+    at = phases.index("preparing")
+    assert phases[at + 1] == "upscaling" and phases[at + 2] > 0
+
+
 REAL = Folders(Path(os.environ.get("ANIMEFORGE_UPSCALE_TEST", "/srv/projects/af35-essai/agrandir")),
                Path(os.environ.get("ANIMEFORGE_UPSCALE_TEST", "/srv/projects/af35-essai/agrandir")) / "modeles")
 

@@ -558,9 +558,9 @@ def test_the_room_asked_covers_chunks_output_and_copied_tracks(tmp_path, small, 
     assert sound <= source.copied_bytes < sound + 20_000  # les images n'y sont pas
     told = engine.estimate(source, choice())
     image = told.out_bytes - source.copied_bytes
-    assert abs(told.work_bytes - 3 * image - source.copied_bytes) < 3
+    assert told.work_bytes > 2.2 * image + source.copied_bytes
     before = engine.estimate(replace(source, copied_bytes=None), choice())  # une vidéo déposée avant cette mesure
-    assert before.out_bytes == image + round(60_000 * source.duration_s)
+    assert abs(before.out_bytes - image - round(60_000 * source.duration_s)) < 2
 
 
 def test_an_older_reading_still_counts_the_whole_source(tmp_path, small, monkeypatch):
@@ -692,3 +692,109 @@ def test_a_disk_error_gives_no_final_name(tmp_path, small, monkeypatch, broken, 
     with pytest.raises(OSError, match="erreur du disque"):
         enlarge(path, tmp_path)
     assert len(list(tmp_path.glob("resultat/morceau-*.mp4"))) == kept and not (tmp_path / "resultat.mp4").exists()
+
+
+# --- l'écriture étalée
+
+
+@pytest.fixture
+def often(monkeypatch):
+    """Vidages rapprochés et sans attente, pour des fichiers d'essai ; rend la taille du fichier à chacun."""
+    monkeypatch.setattr(media, "DRAIN", 200_000)
+    monkeypatch.setattr(media, "FASTEST", 10 ** 12)
+    sizes, real = [], media.flush
+
+    def flush(path):
+        if path.is_file():
+            sizes.append((path.name, path.stat().st_size))
+        real(path)
+    monkeypatch.setattr(media, "flush", flush)
+    return sizes
+
+
+NOISE = ["-f", "lavfi", "-i", "nullsrc=s=640x360:r=24:d=12,geq=random(1)*255:128:128,format=yuv420p", "-c:v", "libx264",
+         "-preset", "ultrafast", "-crf", "10", "-f", "matroska"]
+
+
+def test_a_big_write_is_spread(tmp_path, often):
+    """Le fichier est vidé au fil de l'écriture, FFmpeg attend, et rien ne manque à la fin."""
+    parts, out = [], tmp_path / "sortie"
+    media._run([*NOISE, str(out)], None, out, 50_000_000, parts.append)
+    sizes = [size for _, size in often] + [out.stat().st_size]
+    assert len(sizes) > 10 and max(b - a for a, b in zip([0, *sizes], sizes)) < sizes[-1] / 4
+    assert len(shown(out)) == 288 and parts and parts == sorted(parts) and 0 <= parts[0] and parts[-1] <= 1
+
+
+def test_chunks_are_spread_too(tmp_path, small, often):
+    enlarge(heavy(tmp_path / "v.mkv"), tmp_path, 100)
+    assert len([1 for name, _ in often if name == "morceau-00000.mp4.part"]) > 3
+
+
+def test_the_index_of_a_long_file_comes_first(tmp_path, small, monkeypatch):
+    path = video(tmp_path / "v.mp4")
+    short, _ = enlarge(path, tmp_path)
+    monkeypatch.setattr(media, "LONG", 0)
+    long, _ = enlarge(path, tmp_path, name="long")
+    for out in (short, long):
+        data = out.read_bytes()
+        assert 0 < data.index(b"moov") < data.index(b"mdat")
+    assert packets(long) == packets(short) and long.stat().st_size > short.stat().st_size
+
+
+def test_a_failed_drain_leaves_no_program_behind(tmp_path, monkeypatch):
+    """FFmpeg est en pause pendant le vidage : une erreur ne doit pas l'y laisser."""
+    monkeypatch.setattr(media, "DRAIN", 1000)
+    started, real = [], media.subprocess.Popen
+    monkeypatch.setattr(media.subprocess, "Popen", lambda *a, **k: started.append(real(*a, **k)) or started[-1])
+
+    def broken(path):
+        raise OSError(errno.EIO, "erreur du disque")
+    monkeypatch.setattr(media, "flush", broken)
+    with pytest.raises(OSError, match="erreur du disque"):
+        media._run(["-f", "lavfi", "-i", "testsrc2=s=640x360:d=60", "-c:v", "libx264", "-f", "matroska", str(tmp_path / "x")],
+                   None, tmp_path / "x", 10 ** 6)
+    assert [process.poll() is not None for process in started] == [True]
+
+
+def test_cancel_during_a_spread_write(tmp_path, often):
+    out = tmp_path / "sortie"
+    with pytest.raises(media.Stopped):
+        media._run([*NOISE, str(out)], lambda: len(often) > 3, out, 50_000_000)
+    assert len(often) == 4  # arrêté aussitôt
+
+
+def test_copy_is_exact_and_never_overwrites(tmp_path, often):
+    (tmp_path / "a").write_bytes(bytes(range(256)) * 4000)
+    media.copy(tmp_path / "a", tmp_path / "b")
+    assert (tmp_path / "b").read_bytes() == (tmp_path / "a").read_bytes()
+    with pytest.raises(FileExistsError):
+        media.copy(tmp_path / "a", tmp_path / "b")
+
+
+# --- la taille annoncée
+
+
+def test_a_busy_picture_is_announced_heavier(tmp_path, small):
+    calm, engine = video(tmp_path / "calme.mkv"), FakeUpscaleEngine()
+    told = []
+    for n, path in enumerate((calm, heavy(tmp_path / "bruit.mkv"))):
+        engine.scan(path, tmp_path / str(n))
+        told.append(engine.scanned(path, tmp_path / str(n)))
+    assert told[1].weight > 3 * told[0].weight > 0
+    for source in told:
+        found, fixed = engine.estimate(source, choice()), engine.estimate(replace(source, weight=None), choice())
+        assert found.work_bytes >= fixed.work_bytes  # jamais moins de place qu'avant
+        assert found.work_bytes > 2 * (found.out_bytes - source.copied_bytes) + source.copied_bytes
+
+
+def test_each_model_has_its_own_weight():
+    source = Source(832, 480, 832, 480, "24/1", 1440, 60.0, "mp4", copied_bytes=0, weight=0.3)
+    sizes = {model.id: FakeUpscaleEngine().estimate(source, choice(model=model.id, resolution="4k")).out_bytes
+             for model in FakeUpscaleEngine().models()}
+    assert sizes["animevideov3"] == min(sizes.values()) and sizes["animevideov3"] < sizes["v2-xsx2"] < sizes["v2-xsx4"]
+
+
+def test_the_assembly_has_its_own_time():
+    source = Source(832, 480, 832, 480, "24/1", 34_526, 1440.0, "mp4", copied_bytes=0, weight=0.3)
+    found = FakeUpscaleEngine().estimate(source, choice(resolution="4k"))
+    assert found.assembly_seconds > found.out_bytes / 64_000_000

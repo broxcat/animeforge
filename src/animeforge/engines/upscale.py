@@ -37,6 +37,14 @@ ENCODER = {"1080p": "x264", "1440p": "x264", "4k": "vaapi"}  # en 4K, x264 doubl
 ENCODED = {"1080p": 245, "1440p": 265, "4k": 550}  # millions de pixels encodés par seconde
 BITS = {"1080p": 0.19, "1440p": 0.185, "4k": 0.095}  # bits par pixel de sortie, plans très détaillés en 832x480
 PRUDENT = 1.5  # place exigée : des morceaux plus lourds que les plus lourds mesurés
+# Bits par pixel de sortie pour un bit par pixel de `Source.weight`, depuis du 832x480 puis du 1920x1080 ; un peu hauts.
+WEIGHTS = {"1080p": (0.75, 1.3), "1440p": (0.65, 1.25), "4k": (0.45, 0.7)}
+CLOSE = 1.15  # place exigée, quand la source a été pesée
+# Poids de la sortie par rapport à animevideov3, en 1080p et 1440p, puis en 4K. x4plus et x2plus : non mesurés.
+HEAVIER = {"animevideov3": (1, 1), "v2-xsx2": (1.15, 1.2), "v2-xsx4": (1.2, 1.4), "x4plus-anime": (1.25, 1.45),
+           "general": (1.1, 1.25), "x4plus": (1.4, 1.5), "x2plus": (1.4, 1.5)}
+WRITING = 55_000_000  # octets assemblés par seconde quand le disque est lent
+LOOK = 2  # secondes pendant lesquelles l'occupation de la carte n'est pas relue
 SOUND = 60_000  # octets par seconde et par piste audio, large
 
 
@@ -105,12 +113,18 @@ class Folders:
 # --- ce que le moteur réel et le moteur simulé font de la même façon
 
 
+def window(model: str, width: int, height: int, rank: int) -> tuple[float, float]:
+    """Taille d'une fenêtre."""
+    (columns, rows), margin = GRIDS[rank], SPECS[model].margin
+    return min(width, (width + 2 * margin * (columns - 1)) / columns + 4), \
+        min(height, (height + 2 * margin * (rows - 1)) / rows + 4)
+
+
 def grid(model: str, width: int, height: int, free: int, least: int = 0) -> tuple[int, int]:
     """Rang dans GRIDS de la plus grande fenêtre qui tient, à partir de `least`, et VRAM qu'elle demande."""
     spec, needed = SPECS[model], 0
-    for rank, (columns, rows) in enumerate(GRIDS):
-        wide = min(width, (width + 2 * spec.margin * (columns - 1)) / columns + 4)
-        high = min(height, (height + 2 * spec.margin * (rows - 1)) / rows + 4)
+    for rank in range(len(GRIDS)):
+        wide, high = window(model, width, height, rank)
         needed = round(BASE_VRAM + spec.memory * wide * high * 1000)
         if rank >= least and needed <= free:
             return rank, needed
@@ -155,6 +169,10 @@ class Files(Upscaler):
             raise Rejected("Le débruitage se règle de 0 à 1, et seulement avec realesr-general-x4v3.")
         return model
 
+    def available(self) -> int:
+        """VRAM sur laquelle compter : elle décide des fenêtres, donc du réglage à prévoir."""
+        return USUAL_FREE
+
     # --- avant de lancer
 
     def inspect(self, source: Path) -> Source:
@@ -193,7 +211,7 @@ class Files(Upscaler):
             "variable_fps", "Cadence variable : l'instant de chaque image est gardé."))
         return replace(found, frames=len(times), fps=f"{rate.numerator}/{rate.denominator}", variable_fps=times.rate is None,
                        duration_s=round(float(times.at(len(times) - 1) - times.at(0) + times.step), 3), notes=notes,
-                       copied_bytes=times.copied)
+                       copied_bytes=times.copied, weight=times.weight)
 
     def times(self, source: Path, work: Path) -> media.Timeline:
         times = media.Timeline.load(work / TIMES, source)
@@ -210,16 +228,36 @@ class Files(Upscaler):
 
     @staticmethod
     def video_bytes(source: Source, choice: Choice, size: tuple[int, int], frames: int) -> int:
-        """Taille habituelle de ces images, une fois encodées."""
+        """Taille à montrer pour ces images, une fois encodées : d'après la source pesée, sinon des plans détaillés."""
+        pixels = round(size[0] * size[1] * frames * HEAVIER.get(choice.model, (1, 1))[choice.resolution == "4k"])
+        if source.weight is not None:
+            low, high = WEIGHTS[choice.resolution]
+            fine = min(2, max(1, source.width * source.height / 650_000)) - 1
+            return 500_000 + round(pixels * source.weight * (low + (high - low) * fine) / 8)
+        return Files.detailed_bytes(source, choice, pixels)
+
+    @staticmethod
+    def detailed_bytes(source: Source, choice: Choice, pixels: int) -> int:
         detail = min(2, max(1, source.width * source.height / 650_000))  # une source plus fine garde plus de détails
-        return 500_000 + round(size[0] * size[1] * frames * BITS[choice.resolution] * detail / 8)  # la première image pèse
+        return 500_000 + round(pixels * BITS[choice.resolution] * detail / 8)  # la première image pèse
+
+    def room(self, source: Source, choice: Choice, size: tuple[int, int], frames: int) -> int:
+        """Place à exiger pour ces images encodées : jamais moins que pour des plans détaillés."""
+        heavy = PRUDENT * self.detailed_bytes(source, choice, round(
+            size[0] * size[1] * frames * HEAVIER.get(choice.model, (1, 1))[choice.resolution == "4k"]))
+        return round(heavy if source.weight is None else max(heavy, CLOSE * self.video_bytes(source, choice, size, frames)))
 
     def estimate(self, source: Source, choice: Choice, seconds: float | None = None) -> Estimate:
         model, size = self.choose(choice), self.target(source, choice.resolution)
         frames = source.frames
         if seconds is not None:
             frames = min(frames, max(1, round(seconds * Fraction(source.fps))))
-        each = frame_seconds(source, choice, size)
+        each, first = frame_seconds(source, choice, size), 0
+        if model:
+            rank, _ = grid(model.id, source.width, source.height, self.available())
+            wide, high = window(model.id, source.width, source.height, rank)
+            each *= max(1, wide * high * GRIDS[rank][0] * GRIDS[rank][1] / (source.width * source.height))
+            first = SPECS[model.id].prepare * wide * high / 1e6
         video = self.video_bytes(source, choice, size, frames)
         kept = 0 if seconds is not None else round(SOUND * source.duration_s * source.audio) \
             if source.copied_bytes is None else source.copied_bytes
@@ -232,10 +270,11 @@ class Files(Upscaler):
             notes.append(Note("slow", "Modèle lent : vérifie la durée annoncée avant de lancer."))
         ready = model is None or self.prepared(source, choice)
         return Estimate(
-            round((STARTUP if model else 1) + frames * (each + 0.0005), 1),
-            0 if ready else round(SPECS[model.id].prepare * source.width * source.height / 1e6, 1),
-            video + kept, round(2 * PRUDENT * video) + kept, model is not None and (source.width, source.height) in MEASURED,
-            round(factor, 3) if factor > 1 else None, tuple(notes))
+            round((STARTUP if model else 1) + frames * each, 1),
+            0 if ready else round(first, 1),
+            video + kept, 2 * self.room(source, choice, size, frames) + kept, model is not None and (source.width, source.height) in MEASURED,
+            round(factor, 3) if factor > 1 else None, tuple(notes),
+            round(1 + frames * 0.0005 + (video + kept) / WRITING, 1))
 
     def playable(self, source: Path, out: Path, cancelled=None) -> None:
         """Copie .mp4 d'un résultat .mkv, pour la page. Sur processeur, sans réencoder l'image."""
@@ -331,7 +370,7 @@ class Files(Upscaler):
         phase("assembling")
         try:
             result = media.assemble(source, times.part(first, last) if sample else times, paths, size, job.out, work,
-                                    job.cancelled, sample)
+                                    job.cancelled, sample, getattr(job, "assembly", None))
         except RuntimeError as error:
             if isinstance(error, (media.Refused, media.Stopped)):
                 raise
@@ -370,6 +409,7 @@ class UpscaleEngine(Files, Program):
         self.work: Path | None = None  # dossier des demandes, tant que le programme vit
         self.number = self.at = 0
         self.measures: dict = {}  # plus hauts depuis le début du dernier calcul
+        self.looked, self.room_left = -LOOK, USUAL_FREE
 
     def models(self) -> list[Model]:
         def reason(model):
@@ -379,15 +419,30 @@ class UpscaleEngine(Files, Program):
                 return "Le fichier de ce modèle n'est pas installé."
         return [replace(model, unavailable=reason(model)) for model in MODELS]
 
+    def available(self) -> int:
+        """Un programme extérieur peut tenir une partie de la carte ; nos moteurs, eux, la rendront."""
+        if time.monotonic() - self.looked > LOOK:
+            try:
+                found = vram.usage()
+                self.room_left = min(USUAL_FREE, found.total - vram.RESTING - found.external) \
+                    if found.external > vram.FOREIGN else USUAL_FREE
+            except Outage:  # illisible ici : le calcul, lui, le dira
+                self.room_left = USUAL_FREE
+            self.looked = time.monotonic()
+        return self.room_left
+
+    def known(self) -> dict:
+        """Les tailles d'image déjà réglées sur la carte."""
+        try:
+            return json.loads(self.folders.registry.read_text())["sizes"]
+        except (OSError, ValueError, KeyError):
+            return {}
+
     def prepared(self, source: Source, choice: Choice) -> bool:
         if choice.model == CLASSIC:
             return True
-        try:
-            known = json.loads(self.folders.registry.read_text())["sizes"]
-        except (OSError, ValueError, KeyError):
-            return False
-        rank, _ = grid(choice.model, source.width, source.height, USUAL_FREE)
-        return size_key(choice.model, source.width, source.height, rank) in known
+        rank, _ = grid(choice.model, source.width, source.height, self.available())
+        return size_key(choice.model, source.width, source.height, rank) in self.known()
 
     def held(self) -> int:
         return measure(self.tree.pids())["vram_programme"] if self.work else 0
@@ -427,7 +482,7 @@ class UpscaleEngine(Files, Program):
         return self.request(seen, choice, size, {
             "source": str(Path(job.source).absolute()), "times": str(Path(job.params["scan"], TIMES).absolute()),
             "first": first, "frames": last - first, "out": str(out.absolute()),
-            "room": round(PRUDENT * self.video_bytes(seen, choice, size, last - first))}, job, progress)
+            "room": self.room(seen, choice, size, last - first)}, job, progress)
 
     def request(self, source: Source, choice: Choice, size: tuple[int, int], more: dict, job: Job, progress=None) -> dict:
         """Une demande au programme, par des fenêtres plus petites s'il manque de mémoire."""
@@ -441,8 +496,11 @@ class UpscaleEngine(Files, Program):
         rank = 0
         while rank < len(GRIDS):
             rank, self.needed = grid(model.id, source.width, source.height, vram.read_vram().free + self.held(), rank)
-            report = self.ask(request | {"grid": GRIDS[rank], "key": size_key(model.id, source.width, source.height, rank)},
-                              job, progress)
+            key = size_key(model.id, source.width, source.height, rank)
+            heard = progress
+            if progress and key not in self.known():  # la place a changé depuis `prepared` : réglage non prévu
+                heard = self.preparing(job, progress)
+            report = self.ask(request | {"grid": GRIDS[rank], "key": key}, job, heard)
             if report["status"] == "disk":
                 raise media.DiskFull(report["error"])
             if report["status"] == "error":
@@ -453,6 +511,18 @@ class UpscaleEngine(Files, Program):
             rank += 1
         raise vram.VramShortage(f"{model.name} ne tient pas en VRAM, même par petites fenêtres. "
                                 f"{vram.usage().blame()}", external=False)
+
+    @staticmethod
+    def preparing(job: Job, progress):
+        """Dit « préparation » jusqu'à la première image faite."""
+        phase, told = getattr(job, "phase", None) or (lambda name: None), []
+        phase("preparing")
+
+        def heard(done):
+            if not told:
+                told.append(phase("upscaling"))
+            progress(done)
+        return heard
 
     def ask(self, request: dict, job: Job, progress) -> dict:
         """Une demande au programme, comme une seule unité du gardien : coupée par la chaleur, elle est refaite."""

@@ -80,6 +80,7 @@ class Source:
     chapters: int = 0
     notes: tuple[Note, ...] = ()
     copied_bytes: int | None = None  # au plus : sons, sous-titres et polices recopiés ; None avant `scanned`
+    weight: float | None = None  # bits par pixel de quelques passages réencodés : calme 0,2, action 1 ; None avant `scanned`
 
 
 @dataclass(frozen=True)
@@ -94,13 +95,14 @@ class Choice:
 class Estimate:
     """Valeurs brutes : la marge de 25 % est ajoutée par la file, jamais par le moteur."""
 
-    compute_seconds: float  # assemblage compris
+    compute_seconds: float  # sans l'assemblage ni la préparation
     prepare_seconds: float  # 0 : la carte est déjà prête pour ce modèle et cette taille
     out_bytes: int  # la taille à montrer : une estimation, l'encodage est à qualité constante
     work_bytes: int  # place à exiger : morceaux, sortie et pistes recopiées à la fois, prudente ; source non comprise
     measured: bool = False  # vrai : vitesse mesurée à cette taille ; sinon extrapolée
     complement: float | None = None  # le modèle n'agrandit pas assez : facteur complété classiquement
     notes: tuple[Note, ...] = ()
+    assembly_seconds: float = 0  # en plus de compute_seconds : écriture étalée et contrôle
 
 
 @dataclass
@@ -119,6 +121,7 @@ class UpscaleJob(Job):
 
     yielding: Callable[[], bool] | None = None  # vrai : finir le morceau en cours, rendre la main et la carte
     phase: Callable[[str], None] | None = None  # « preparing », « upscaling », « assembling »
+    assembly: Callable[[float], None] | None = None  # part écrite, de 0 à 1, pendant « assembling »
 
 
 class Upscaler(Engine):

@@ -13,6 +13,7 @@ import json
 import os
 import queue
 import shutil
+import signal
 import struct
 import subprocess
 import tempfile
@@ -26,6 +27,10 @@ FRAMES = {"1080p": (1920, 1080), "1440p": (2560, 1440), "4k": (3840, 2160)}
 SCALE = "lanczos+accurate_rnd+full_chroma_int+full_chroma_inp"
 RESERVE = 10 * 10**9  # octets toujours libres sur le disque
 ON_THE_WAY = 100  # images données à FFmpeg et pas encore écrites, au plus
+DRAIN = 16 << 20  # octets écrits entre deux vidages : au-delà, le disque fait attendre la base et les pages
+REST = 0.25  # part du vidage laissée ensuite aux autres
+FASTEST = 64_000_000  # octets par seconde : plus vite, ce disque prend de l'avance puis se fige plusieurs secondes
+LONG = 500_000_000  # octets : un fichier plus gros n'est pas réécrit pour mettre son index au début
 RATES = [Fraction(n * 1000, 1001) for n in (24, 30, 48, 60, 120)] + [Fraction(n) for n in (16, 24, 25, 30, 48, 50, 60)]
 IN_MP4 = {"audio": {"aac", "mp3", "ac3", "eac3", "alac", "opus", "flac"}, "subtitle": {"mov_text"},
           "video": {"png", "mjpeg"}}  # une image fixe : la pochette
@@ -74,6 +79,55 @@ def flush(path: Path):
         os.fsync(handle)
     finally:
         os.close(handle)
+
+
+class Drain:
+    """Vide un fichier sur le disque au fur et à mesure qu'un programme l'écrit, et fait attendre ce programme.
+
+    Un seul vidage à la fin, de plusieurs Go, bloquerait toute autre écriture de la machine, base comprise, pendant
+    tout ce temps.
+    """
+
+    def __init__(self, path: Path, process: subprocess.Popen):
+        self.path, self.process, self.done, self.at = path, process, 0, time.monotonic()
+
+    def written(self) -> int:
+        """Octets écrits par le programme. La taille du fichier ne dit rien quand il le réécrit sur place."""
+        try:
+            with open(f"/proc/{self.process.pid}/io") as file:
+                return next(int(line.split()[1]) for line in file if line.startswith("wchar"))
+        except (OSError, StopIteration):
+            return self.done
+
+    def step(self):
+        now = self.written()
+        if now - self.done < DRAIN or not self.path.exists():
+            return
+        self.process.send_signal(signal.SIGSTOP)
+        try:
+            began = time.monotonic()
+            flush(self.path)
+            ended = time.monotonic()
+            time.sleep(max(REST * (ended - began), min(1, (now - self.done) / FASTEST - (ended - self.at))))
+        finally:
+            self.process.send_signal(signal.SIGCONT)
+        self.done, self.at = now, time.monotonic()
+
+
+def copy(source: Path, out: Path):
+    """Copie un fichier en étalant l'écriture ; `out`, neuf, est ensuite acquis, nom compris."""
+    with open(source, "rb") as read, open(out, "xb", buffering=0) as write:
+        while True:
+            began = time.monotonic()
+            if not (block := read.read(DRAIN)):
+                break
+            view = memoryview(block)
+            while view:
+                view = view[write.write(view):]
+            os.fsync(write.fileno())
+            spent = time.monotonic() - began
+            time.sleep(max(REST * spent, len(block) / FASTEST - spent))
+    flush(out.parent)
 
 
 def settle(part: Path, path: Path):
@@ -250,6 +304,7 @@ class Timeline:
     raw_base: Fraction = Fraction(1, 1000)
     raw: list[int] = field(default_factory=list, repr=False)  # instants lus, pour reconnaître chaque image
     copied: int | None = None  # octets du fichier hors des images : au plus ce que l'assemblage recopie
+    weight: float | None = None  # voir `weigh`
 
     def __len__(self):
         return len(self.times)
@@ -271,7 +326,8 @@ class Timeline:
     def save(self, path: Path, source: Path):
         """`source` : la vidéo relevée. Changée depuis, son relevé ne vaut plus rien."""
         text = json.dumps({"source": fingerprint(source), "base": str(self.base), "times": self.times,
-                           "rate": self.rate and str(self.rate), "raw_base": str(self.raw_base), "raw": self.raw, "copied": self.copied})
+                           "rate": self.rate and str(self.rate), "raw_base": str(self.raw_base), "raw": self.raw, "copied": self.copied,
+                           "weight": self.weight})
         part = path.with_name(path.name + ".part")
         part.write_text(text)
         settle(part, path)
@@ -283,7 +339,7 @@ class Timeline:
             if found["source"] != fingerprint(source):
                 return None
             return cls(Fraction(found["base"]), found["times"], found["rate"] and Fraction(found["rate"]),
-                       Fraction(found["raw_base"]), found["raw"], found.get("copied"))
+                       Fraction(found["raw_base"]), found["raw"], found.get("copied"), found.get("weight"))
         except (OSError, ValueError, KeyError):
             return None
 
@@ -384,7 +440,31 @@ def scan(source: Source, progress=None, cancelled=None) -> Timeline:
         if len(raw) < len(packets) else []
     if lost:
         raise Damaged(f"Fichier abîmé : {len(lost)} images illisibles, la première à {min(lost):.1f} s.")
-    return replace(timeline(raw, base, [source.rate]), copied=max(0, source.path.stat().st_size - images))
+    found = replace(timeline(raw, base, [source.rate]), copied=max(0, source.path.stat().st_size - images))
+    return replace(found, weight=weigh(source, found, cancelled))
+
+
+def weigh(source: Source, times: Timeline, cancelled=None) -> float | None:
+    """Bits par pixel de courts passages réencodés à qualité constante, en quelques secondes de processeur.
+
+    Le débit du fichier ne dirait rien : il dépend de son encodeur. None si la mesure échoue, elle n'est pas nécessaire.
+    """
+    passages = 24 if len(times) > 3000 else 8
+    length, size = max(1, min(24, len(times) // passages)), 0
+    for n in range(passages):
+        if cancelled and cancelled():
+            raise Stopped("lecture arrêtée")
+        first = (len(times) - length) * n // (passages - 1)
+        when = max(0, float((times.raw[max(0, first - 1)] + times.raw[first]) * times.raw_base / 2) - source.start)
+        done = subprocess.run(
+            ["ffmpeg", "-nostdin", "-v", "error", *(["-ss", f"{when:.6f}"] if first else []), "-i", f"file:{source.path}",
+             "-map", f"0:{source.index}", "-frames:v", str(length), "-fps_mode", "passthrough", "-c:v", "libx264",
+             "-preset", "veryfast", "-crf", "16", "-pix_fmt", "yuv420p", "-vf", "crop=trunc(iw/2)*2:trunc(ih/2)*2",
+             "-f", "h264", "-"], capture_output=True)
+        if done.returncode or not done.stdout:
+            return None
+        size += len(done.stdout)
+    return round(size * 8 / (passages * length * source.width * source.height), 4)
 
 
 def _line_size(stats: Path) -> int:
@@ -536,6 +616,7 @@ class Writer:
              "-color_range", color["range"], "-fps_mode", "passthrough", "-enc_time_base:v", "demux", *lasting,
              "-video_track_timescale", str(unit), "-f", "mp4", f"file:{path}"], stdin=subprocess.PIPE)
         _widen(self.process.stdin)
+        self.drain = Drain(path, self.process)
         self._put(b"DKIF" + struct.pack("<HH4sHHIIII", 0, 32, b"I420", width, height, unit, times.base.numerator, 0, 0))
 
     def _put(self, data):
@@ -548,6 +629,7 @@ class Writer:
         self._put(struct.pack("<IQ", len(memoryview(image)), self.times.times[self.next] - self.times.times[self.begin]))
         self._put(image)
         self.next += 1
+        self.drain.step()
 
     def finish(self):
         self.process.stdin.close()
@@ -668,11 +750,11 @@ def _render(reader, times, begin, end, size, encoder, out, transform, progress, 
 
 
 def assemble(source: Source, times: Timeline, chunks: list[Path], size: tuple[int, int], out: Path, work: Path,
-             cancelled=None, alone: bool = False) -> dict:
+             cancelled=None, alone: bool = False, progress=None) -> dict:
     """Colle les morceaux, copie sans les changer toutes les autres pistes, contrôle, puis pose `out` d'un coup.
 
     `alone` : un essai, la vidéo seule dans un MP4 ; `times` est alors le relevé de l'extrait. `work` : dossier où
-    écrire les petits fichiers de l'assemblage. Lève Stopped si `cancelled()` devient vrai.
+    écrire les petits fichiers de l'assemblage. Lève Stopped si `cancelled()` devient vrai. `progress(part écrite)`.
     """
     first, done, before, lines = times.at(0), 0, 0, ["ffconcat version 1.0"]
     for chunk in chunks:
@@ -693,14 +775,14 @@ def assemble(source: Source, times: Timeline, chunks: list[Path], size: tuple[in
     free_space(out.parent, needed)
     mp4 = alone or source.container == "mp4"
     options = ["-map", "0:v:0", "-c", "copy"] + ([] if alone else _tracks(source, work))
-    options += ["-movflags", "+faststart", "-video_track_timescale", str(times.base.denominator), "-f", "mp4"] if mp4 \
+    options += [*_index(source, len(times), needed), "-video_track_timescale", str(times.base.denominator), "-f", "mp4"] if mp4 \
         else ["-f", "matroska"]
     part = out.with_name(f".{out.name}.part")
     try:
         # -copyts : les instants de l'original sont gardés tels quels ; la vidéo est posée au sien.
         _run(["-copyts", "-itsoffset", f"{float(first):.6f}", "-f", "concat", "-safe", "0", "-i", str(listed),
               *([] if alone else ["-i", f"file:{source.path.absolute()}"]), *options, f"file:{part.absolute()}"], cancelled,
-             part, needed)
+             part, needed, progress)
         found = verify(source, times, size, part, alone)
         settle(part, out)
     finally:
@@ -708,17 +790,23 @@ def assemble(source: Source, times: Timeline, chunks: list[Path], size: tuple[in
     return found
 
 
-def _run(options: list[str], cancelled=None, out: Path | None = None, needed: int = 0):
+def _run(options: list[str], cancelled=None, out: Path | None = None, needed: int = 0, progress=None):
     """`out` pèsera `needed` octets au plus : arrêté dès que ce qui reste à écrire entamerait la réserve."""
     with tempfile.TemporaryFile("w+", errors="replace") as errors:
         process = subprocess.Popen(["ffmpeg", "-nostdin", "-v", "error", "-y", *options], stderr=errors)
+        drain, said = out and Drain(out, process), 0.0
         try:
             while process.poll() is None:
                 if cancelled and cancelled():
                     raise Stopped("assemblage arrêté")
                 if out:
-                    free_space(out.parent, max(0, needed - (out.stat().st_size if out.exists() else 0)))
-                time.sleep(0.05)
+                    size = out.stat().st_size if out.exists() else 0
+                    free_space(out.parent, max(0, needed - size))
+                    if progress and time.monotonic() - said > 0.5:
+                        said = time.monotonic()
+                        progress(min(1, size / max(1, needed)))
+                    drain.step()
+                time.sleep(0.01 if out else 0.05)
         finally:
             if process.poll() is None:
                 process.kill()
@@ -731,6 +819,18 @@ def _run(options: list[str], cancelled=None, out: Path | None = None, needed: in
             raise RuntimeError(f"Assemblage impossible : {_last(text)}.")
 
 
+def _index(source: Source, frames: int, size: int) -> list[str]:
+    """L'index d'un .mp4 au début, pour qu'un navigateur le lise sans tout charger.
+
+    FFmpeg l'écrit à la fin puis réécrit tout le fichier. Pour un gros fichier, sa place est gardée d'avance, large :
+    44 octets par image ou morceau de son, 200 morceaux de son par seconde et par piste.
+    """
+    if size < LONG:
+        return ["-movflags", "+faststart"]
+    others = sum(s["type"] in ("audio", "subtitle") for s in source.streams)
+    return ["-moov_size", str(2_000_000 + 44 * round(frames + 200 * source.duration * others))]
+
+
 def playable(path: Path, out: Path, cancelled=None):
     """Copie .mp4 d'un résultat .mkv, pour le navigateur : image recopiée telle quelle, premier son seulement."""
     source = probe(path)
@@ -739,13 +839,14 @@ def playable(path: Path, out: Path, cancelled=None):
     if sound:  # tous les navigateurs lisent l'AAC et le MP3
         options += ["-map", f"0:{sound['index']}", *(["-c:a", "copy"] if sound["codec"] in ("aac", "mp3")
                                                      else ["-c:a", "aac", "-b:a", "256k"])]
+    frames = len(packet_times(path, str(source.index))[1])
     needed = path.stat().st_size + (round(32_000 * source.duration) if sound else 0)
     free_space(out.parent, needed)
     part = out.with_name(f".{out.name}.part")
     try:
-        _run(["-i", f"file:{path.absolute()}", *options, "-map_chapters", "-1", "-movflags", "+faststart", "-f", "mp4",
+        _run(["-i", f"file:{path.absolute()}", *options, "-map_chapters", "-1", *_index(source, frames, needed), "-f", "mp4",
               f"file:{part.absolute()}"], cancelled, part, needed)
-        if len(packet_times(part)[1]) != len(packet_times(path, str(source.index))[1]):
+        if len(packet_times(part)[1]) != frames:
             raise RuntimeError("Il manque des images à la copie de lecture.")
         settle(part, out)
     finally:
