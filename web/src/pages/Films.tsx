@@ -7,6 +7,7 @@ import { Queue } from "../components/Queue";
 import { LengthChoice } from "../components/Storyboard";
 import { cx, Empty, Failure, Loading, Picture, Segmented } from "../components/ui";
 import { label, nameOf, useFilms } from "../films";
+import { DiskFull, useDisk } from "../disk";
 import { go } from "../router";
 import { useSaved, useStore } from "../store";
 
@@ -18,10 +19,12 @@ function NewFilm() {
   const [draft, setDraft] = useSaved("film-draft", NEW);
   const [busy, setBusy] = useState(false);
   const idea = draft.idea.trim();
+  const { disk, clear } = useDisk();
   const { price, lacks, afford, agree } = useCredits(), cost = price(draft.length === "short" ? "film_short" : "film_normal");
   const create = async () => {
     if (!idea || busy || !online || !afford(cost)) return;
     setBusy(true);
+    if (!await clear()) { setBusy(false); return; }
     const film = await attempt(() => call<Film>("POST", "films", { idea, length: draft.length, auto: draft.auto, cost: agree(cost) }));
     setBusy(false);
     if (film) { emit("film", film); setDraft({ ...draft, idea: "" }); setTimeout(() => go(`/films/${film.id}`)); } // le brouillon vidé s'enregistre d'abord
@@ -33,9 +36,9 @@ function NewFilm() {
     <div className="new-film-options">
       <LengthChoice value={draft.length} onChange={(length) => setDraft({ ...draft, length })} />
       <Segmented label="Arrêts" value={draft.auto ? "auto" : "stops"} onChange={(v) => setDraft({ ...draft, auto: v === "auto" })} options={[{ id: "stops", label: "Avec mon accord", icon: Hand }, { id: "auto", label: "Sans arrêt", icon: FastForward }]} />
-      <button className="button primary" disabled={!idea || busy || !online} aria-disabled={!!lacks(cost) || undefined} title="Ctrl+Entrée"><ArrowUp size={16} aria-hidden />Créer le film<Cost value={cost} /></button>
+      <button className="button primary" disabled={!idea || busy || !online} aria-disabled={!!lacks(cost) || disk?.level === "full" || undefined} title="Ctrl+Entrée"><ArrowUp size={16} aria-hidden />Créer le film<Cost value={cost} /></button>
     </div>
-    <Lacking cost={cost} />
+    <DiskFull /><Lacking cost={cost} />
     <p className="new-film-note"><Info size={13} aria-hidden /><span>{draft.auto ? "Pour la nuit : la première image réussie de chaque plan est prise, sans contrôle de qualité. Tu pourras refaire un plan ensuite."
       : "Le film s'arrête deux fois pour toi : après le storyboard, puis pour choisir une image par plan."} Il sera muet : les voix et la musique viendront plus tard.</span></p>
   </form>;

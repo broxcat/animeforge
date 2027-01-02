@@ -5,6 +5,7 @@ import { Accounts } from "../components/Accounts";
 import { ActivityCard } from "../components/Activity";
 import { BaseCard, PriceCard } from "../components/Credits";
 import { Queue } from "../components/Queue";
+import { DiskCard } from "../disk";
 import { cx } from "../components/ui";
 import { useStore } from "../store";
 
@@ -14,7 +15,7 @@ export function Administration({ username }: { username: string }) {
     <header><h1 tabIndex={-1}>Administration</h1></header>
     {failed && <CertificateCard />}
     <Accounts admin={username} />
-    <div className="account-columns"><div><BaseCard />{!failed && <CertificateCard />}</div><PriceCard /></div>
+    <div className="account-columns"><div><BaseCard />{!failed && <CertificateCard />}<DiskCard /></div><PriceCard /></div>
     <div className="card"><Queue owners /></div>
     <ActivityCard />
   </main>;

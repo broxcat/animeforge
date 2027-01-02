@@ -5,7 +5,7 @@ import { usePath } from "./router";
 import { useStore } from "./store";
 
 /** La place du premier de la file : son tour n'arrive pas tant que la file est retenue. */
-export const turn = (q: QueueState) => q.error ? "Partira quand la file sera relancée" : q.paused ? "Partira à la reprise de la file" : q.waiting ? "Partira dès que la carte sera libre" : "Ton tour arrive";
+export const turn = (q: QueueState) => q.error ? "Partira quand la file sera relancée" : q.paused ? "Partira à la reprise de la file" : q.waiting ? "Partira tout seul ensuite" : "Ton tour arrive";
 
 const NO_QUEUE: QueueState = { paused: false, waiting: null, error: null, holding: null, entries: [] };
 /** Nom d'une demande. Celle d'un autre compte n'a que son propriétaire, et seulement chez l'administrateur. Celui d'images est le début de leur texte : le serveur peut couper au milieu d'un personnage cité. */

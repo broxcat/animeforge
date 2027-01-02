@@ -280,7 +280,18 @@ Icônes : tailles données à Lucide, de 13 à 28 px selon le bouton.
 - **Comparateur** : un trait à glisser à la souris, au doigt ou aux flèches. Les deux vidéos restent sur la même image.
 - **Durée** : celle du serveur, marge et préparation comprises. L'écran n'ajoute rien.
 - **Annuler** : la confirmation dit si les crédits reviennent, d'après `refundable`.
+- **Taille** : une fourchette, « entre 1,4 et 1,9 Go », et « 1,4 à 1,9 Go » dans la barre du téléphone. Une seule valeur si les bornes s'affichent pareil ou s'écartent de moins de 10 %. Un essai n'annonce pas de taille.
+- **Étapes** : « Préparation de la carte » tant qu'aucune image n'est faite, puis « Agrandissement, 35 % », puis « Assemblage du fichier ». Un temps restant nul ou inconnu ne s'écrit pas.
 - **Suivi** : ce qui calcule d'abord, puis ce qui attend, puis le reste. Un seul trait de couleur : ce qui calcule.
+
+## Réserve disque du serveur (AF-44)
+
+Code : `web/src/disk.tsx`. Le serveur décide ; l'écran relit `GET /api/disk` à l'ouverture, au retour sur l'onglet, toutes les minutes et après un refus.
+
+- **Bandeau** en haut de Générer, Films, Agrandir et Voix, avec la phrase du serveur. Un avertissement (80 %, ou chiffre non fiable) se ferme et revient si l'état change. Un refus (88 %) ne se ferme pas.
+- **Au lancement** : à 88 %, le bouton est grisé mais reste atteignable, avec une phrase à côté. Un clic redemande l'état : si la place est revenue, le calcul part. Un refus propre à un agrandissement reste écrit près de son bouton.
+- **Dans la file** : la phrase d'attente du serveur, puis « Attend de la place » sur l'agrandissement.
+- **Chiffres** : pour l'administrateur seulement, dans le bandeau et dans la carte « Réserve disque du serveur » de la page Administration.
 
 ## États obligatoires d'un écran
 

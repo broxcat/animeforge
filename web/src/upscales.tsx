@@ -21,12 +21,14 @@ export const active = (j: { state: string }) => ["queued", "running", "pausing",
 /** Réglages d'un calcul qui s'écartent du modèle seul. */
 export const options = (j: { denoise: number | null; keep_colors: boolean }) => [j.denoise !== null && `débruitage ${decimal(j.denoise)}`, j.keep_colors && "couleurs d'origine"].filter(Boolean) as string[];
 
+/** Avant la première image, rien ne se calcule encore : jamais « Agrandissement, 0 % ». */
+export const PREPARING = "Préparation de la carte";
 /** L'état d'un calcul en quelques mots. Le code vient de `phase`, jamais du texte. */
 export function jobLabel(j: UpscaleJob): { tone: Tone; text: string } {
   const done = percent(j.frames_done, j.frames_total);
   switch (j.state) {
-    case "queued": return { tone: "wait", text: j.phase === "card" ? "Attend la carte" : j.phase === "yielding" ? "Laisse passer un rendu" : "En file" };
-    case "running": return j.phase === "upscaling" ? { tone: "run", text: `Agrandissement, ${done} %` } : j.phase === "thermal" ? { tone: "wait", text: j.step ?? "Pause, carte trop chaude" } : { tone: "run", text: j.step ?? "En cours" };
+    case "queued": return { tone: "wait", text: j.phase === "card" ? "Attend la carte" : j.phase === "disk" ? "Attend de la place" : j.phase === "yielding" ? "Laisse passer un rendu" : "En file" };
+    case "running": return j.phase === "assembling" ? { tone: "run", text: "Assemblage du fichier" } : j.phase === "preparing" || j.phase === "upscaling" && !j.frames_done ? { tone: "run", text: PREPARING } : j.phase === "upscaling" ? { tone: "run", text: `Agrandissement, ${done} %` } : j.phase === "thermal" ? { tone: "wait", text: j.step ?? "Pause, carte trop chaude" } : { tone: "run", text: j.step ?? "En cours" };
     case "pausing": return { tone: "wait", text: "Pause demandée" };
     case "paused": return { tone: "off", text: `En pause à ${done} %` };
     case "done": return { tone: "ok", text: "Terminé" };

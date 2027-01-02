@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import os
 import shutil
 import sqlite3
 import subprocess
@@ -1198,3 +1199,34 @@ def test_the_time_is_estimated_again_when_the_computation_starts(world, clips):
     engine.run = watched
     world.run()
     assert before < 100 and seen[0] >= 500
+
+
+def test_a_big_film_is_copied_whole_while_the_site_keeps_answering(world, clips, settings, monkeypatch):
+    """100 Mo par la vraie copie étalée (64 Mo/s) : le fichier est entier, et la base reste libre tout du long."""
+    source = settings.projects_dir / "film.mp4"
+    with open(source, "wb") as file:
+        for _ in range(100):
+            file.write(os.urandom(1 << 20))
+    monkeypatch.setattr(upscales, "usable_films", lambda *a: [("f1", "Gros film", {"id": 1, "settings": None, "duration": 4.0}, source)])
+    monkeypatch.setattr(owned.Space, "film", lambda self, db, ident: None)
+
+    def refused(*args):
+        raise OSError(18, "autre disque")
+    monkeypatch.setattr(upscales.os, "link", refused)
+    made, root = [], settings.projects_dir / "upscales"
+    page = world.login(USER, SECRET)  # un autre onglet
+    copying = threading.Thread(target=lambda: made.append(world.client.post("/api/upscales", json={"film": "f1"})))
+    copying.start()
+    during = 0
+    while copying.is_alive():
+        part = sum(p.stat().st_size for p in root.rglob("source.mp4"))
+        if 0 < part < source.stat().st_size:
+            with closing(sqlite3.connect(settings.db_path, timeout=0, isolation_level=None)) as other:
+                other.execute("BEGIN IMMEDIATE")
+                other.execute("COMMIT")
+            assert page.get("/api/upscales").status_code == 200
+            during += 1
+        copying.join(0.1)
+    assert made[0].status_code == 201, made[0].text
+    copied = root / made[0].json()["id"] / "source.mp4"
+    assert during > 3 and copied.read_bytes() == source.read_bytes() and copied.stat().st_ino != source.stat().st_ino

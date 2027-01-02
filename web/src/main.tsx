@@ -6,6 +6,7 @@ import { CleanupNotice } from "./components/Cleanup";
 import { Sidebar } from "./components/Sidebar";
 import { CertificateNotice, Failure, Messages } from "./components/ui";
 import { Canvas } from "./lots/Canvas";
+import { DiskNotice, DiskProvider } from "./disk";
 import { FilmsProvider } from "./films";
 import { Account } from "./pages/Account";
 import { Administration } from "./pages/Administration";
@@ -50,7 +51,7 @@ function Inside({ username }: { username: string }) {
     : path === "/agrandir" ? <Upscale /> : path.startsWith("/agrandir/") ? <UpscalePage key={path} id={path.slice(10)} />
     : admin && path === "/voix" ? <Voices /> : admin && path.startsWith("/voix/") ? <VoicePage key={path} id={path.slice(6)} />
     : path === "/generer" ? <Generate /> : path === "/canvas" && admin ? <Canvas /> : <Home />;
-  return <FilmsProvider><div className="app"><Sidebar />{admin && <CertificateNotice />}{admin && <CleanupNotice />}{page}<Messages /></div></FilmsProvider>;
+  return <FilmsProvider><DiskProvider><div className="app"><Sidebar />{admin && <CertificateNotice />}{admin && <CleanupNotice />}<DiskNotice />{page}<Messages /></div></DiskProvider></FilmsProvider>;
 }
 
 function App() {

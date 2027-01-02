@@ -1,5 +1,5 @@
 /** Agrandissements d'une vidéo : suivi, pause, reprise, annulation, résultat. */
-import { Ban, CircleCheck, Clock, Download, LoaderCircle, Pause, Play, RefreshCw, Thermometer, Trash2, TriangleAlert, X } from "lucide-react";
+import { Ban, CircleCheck, Clock, Download, HardDrive, LoaderCircle, Pause, Play, RefreshCw, Thermometer, Trash2, TriangleAlert, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { about, asked, call, day, many, seconds, weight, type QueueState, type UpscaleDetail, type UpscaleJob, type UpscaleModel } from "../api";
 import { turn, useFilms } from "../films";
@@ -38,12 +38,12 @@ const ICONS = { queued: Clock, running: LoaderCircle, pausing: LoaderCircle, pau
 
 /** La ligne sous le titre : pourquoi on attend, où on en est, ou ce qu'on a obtenu. */
 function news(j: UpscaleJob, queue: QueueState) {
-  const left = j.remaining_s === null ? "" : `encore ${about(j.remaining_s)}`;
+  const left = !j.remaining_s ? "" /* inconnu ou dépassé */ : `encore ${about(j.remaining_s)}`;
   const frames = `${j.frames_done.toLocaleString("fr-FR")} images sur ${j.frames_total.toLocaleString("fr-FR")}`;
   switch (j.state) {
-    case "queued": return j.phase === "card" ? [`${j.waiting ?? j.step ?? ""} Rien n'est perdu.`] : j.phase === "yielding" ? [queue.error || queue.paused ? turn(queue) : "Reprend tout seul ensuite", frames]
+    case "queued": return j.phase === "disk" && queue.waiting ? ["Reprend tout seul ensuite, rien n'est perdu"] /* la raison est juste au-dessus */ : j.phase === "card" || j.phase === "disk" ? [`${j.waiting ?? j.step ?? ""} Rien n'est perdu.`] : j.phase === "yielding" ? [queue.error || queue.paused ? turn(queue) : "Reprend tout seul ensuite", frames]
       : [j.ahead ? `${many(j.ahead, "demande")} devant` : turn(queue), left && `${about(j.remaining_s!)} de calcul`];
-    case "running": return [j.phase === "thermal" ? "Le calcul reprend tout seul dès qu'elle a refroidi" : j.phase === "preparing" ? "Seulement la première fois pour cette taille" : "", j.phase !== "preparing" && j.frames_total > 0 && frames, left];
+    case "running": return [j.phase === "thermal" ? "Le calcul reprend tout seul dès qu'elle a refroidi" : j.phase === "assembling" ? "Toutes les images sont faites" : !j.frames_done ? "Avant la première image, plus long la première fois pour cette taille" : "", j.phase !== "assembling" && j.frames_done > 0 && frames, left];
     case "pausing": return ["Le morceau en cours finit d'abord, une minute au plus", frames];
     case "paused": return [`${frames}, gardées`, left && `${left} après la reprise`];
     case "done": return [];
@@ -62,7 +62,7 @@ export function JobRow({ job: j, models, reload, settle }: { job: UpscaleJob; mo
   const [unread, setUnread] = useState(false);
   const name = nameOfModel(models, j.model), title = `${name}, ${SIZES[j.resolution]}`, state = jobLabel(j), can = (a: UpscaleJob["actions"][number]) => j.actions.includes(a);
   const act = async (route: string) => { setBusy(true); await attempt(() => call("POST", `upscales/jobs/${j.id}/${route}`)); await reload(); setBusy(false); settle(); };
-  const Icon = j.phase === "thermal" && j.state === "running" ? Thermometer : ICONS[j.state];
+  const Icon = j.phase === "thermal" && j.state === "running" ? Thermometer : j.phase === "disk" && j.state === "queued" ? HardDrive : ICONS[j.state];
   const again = j.retry_cost ?? 0, file = `/api/upscales/jobs/${j.id}/file`, r = j.result;
   const spinning = Icon === LoaderCircle;
   // Un .mkv ne se lit pas dans un navigateur : le serveur en prépare une copie, gardée quelques heures.
@@ -74,7 +74,7 @@ export function JobRow({ job: j, models, reload, settle }: { job: UpscaleJob; mo
     <div className="clip-main"><h3 tabIndex={-1}>{title}</h3>
       <small>{[j.state === "done" && "Terminé", `${j.width}×${j.height}`, ...options(j), r && weight(r.bytes), r && perSecond(r.fps), r && `calculé en ${seconds(r.seconds)}`, j.finished && day(j.finished, true)].filter(Boolean).join(" · ")}</small>
       {j.state !== "done" && <p className={cx("clip-state", j.state === "failed" && "bad-text")}><b>{state.text}.</b> {news(j, queue).filter(Boolean).join(" · ")}</p>}
-      {["running", "pausing", "paused", "queued"].includes(j.state) && (j.frames_done > 0 || j.phase === "upscaling") && <div className="progress" role="progressbar" aria-label={`Agrandissement ${title}`} aria-valuenow={percent(j.frames_done, j.frames_total)} aria-valuemin={0} aria-valuemax={100}><i style={{ width: `${percent(j.frames_done, j.frames_total)}%` }} /></div>}
+      {["running", "pausing", "paused", "queued"].includes(j.state) && j.frames_done > 0 && <div className="progress" role="progressbar" aria-label={`Agrandissement ${title}`} aria-valuenow={percent(j.frames_done, j.frames_total)} aria-valuemin={0} aria-valuemax={100}><i style={{ width: `${percent(j.frames_done, j.frames_total)}%` }} /></div>}
       {j.state === "failed" && <small>{[j.chunks_done ? "Ce qui est déjà calculé est gardé : réessayer repart de là" : "", pays && j.refunded && "tes crédits t'ont été rendus"].filter(Boolean).join(" · ")}</small>}
       {[...j.warnings.filter((w) => w.code !== "slow").map((w) => w.text), /* « lent » ne sert qu'avant de lancer */ ...r?.dropped ?? []].map((w) => <p key={w} className="clip-warning"><TriangleAlert size={13} aria-hidden /><span>{w}</span></p>)}
       {r && !r.checked && <p className="clip-warning"><TriangleAlert size={13} aria-hidden /><span>Le contrôle final n'a pas été fait : compare avec l'original avant de l'effacer.</span></p>}

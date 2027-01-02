@@ -6,6 +6,7 @@ import {
 import { useEffect, useLayoutEffect, useRef, useState, type AnimationEvent } from "react";
 import { call, emit, events, many, received, seconds, type Media } from "../api";
 import { useFilms } from "../films";
+import { DiskFull, useDisk } from "../disk";
 import { useStore } from "../store";
 import { Cost, Lacking, useCredits } from "./Credits";
 import { PromptInput, PromptText, type PromptHandle } from "./PromptInput";
@@ -25,6 +26,7 @@ export function CreationBar({ compact = false, onCreated }: { compact?: boolean;
   const { studio, gpu, draft, setDraft, project, attempt, online, admin } = useStore();
   const { pays, price, lacks, afford, agree } = useCredits();
   const { queue } = useFilms();
+  const { disk, clear } = useDisk(), full = disk?.level === "full";
   const [open, setOpen] = useState(!compact);
   const [busy, setBusy] = useState(false);
   const root = useRef<HTMLDivElement>(null);
@@ -96,6 +98,7 @@ export function CreationBar({ compact = false, onCreated }: { compact?: boolean;
     if (!draft.prompt.trim()) { focusBar(); return; }
     if (!afford(cost)) return;
     setBusy(true);
+    if (!await clear()) { setBusy(false); return; }
     const made = await attempt(() => call<{ items: Media[] }>("POST", "creations", {
       project: project.id, prompt: draft.prompt, model: model.id, resolution, ratio, count: draft.count, seed: draft.seed, cost: agree(cost),
     }));
@@ -112,7 +115,7 @@ export function CreationBar({ compact = false, onCreated }: { compact?: boolean;
       {draft.prompt.trim() ? <PromptText text={draft.prompt} /> : <span className="muted">Décris l'image à créer, en anglais</span>}
     </button>
     <Cost value={cost} short />
-    <button type="button" className="round-send" disabled={busy || !online} aria-disabled={short || undefined} aria-label="Générer" title={`Générer, environ ${seconds(estimate)}${waits}`} onClick={submit}><ArrowUp size={19} /></button>
+    <button type="button" className="round-send" disabled={busy || !online} aria-disabled={short || full || undefined} aria-label="Générer" title={`Générer, environ ${seconds(estimate)}${waits}`} onClick={submit}><ArrowUp size={19} /></button>
   </div>;
 
   return <div ref={root} className="creation-bar" onAnimationEnd={resized} onKeyDown={(e) => { if (compact && e.key === "Escape") fold(); }}>
@@ -127,7 +130,7 @@ export function CreationBar({ compact = false, onCreated }: { compact?: boolean;
     </div>
     {waits && <p className="language quiet"><Info size={13} aria-hidden />{queue.error || queue.paused ? `La ${waits.slice(2)} : tes images attendront.` : `Tes images passeront${waits.slice(1)}.`}</p>}
     {french && <p className="language" role="status"><Info size={13} aria-hidden />Ce texte semble être en français. Anima le suit mal : écris-le en anglais.</p>}
-    <Lacking cost={cost} />
+    <DiskFull /><Lacking cost={cost} />
     <div className="bar-bottom">
       <div className="pills" onFocus={reveal}>
         <Popover className="pill" label="Type de création : Image" button={<><ImageIcon size={15} aria-hidden /><span>Image</span><ChevronDown size={14} aria-hidden /></>}>
@@ -149,7 +152,7 @@ export function CreationBar({ compact = false, onCreated }: { compact?: boolean;
       <div className="bar-actions">
         <button type="button" className="icon-button" aria-label="Vider la barre" title="Vider la barre" disabled={!draft.prompt && draft.seed === null}
           onClick={() => { setDraft({ prompt: "", seed: null }); input.current?.focus(); }}><Eraser size={17} /></button>
-        <button type="button" className="button primary generate" disabled={busy || !online} aria-disabled={short || undefined} title={`Ctrl+Entrée${waits}`} onClick={submit}>
+        <button type="button" className="button primary generate" disabled={busy || !online} aria-disabled={short || full || undefined} title={`Ctrl+Entrée${waits}`} onClick={submit}>
           <span className="estimate">≈ {seconds(estimate)}</span><Cost value={cost} short />Générer</button>
       </div>
     </div>

@@ -103,7 +103,7 @@ export interface UpscaleModel {
   id: string; name: string; group: "anime" | "real"; sentence: string; scale: number; default: boolean; unconfirmed: boolean; slow: boolean;
   denoise: { min: number; max: number; default: number } | null; unavailable: string | null;
 }
-export type Phase = "preparing" | "upscaling" | "assembling" | "thermal" | "card" | "yielding";
+export type Phase = "preparing" | "upscaling" | "assembling" | "thermal" | "card" | "disk" | "yielding";
 export type JobState = "queued" | "running" | "pausing" | "paused" | "done" | "failed" | "cancelled";
 /** La vidéo entière. `refundable` : annuler maintenant rend les crédits. */
 export interface UpscaleJob {
@@ -132,12 +132,18 @@ export interface UpscaleShelf {
   disk: { free_bytes: number; reserve_bytes: number; available_bytes: number }; quota: { used_bytes: number; limit_bytes: number | null };
   active_sample: { video: string; sample: string } | null; preparation: Preparation[];
 }
-export interface Forecast { seconds: number; preparation_seconds: number; measured: boolean; bytes: number; work_bytes: number; enough_room: boolean; room_reason: string | null; complement: number | null; sample_seconds: number; warnings: Flag[] }
+export interface Forecast { seconds: number; preparation_seconds: number; measured: boolean; bytes: number; out_bytes_low: number; out_bytes_high: number; work_bytes: number; enough_room: boolean; room_reason: string | null; complement: number | null; sample_seconds: number; warnings: Flag[] }
 export interface Estimate { resolution: Size; width: number; height: number; container: string; container_reason: string | null; cost: number; starts_in: number; models: Record<string, Forecast> }
 export interface UpscaleLive { id: string; job: string; model: string; phase: Phase | null; step: string | null; frames_done: number; frames_total: number; elapsed: number; remaining_s: number | null }
 
 export const takeFile = (id: number) => `/api/takes/${id}/file`;
 export const takeThumb = (id: number) => `/api/takes/${id}/thumb`;
+
+/** Réserve disque du serveur (AF-44). `warn` : 80 % ou chiffre non fiable ; `full` : 88 %, rien de nouveau n'est accepté. Les chiffres ne sont montrés qu'à l'administrateur. */
+export interface Disk {
+  level: "ok" | "warn" | "full"; reliable: boolean; message: string | null; percent?: number | null; age_s?: number | null;
+  data_percent?: number | null; meta_percent?: number | null; size_bytes?: number | null; pending_bytes?: number | null;
+}
 
 /** Suppression automatique. `days` vaut null pour « jamais » ; `suspended` : phrase, si elle s'est arrêtée par prudence. */
 export interface Cleanup {
@@ -199,6 +205,7 @@ export async function call<T>(method: string, path: string, body?: unknown, time
   }
   if (reply.status === 401 && path !== "session") emit("signed-out");
   if (reply.status === 402 || reply.status === 409 && data?.cost !== undefined) emit("recount"); // le solde ou le coût affiché n'était plus le bon
+  if (reply.status === 507 && data?.pool) emit("disk"); // réserve du serveur : le bandeau se met à jour
   throw refusal(data, reply.status);
 }
 
@@ -254,4 +261,12 @@ export function weight(bytes: number) {
   const [size, unit] = bytes >= 1e9 ? [bytes / 1e9, "Go"] : bytes >= 1e6 ? [bytes / 1e6, "Mo"] : [bytes / 1e3, "ko"];
   return `${size.toLocaleString("fr-FR", { maximumFractionDigits: size < 10 ? 1 : 0 })} ${unit}`;
 }
+/** Une taille annoncée : « entre 1,4 et 1,9 Go », ou une seule valeur si les bornes se touchent. `short` : « 1,4 à 1,9 Go ». */
+export function weights({ bytes, out_bytes_low: low, out_bytes_high: high }: { bytes: number; out_bytes_low: number; out_bytes_high: number }, short = false) {
+  const [a, b] = [weight(low), weight(high)];
+  if (a === b || high < low * 1.1) return `${short ? "" : "environ "}${weight(bytes)}`.replaceAll(" ", "\u00a0");
+  const [n, unit] = a.split(/ (?=\D+$)/), from = b.endsWith(` ${unit}`) ? n : a;
+  return (short ? `${from} à ${b}` : `entre ${from} et ${b}`).replaceAll(" ", "\u00a0");
+}
+export const decimal1 = (value: number) => value.toLocaleString("fr-FR", { maximumFractionDigits: 1 });
 export const go = (value: number) => `${value.toLocaleString("fr-FR", { maximumFractionDigits: 1 })} Go`;

@@ -202,7 +202,9 @@ def test_etats(bare, open_page, clip, width):
     pick(page, names["animevideov3"])
     launch(page)
     job = row(page, name)
-    expect(job).to_contain_text("Agrandissement,", timeout=20_000)
+    me.until({"id": bare.rows("SELECT id FROM upscale_jobs")[0][0], "video": video}, "running", phase="upscaling")
+    expect(job).to_contain_text("Préparation de la carte", timeout=5_000)  # aucune image faite : jamais « 0 % »
+    expect(job).not_to_contain_text("Agrandissement,")
     eye.look("agrandir-10-calcul")
     job.get_by_role("button", name="Pause").click()
     expect(job).to_contain_text("Pause demandée")
@@ -219,7 +221,7 @@ def test_etats(bare, open_page, clip, width):
     eye.look("agrandir-13-echec")
     bare.mode("hold:upscale")
     job.get_by_role("button", name="Réessayer").click()
-    expect(job).to_contain_text("Agrandissement,", timeout=20_000)
+    expect(job).to_contain_text(re.compile(r"Agrandissement, [1-9]\d* %"), timeout=20_000)  # des morceaux sont déjà faits
     job.get_by_role("button", name=re.compile("^Annuler : ")).click()
     eye.look("agrandir-14-annuler", focus=False)
     page.get_by_role("dialog").get_by_role("button", name="Annuler l'agrandissement").click()

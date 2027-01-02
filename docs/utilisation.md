@@ -217,13 +217,14 @@ Une vidéo plus nette, en 1080p, 1440p ou 4K. La cadence, le son et les sous-tit
 1. **Choisir un fichier** MP4, MKV ou MOV, ou **Prendre un film du site**. La vidéo est relue en entier avant d'être acceptée.
 2. **Essaie avant de lancer** : place le début de l'extrait, coche 1 à 4 modèles, puis **Essayer**. Un seul essai à la fois.
 3. **Compare** : glisse le trait, à la souris, au doigt ou avec les flèches. Le menu de chaque côté change le modèle. **×2** et **×4** grossissent.
-4. **Règle** le modèle et la résolution. La durée, le poids et le coût s'affichent avant de lancer. Un modèle **Lent** demande une confirmation.
+4. **Règle** le modèle et la résolution. La durée, la taille et le coût s'affichent avant de lancer. La taille est une fourchette : elle dépend des images. Un modèle **Lent** demande une confirmation.
 5. **Agrandir**. Tu peux fermer la page : le calcul continue.
 
 - **Modèles** : un groupe pour l'anime, un pour les images réelles. Le choix par défaut des images réelles reste à confirmer.
 - **Garder les couleurs d'origine** : le modèle redessine les traits, les couleurs viennent de ta vidéo. Désactivé au départ.
 - **Petits visages** : ils peuvent être simplifiés. Regarde-les pendant l'essai.
 - **Préparation de la carte** : la première fois pour une taille, la carte se règle. L'administrateur peut le faire d'avance, en bas de la page.
+- **Assemblage du fichier** : toutes les images sont faites, le fichier s'écrit et se contrôle. Cela peut prendre plusieurs minutes.
 - **Pause** garde ce qui est calculé. **Annuler** le perd : les crédits ne reviennent que si rien n'a commencé, et la confirmation le dit.
 - **Réessayer** repart de ce qui est déjà calculé.
 - **Regarder** : un résultat MP4 s'ouvre tout de suite. Un MKV est d'abord préparé pour le navigateur, puis s'ouvre seul. Cette copie n'a pas les sous-titres ; **Télécharger** donne toujours le fichier complet.
@@ -246,6 +247,16 @@ La file est dans la page **Films**, et derrière le bouton à liste numérotée 
 - **Une voix** : son nom ouvre sa page. Une voix créée au terminal n'a pas de page ; la croix l'annule aussi.
 
 Un film qui attend ton accord sort de la file. Validé, il revient à la fin.
+
+### Quand le disque du serveur se remplit
+
+Un bandeau le dit en haut de Générer, Films, Agrandir et Voix.
+
+- **À partir de 80 %** : un avertissement. Tout marche encore ; supprime ce qui ne sert plus.
+- **À partir de 88 %** : plus aucun calcul ni dépôt n'est accepté, et aucun crédit n'est pris. Une demande déjà en file attend, puis repart seule quand la place revient.
+- **Remplissage inconnu** : les gros calculs sont refusés par prudence, les images et les films passent.
+
+L'administrateur voit les pourcentages dans le bandeau et dans la page **Administration**.
 
 Dans Générer, chaque image demandée a sa tuile :
 
@@ -425,9 +436,10 @@ L'administrateur a aussi un bouton **Administration**, en haut de la page.
 
 ### Administration
 
-Pour l'administrateur seulement : menu **…**, puis **Administration**. La page réunit les comptes, les crédits de base, les prix, le certificat, la file et l'activité.
+Pour l'administrateur seulement : menu **…**, puis **Administration**. La page réunit les comptes, les crédits de base, les prix, le certificat, la réserve disque, la file et l'activité.
 
 - **Certificat HTTPS** : sa date de fin. Il se renouvelle seul ; si cela échoue, une alerte s'affiche en haut de chaque page, et **Voir** mène ici.
+- **Réserve disque du serveur** : son remplissage réel, l'âge du relevé et ce qui reste à écrire. Voir [Quand le disque du serveur se remplit](#quand-le-disque-du-serveur-se-remplit).
 - **File d'attente** : la même que dans **Films**, avec le compte à qui est chaque demande. Le titre et le texte d'un autre ne s'affichent jamais. Voir [File d'attente](#file-dattente).
 - **Activité** : comptes créés, désactivés ou supprimés, espaces ouverts, crédits donnés, dépensés et rendus, prix changés. La plus récente d'abord ; **Afficher la suite** remonte plus loin. Les connexions n'y sont pas.
 

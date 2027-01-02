@@ -4,8 +4,9 @@ import { useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { about, call, many, type Estimate, type Sample, type SampleItem, type Size, type UpscaleDetail, type UpscaleShelf } from "../api";
 import { go } from "../router";
+import { DiskFull, useDisk } from "../disk";
 import { useStore } from "../store";
-import { clock, nameOfModel, percent, SIZES } from "../upscales";
+import { clock, nameOfModel, percent, PREPARING, SIZES } from "../upscales";
 import { Cost, Lacking, useCredits } from "./Credits";
 import { UpscaleCompare } from "./UpscaleCompare";
 import { cx } from "./ui";
@@ -36,6 +37,7 @@ function Setup({ video: v, shelf, estimate, model, resolution, denoise, keep, re
 }) {
   const { attempt, online } = useStore();
   const { lacks, afford, agree } = useCredits();
+  const { disk, clear } = useDisk();
   const { limits, active_sample: other } = shelf, total = v.info!.duration_s, length = Math.min(limits.sample_seconds, total), latest = Math.max(0, total - length);
   const [start, setStart] = useState(() => Math.floor(Math.min(latest, total / 3)));
   const [shown, setShown] = useState(start); // l'image suit le curseur une fois posé
@@ -50,6 +52,7 @@ function Setup({ video: v, shelf, estimate, model, resolution, denoise, keep, re
   const send = async () => {
     if (!afford(cost)) return;
     setBusy(true);
+    if (!await clear()) { setBusy(false); return; }
     const made = await attempt(() => call<Sample>("POST", `upscales/${v.id}/samples`, { models: usable.filter((m) => chosen.includes(m.id)).map((m) => m.id), resolution, start_s: start, denoise: denoise ?? undefined, keep_colors: keep, cost: agree(cost) }));
     setBusy(false);
     if (made) await done();
@@ -63,9 +66,9 @@ function Setup({ video: v, shelf, estimate, model, resolution, denoise, keep, re
       <div>{usable.map((m) => { const on = chosen.includes(m.id); return <label key={m.id} className={cx("sample-model", on && "on", !on && full && "off")}>
         <input type="checkbox" checked={on} disabled={!on && full} onChange={() => flip(m.id)} /><span>{m.name}<small>{estimate?.models[m.id] ? about(estimate.models[m.id].sample_seconds) : " "}</small></span></label>; })}</div></fieldset>
     {other && <p className="warn-line" role="status"><Clock size={14} aria-hidden /><span>Un essai est déjà en cours{other.video === v.id ? "." : <> sur une autre vidéo. <a href={`/agrandir/${other.video}`} onClick={(e) => { e.preventDefault(); go(`/agrandir/${other.video}`); }}>Le voir</a></>}</span></p>}
-    <Lacking cost={cost} />
+    <DiskFull /><Lacking cost={cost} />
     <div className="sample-go"><small>{[time > 0 && `${about(time)} de calcul`, replaces && "remplace l'essai précédent"].filter(Boolean).join(" · ")}</small>
-      <button className="button" disabled={blocked} aria-disabled={!!lacks(cost) || undefined}>{busy ? <LoaderCircle size={15} className="spin" aria-hidden /> : <FlaskConical size={15} aria-hidden />}Essayer {Math.round(length)} s{chosen.length > 1 && `, ${many(chosen.length, "modèle")}`}<Cost value={cost} /></button></div>
+      <button className="button" disabled={blocked} aria-disabled={!!lacks(cost) || disk?.level === "full" || undefined}>{busy ? <LoaderCircle size={15} className="spin" aria-hidden /> : <FlaskConical size={15} aria-hidden />}Essayer {Math.round(length)} s{chosen.length > 1 && `, ${many(chosen.length, "modèle")}`}<Cost value={cost} /></button></div>
   </form>;
 }
 
@@ -78,8 +81,8 @@ function Items({ sample: s, shelf, running, reload }: { sample: Sample; shelf: U
   if (!rows.length) return null;
   return <div className="sample-items"><ul>{rows.map((i) => {
     const hot = i.phase === "thermal", Icon = i.state === "done" ? CircleCheck : i.state === "failed" ? TriangleAlert : hot ? Thermometer : i.state === "running" ? LoaderCircle : Clock;
-    const part = i.state === "running" && i.phase === "upscaling" && i.total ? `, ${percent(i.done ?? 0, i.total)} %` : "";
-    return <li key={i.name} className={i.state}><Icon size={15} className={cx(Icon === LoaderCircle && "spin")} aria-hidden /><b>{i.name}</b><span>{i.error ?? i.waiting ?? `${i.state === "running" ? i.step ?? TEXT.running : TEXT[i.state]}${part}`}</span></li>;
+    const part = i.state === "running" && i.phase === "upscaling" && i.done && i.total ? `, ${percent(i.done, i.total)} %` : "";
+    return <li key={i.name} className={i.state}><Icon size={15} className={cx(Icon === LoaderCircle && "spin")} aria-hidden /><b>{i.name}</b><span>{i.error ?? i.waiting ?? `${i.state === "running" ? i.phase === "upscaling" && i.done === 0 ? PREPARING : i.step ?? TEXT.running : TEXT[i.state]}${part}`}</span></li>;
   })}</ul>
     {running && <button type="button" className="button small" disabled={busy} onClick={async () => { setBusy(true); await attempt(() => call("POST", `upscales/samples/${s.id}/cancel`)); await reload(); setBusy(false); }}><X size={14} aria-hidden />Annuler l'essai</button>}</div>;
 }
