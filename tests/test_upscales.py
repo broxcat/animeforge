@@ -952,7 +952,8 @@ def test_a_disk_filling_up_during_a_computation_fails_it_keeps_the_chunks_and_ca
 def sized_engine(world, out=1000, work=10**6):
     engine = world.studio.engines.upscale
     estimate = engine.estimate
-    engine.estimate = lambda *a, **k: replace(estimate(*a, **k), out_bytes=out, work_bytes=work)
+    engine.estimate = lambda *a, **k: replace(estimate(*a, **k), out_bytes=out, out_bytes_low=0, out_bytes_high=0,
+                                              work_bytes=work)
 
 
 def test_the_account_limit_counts_what_will_stay_not_the_room_needed_to_work(world, clips, settings, free):
@@ -1230,3 +1231,53 @@ def test_a_big_film_is_copied_whole_while_the_site_keeps_answering(world, clips,
     assert made[0].status_code == 201, made[0].text
     copied = root / made[0].json()["id"] / "source.mp4"
     assert during > 3 and copied.read_bytes() == source.read_bytes() and copied.stat().st_ino != source.stat().st_ino
+
+
+def ranged_engine(world, low=800, out=1000, high=1600):
+    engine = world.studio.engines.upscale
+    estimate = engine.estimate
+    engine.estimate = lambda *a, **k: replace(estimate(*a, **k), out_bytes=out, out_bytes_low=low,
+                                              out_bytes_high=high, work_bytes=10**6)
+
+
+def test_the_size_is_a_range_and_the_account_counts_its_top(world, clips, settings):
+    world.credit(100)
+    ident = world.video(clips(), world.friend)
+    assert "weights" not in world.friend.get(f"/api/upscales/{ident}").json()["info"]
+    used = world.friend.get("/api/upscales").json()["quota"]["used_bytes"]
+    world.restart(replace(settings, upscale_quota_bytes=used + 1500))
+    ranged_engine(world)
+
+    def told():
+        found = world.friend.post(f"/api/upscales/{ident}/estimate", json={"resolution": "1080p"}).json()
+        return found["models"]["animevideov3"]
+    model = told()
+    assert (model["out_bytes_low"], model["bytes"], model["out_bytes_high"]) == (800, 1000, 1600)
+    assert not model["enough_room"] and world.render(ident, world.friend).status_code == 413
+    ranged_engine(world, low=0, high=0)  # pas de fourchette : la valeur seule
+    model = told()
+    assert (model["out_bytes_low"], model["bytes"], model["out_bytes_high"]) == (1000, 1000, 1000)
+    ranged_engine(world, high=1400)
+    assert world.render(ident, world.friend).status_code == 201
+    assert world.friend.get("/api/upscales").json()["quota"]["used_bytes"] == used + 1400
+
+
+def test_the_reserved_place_follows_the_range_as_it_narrows(world, clips, settings):
+    world.credit(100)
+    ident = world.video(clips(), world.friend)
+    ranged_engine(world, high=10**7)
+    assert world.render(ident, world.friend).status_code == 201
+    engine, seen = world.studio.engines.upscale, []
+    run = engine.run
+
+    def narrowing(job):
+        if job.size:  # le calcul, pas la préparation
+            job.size(0, 0)  # aucune : rien ne change
+            seen.append(world.rows("SELECT out_bytes FROM upscale_jobs")[0][0])
+            job.size(5, 7)
+            seen.append(world.rows("SELECT out_bytes FROM upscale_jobs")[0][0])
+            job = replace(job, size=None)
+        return run(job)
+    engine.run = narrowing
+    world.run()
+    assert seen == [10**7, 7]

@@ -227,6 +227,11 @@ def announced(estimate: Estimate) -> int:
     return math.ceil((estimate.compute_seconds + estimate.prepare_seconds + estimate.assembly_seconds) * MARGIN)
 
 
+def most_bytes(estimate: Estimate) -> int:
+    """La taille qu'on réserve et qu'on compare à la place du compte : le haut de la fourchette, s'il y en a une."""
+    return estimate.out_bytes_high or estimate.out_bytes
+
+
 def price(db: Database, video_seconds: float, resolution: str) -> int:
     """Par minute de vidéo commencée."""
     return max(1, math.ceil(video_seconds / 60)) * credits.prices(db.conn)[PRICE_KEYS[resolution]]
@@ -616,10 +621,12 @@ def estimate(db: Database, settings: Settings, engine, space, ident: str, resolu
         if model.group == ANIME:
             notes.append({"code": "small_faces", "text": "Les petits visages peuvent être simplifiés."})
         models[model.id] = {"seconds": announced(found), "preparation_seconds": math.ceil(found.prepare_seconds * MARGIN),
-                            "measured": found.measured, "bytes": found.out_bytes, "work_bytes": found.work_bytes,
-                            "enough_room": found.work_bytes <= free and found.out_bytes <= room, "complement": found.complement,
+                            "measured": found.measured, "bytes": found.out_bytes,
+                            "out_bytes_low": found.out_bytes_low or found.out_bytes, "out_bytes_high": most_bytes(found),
+                            "work_bytes": found.work_bytes,
+                            "enough_room": found.work_bytes <= free and most_bytes(found) <= room, "complement": found.complement,
                             "room_reason": "Ta place pour Agrandir est pleine : supprime des vidéos."
-                            if found.out_bytes > room else "Le disque n'a pas assez de place : supprime des vidéos."
+                            if most_bytes(found) > room else "Le disque n'a pas assez de place : supprime des vidéos."
                             if found.work_bytes > free else None,
                             "sample_seconds": announced(sample), "warnings": notes}
     cost = 0 if credits.free_of_charge(db.conn, space) else price(db, source.duration_s, resolution)
@@ -637,7 +644,7 @@ def render(db: Database, settings: Settings, engine, space, ident: str, model: s
         choice = choice_of(engine, model, resolution, denoise, keep_colors)
         width, height = target(engine, source, resolution)
         found = engine.estimate(source, choice)
-        require_quota(db, settings, space, found.out_bytes)
+        require_quota(db, settings, space, most_bytes(found))
         require_disk(settings, found.work_bytes)
         reserve.require(db, settings, found.work_bytes)
         job, paid = secrets.token_hex(6), credits.new_job()
@@ -645,7 +652,7 @@ def render(db: Database, settings: Settings, engine, space, ident: str, model: s
         credits.charge(db.conn, space, [(paid, PRICE_KEYS[resolution], amount)])
         insert_job(db, id=job, video=ident, kind="render", choice=json.dumps(asdict(choice)), width=width,
                    height=height, work_bytes=found.work_bytes, assembly=found.assembly_seconds, container=source.container, cost=0 if credits.free_of_charge(db.conn, space)
-                   else amount, paid=paid, estimate=announced(found), out_bytes=found.out_bytes,
+                   else amount, paid=paid, estimate=announced(found), out_bytes=most_bytes(found),
                    frames_total=source.frames,
                    warnings=json.dumps([asdict(n) for n in found.notes]))
         touch(db, ident)
@@ -665,14 +672,14 @@ def retry(db: Database, settings: Settings, engine, space, ident: str) -> str:
         choice = Choice(**json.loads(job["choice"]))
         choice_of(engine, choice.model, choice.resolution, choice.denoise, choice.keep_colors)
         found = engine.estimate(source, choice)
-        require_quota(db, settings, space, found.out_bytes - tree_size(job_folder(settings, job)))
+        require_quota(db, settings, space, most_bytes(found) - tree_size(job_folder(settings, job)))
         require_disk(settings, found.work_bytes - tree_size(job_folder(settings, job)))
         reserve.require(db, settings, found.work_bytes - tree_size(job_folder(settings, job)))
         paid, amount = credits.new_job(), price(db, source.duration_s, choice.resolution)
         credits.charge(db.conn, space, [(paid, PRICE_KEYS[choice.resolution], amount)])
         update(db, ident, state="queued", error=None, finished=None, started=0, refunded=0, paid=paid,
                cost=0 if credits.free_of_charge(db.conn, space) else amount, estimate=announced(found),
-               out_bytes=found.out_bytes, work_bytes=found.work_bytes, assembly=found.assembly_seconds)
+               out_bytes=most_bytes(found), work_bytes=found.work_bytes, assembly=found.assembly_seconds)
         touch(db, job["video"])
         filmqueue.sync(db)
     return job["video"]
@@ -705,7 +712,7 @@ def sample(db: Database, settings: Settings, engine, space, ident: str, models: 
         estimates = [engine.estimate(source, c, seconds=seconds) for c in choices]
         old = [r["id"] for r in db.conn.execute("SELECT id FROM upscale_samples WHERE video = ?", (ident,))]
         gone = [job for job in jobs_of(db, ident, "sample")]
-        require_quota(db, settings, space, sum(e.out_bytes for e in estimates)
+        require_quota(db, settings, space, sum(map(most_bytes, estimates))
                       - sum(tree_size(job_folder(settings, job)) for job in gone))
         require_disk(settings, sum(e.work_bytes for e in estimates))
         reserve.require(db, settings, sum(e.work_bytes for e in estimates))
@@ -718,7 +725,7 @@ def sample(db: Database, settings: Settings, engine, space, ident: str, models: 
             found = None if choice.model == CLASSIC else engine.estimate(source, choice, seconds=seconds)
             insert_job(db, video=ident, kind="sample", sample=group, choice=json.dumps(asdict(choice)), width=width,
                        height=height, container="mp4", estimate=announced(found) if found else 0,
-                       out_bytes=found.out_bytes if found else 0, work_bytes=found.work_bytes if found else 0,
+                       out_bytes=most_bytes(found) if found else 0, work_bytes=found.work_bytes if found else 0,
                        assembly=found.assembly_seconds if found else 0,
                        frames_total=round(seconds * Fraction(source.fps)))
         touch(db, ident)
@@ -1037,6 +1044,12 @@ class Computation:
                 update(db, self.job, elapsed=self.base + self.spent())
         self.told(self.job, self.phase_name, done, total)
 
+    def narrowed(self, low: int, high: int):
+        """Après un morceau, le moteur resserre la fourchette : la place réservée suit son haut. (0, 0) : aucune."""
+        if high:
+            with self.database() as db:
+                update(db, self.job, out_bytes=high)
+
     def run(self) -> str:
         """Rend « done » ou « yielded »."""
         with self.database() as db:
@@ -1071,7 +1084,7 @@ class Computation:
         try:
             found = self.engine.run(UpscaleJob(
                 STEP, "", source=source_path(self.settings, video), out=out, params=params, progress=self.progress,
-                phase=self.phase, **self.hooks))
+                phase=self.phase, size=self.narrowed, **self.hooks))
         finally:
             with self.database() as db:
                 update(db, self.job, elapsed=self.base + self.spent())
@@ -1301,7 +1314,7 @@ def video_view(db: Database, settings: Settings, engine, video, context: dict, d
     if ready:
         info = asdict(info_of(video))
         warnings = info.pop("notes")
-        info.pop("container"), info.pop("container_reason"), info.pop("copied_bytes")
+        info.pop("container"), info.pop("container_reason"), info.pop("copied_bytes"), info.pop("weights")
     renders = jobs_of(db, video["id"], "render")
     busy = any(j["state"] in ACTIVE for j in jobs_of(db, video["id"]))
     running = next((j for j in renders if j["state"] in ("running", "pausing")), None)

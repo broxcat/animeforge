@@ -297,7 +297,7 @@ CREATE TABLE IF NOT EXISTS upscale_jobs (
     height INTEGER,
     container TEXT,
     estimate REAL,                              -- secondes annoncées, marge comprise
-    out_bytes INTEGER,                          -- sortie annoncée : réservée dans la place du compte
+    out_bytes INTEGER,                          -- haut de la sortie annoncée : réservé dans la place du compte
     assembly REAL,                              -- secondes d'assemblage annoncées par le moteur, sans marge
     work_bytes INTEGER,                         -- tout ce qu'il écrira : compté dans la réserve de l'hôte (AF-44)
     frames_done INTEGER,
