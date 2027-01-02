@@ -547,7 +547,8 @@ def check(settings: Settings, engine, ident: str, stopping: threading.Event | No
             return
         said[0] = time.monotonic()
         with database() as db:
-            update(db, ident, "upscales", progress=min(1, max(0, done)))
+            # 100 % n'est dit qu'avec « prête » : après la lecture, le moteur pèse encore la vidéo (jusqu'à 42 s mesurées).
+            update(db, ident, "upscales", progress=min(0.95, max(0, done)))
 
     try:
         found = installed(engine).inspect(path)  # refusé tout de suite, sans lire tout le fichier

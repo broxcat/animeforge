@@ -1281,3 +1281,24 @@ def test_the_reserved_place_follows_the_range_as_it_narrows(world, clips, settin
     engine.run = narrowing
     world.run()
     assert seen == [10**7, 7]
+
+
+def test_a_long_check_holds_neither_the_database_nor_the_pages(world, clips, settings):
+    data = clips()
+    ident = world.send(data)
+    assert world.client.post(f"/api/upscales/{ident}/complete").status_code == 200
+    engine, seen = world.studio.engines.upscale, []
+    scan = engine.scan
+    page = world.login(USER, SECRET)
+
+    def weighing(source, work, progress=None, cancelled=None):
+        scan(source, work, None, cancelled)
+        progress(1.0)  # tout est lu : la pesée commence
+        with closing(sqlite3.connect(settings.db_path, timeout=0, isolation_level=None)) as other:
+            other.execute("BEGIN EXCLUSIVE")
+            other.execute("COMMIT")
+        found = page.get(f"/api/upscales/{ident}").json()
+        seen.append((found["state"], found["progress"], page.get("/api/upscales").status_code))
+    engine.scan = weighing
+    assert world.checker.step()
+    assert seen == [("checking", 0.95, 200)] and world.client.get(f"/api/upscales/{ident}").json()["state"] == "ready"

@@ -908,6 +908,7 @@ La règle est celle d'AF-38 :
 
 ## Agrandir : taille en fourchette et assemblage (AF-35, suite)
 
+- Contrôle d'une vidéo (`checking`) : 12 à 20 s pour un épisode, 42 s au pire mesuré, sans rien bloquer d'autre que le contrôle suivant et les copies de lecture. `progress` reste à 0,95 au plus jusqu'à `ready`.
 - Estimation : chaque modèle garde `bytes` (valeur centrale) et gagne `out_bytes_low` et `out_bytes_high` (octets, `low` ≤ `bytes` ≤ `high`). Sans fourchette (vidéo contrôlée avant ce changement, ou pesée impossible), les trois valeurs sont égales. La limite de 15 Go d'un compte compte `out_bytes_high` ; `enough_room` et `quota.used_bytes` aussi ; pendant le calcul, la place réservée suit la fourchette resserrée après chaque morceau. Un essai n'annonce pas de taille.
 - `phase` d'un calcul (et de `upscale_live`) : `preparing` (0 image, carte réglée), `upscaling`, `assembling` (toutes les images faites, fichier écrit et contrôlé), `thermal`, `card`, `disk`, `yielding`, ou `null`. Pendant `preparing` et `assembling`, `remaining_s` descend ; il vaut `null` quand il n'est pas connu ou que la durée prévue est dépassée, jamais `0` avant la fin. Les événements sont redits toutes les 5 s environ.
 
