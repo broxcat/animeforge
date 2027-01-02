@@ -23,7 +23,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, Validation
 from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
 
-from animeforge import activity, catalog, cleanup, credits, filmapi, films, owned, pictures, voiceapi
+from animeforge import activity, catalog, cleanup, credits, filmapi, films, owned, pictures, upscaleapi, voiceapi
 from animeforge.accounts import (REMEMBER_SECONDS, AccountError, Accounts, SessionLost, Taken, TooMany,
                                  UnknownAccount, WrongPassword)
 from animeforge.auth import COOKIE, Guard, cookie_token, full_rights
@@ -38,6 +38,7 @@ from animeforge.vram import DEVICE, read_vram
 
 STATIC = Path(__file__).parent / "static"
 PAGES = ("/", "/connexion", "/generer", "/canvas", "/ressources", "/compte", "/films", "/films/{ident}", "/voix", "/voix/{ident}",
+         "/agrandir", "/agrandir/{ident}",
          "/espace/{ident}", "/administration")
 PAGE_SIZE = 60
 PAGE_SIZE_ACTIVITY = 50
@@ -47,7 +48,8 @@ ZIP_KEPT_SECONDS = 600  # un ZIP préparé et jamais demandé
 GRANT_SECONDS = 15 * 60  # regarder l'espace d'un autre compte
 USER_EVENTS = {"hello", "media", "removed", "projects", "characters", "credits"}
 # En plus pour un compte activé : ses films et sa file. Chacun n'est envoyé qu'à son propriétaire.
-ACTIVATED_EVENTS = {"film", "film_live", "shot", "storyboard", "film_removed", "queue"}
+ACTIVATED_EVENTS = {"film", "film_live", "shot", "storyboard", "film_removed", "queue",
+                    "upscale", "upscale_removed", "upscale_live"}
 # Les seuls fichiers que le ménage efface : le ZIP prêt, et celui que mkstemp est en train d'écrire.
 ARCHIVE_NAME = re.compile(r"zip-[0-9a-f]{32}\.zip|zip-[a-z0-9_]{8}\.zip\.part")
 
@@ -125,6 +127,8 @@ class Prices(BaseModel):
     writing: Amount | None = None
     video: Amount | None = None
     upscale: Amount | None = None
+    upscale_1440: Amount | None = None
+    upscale_4k: Amount | None = None
     film_short: Amount | None = None
     film_normal: Amount | None = None
 
@@ -202,13 +206,15 @@ def create_app(settings: Settings | None = None, engine: Engine | Engines | None
     engine = studio.engine  # celui de la page Générer
     announcer = filmapi.Announcer(settings, hub.publish, admin, accounts.names)
     cleaner = studio.cleaner = cleanup.Cleaner(settings, studio, hub.publish, clock, admin)
+    checker = upscaleapi.Checker(settings, studio.engines.upscale)
     # (session, uid regardé) -> (fin à l'horloge monotone, fin affichée) ; un redémarrage ferme tout.
     grants: dict[tuple[str, str], tuple[float, float]] = {}
     archives: dict[str, str] = {}  # jeton de ZIP -> uid de celui qui l'a préparé
     zipping: dict[str, asyncio.Lock] = {}  # uid -> une seule fabrication de ZIP à la fois
 
     def gpu_state() -> dict:
-        working = studio.current is not None or studio.task is not None or studio.voicing is not None
+        working = (studio.current is not None or studio.task is not None or studio.voicing is not None
+                   or studio.upscaling is not None)
         state = {"loaded": studio.loaded, "working": working, "external": False, "short": False}
         try:
             vram = read_vram(device)
@@ -249,6 +255,7 @@ def create_app(settings: Settings | None = None, engine: Engine | Engines | None
         hub.loop = asyncio.get_running_loop()
         announcer.closed = False
         await run_in_threadpool(studio.start)
+        checker.start()
         forget_archives()
         watcher = asyncio.create_task(watch_gpu())
         sweeper = asyncio.create_task(watch_age())
@@ -257,6 +264,7 @@ def create_app(settings: Settings | None = None, engine: Engine | Engines | None
         watcher.cancel()
         sweeper.cancel()
         teller.cancel()
+        await run_in_threadpool(checker.stop)
         await run_in_threadpool(studio.stop)
         announcer.close()
 
@@ -264,6 +272,7 @@ def create_app(settings: Settings | None = None, engine: Engine | Engines | None
                   telemetry={"auto_configure": False})  # rien ne sort de la machine
     app.state.studio, app.state.hub, app.state.certificates = studio, hub, certificates
     app.state.cleaner, app.state.announcer = cleaner, announcer
+    app.state.checker = checker
     def activated(uid: str) -> bool:
         """Ses crédits ont été réglés une première fois."""
         with database() as db:
@@ -958,6 +967,7 @@ def create_app(settings: Settings | None = None, engine: Engine | Engines | None
 
     filmapi.add_routes(app, settings, studio, hub.publish)
     voiceapi.add_routes(app, settings, studio)
+    upscaleapi.add_routes(app, settings, studio, checker)
 
     @app.api_route("/api/{path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"])
     def unknown(path: str):

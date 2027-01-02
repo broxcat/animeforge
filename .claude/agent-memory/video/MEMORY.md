@@ -6,5 +6,5 @@
 - [Réglages de Qwen4](qwen4-reglages.md) — juger en lisant les histoires ; mise au point sur les 5 idées d'essai seulement
 - [Scratchpad partagé](scratchpad-partage.md) — toute l'équipe l'utilise : un sous-dossier à soi pour pytest --basetemp
 - [Seuils thermiques](seuils-thermiques-banc.md) — tous les calculs : 109 °C x3 coupure, 106 °C 30 s pause, reprise après 30 s de suite sous 70 °C
-- [AF-35, essai d'agrandissement](af35-agrandissement-essai.md) — mesuré, attend le choix de Lucas ; pièges : MIOpen lent au 1er passage, AV1 VAAPI, SSIM décalé
+- [AF-35, agrandissement](af35-agrandissement-essai.md) — moteur de la phase B écrit ; pièges : mire, régime établi, durée de la dernière image, MIOpen
 - Notes sur les voix, dans `../voix/` : [liste](../voix/MEMORY.md)

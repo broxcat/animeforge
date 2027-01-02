@@ -26,7 +26,7 @@ export interface Studio {
 
 /** Crédits (AF-38). `balance` vaut null pour l'administrateur, qui ne paie rien. */
 export interface Credits { balance: number | null; unlimited: boolean }
-export type Price = "image" | "writing" | "video" | "upscale" | "film_short" | "film_normal";
+export type Price = "image" | "writing" | "video" | "upscale" | "upscale_1440" | "upscale_4k" | "film_short" | "film_normal";
 export type Prices = Record<Price, number>;
 
 /** Films (docs/api.md). Un film est un projet : même identifiant. */
@@ -55,7 +55,7 @@ export interface Role {
 export interface Thing { id: string; description: string }
 export interface FilmDetail extends Film { title: string; characters: Role[]; places: Thing[]; objects: Thing[]; plans: Plan[]; montages?: Take[]; warnings?: string[] }
 /** `mine: false` : demande d'un autre compte, sans nom, film ni lot. `owner` : à qui elle est, pour l'administrateur seulement ; null si le compte n'existe plus. `ahead` : pour un utilisateur, qui ne voit que les siennes, les demandes de tous placées avant. */
-export interface QueueEntry { id: string; kind: "film" | "images" | "voice"; voice?: string | null; mine?: boolean; owner?: string | null; film?: string | null; batch?: string | null; name?: string; running: boolean; paused: boolean; estimate: number; starts_in: number; ahead?: number }
+export interface QueueEntry { id: string; kind: "film" | "images" | "voice" | "upscale"; voice?: string | null; upscale?: string | null; job?: string | null; mine?: boolean; owner?: string | null; film?: string | null; batch?: string | null; name?: string; running: boolean; paused: boolean; estimate: number; starts_in: number; ahead?: number }
 export interface QueueState { paused: boolean; waiting: string | null; error: string | null; holding: { id: string; stage: string; left: number; seconds: number } | null; entries: QueueEntry[] }
 /** Voix (AF-43), administrateur seulement. Aucun chemin de fichier ne vient du serveur. */
 export type Lang = "jpn" | "fra";
@@ -95,6 +95,46 @@ export interface VoiceStatistics {
   discarded: { rejected_minutes: number; too_short_minutes: number }; references: References; advice: string;
 }
 export interface VoiceLive { clip: string | null; step: VoiceStep; pause?: string | null; value: number; max: number; elapsed: number; receivedAt?: number }
+
+/** Agrandir (AF-35). `seconds` comprend déjà la marge et la préparation de la carte : la page n'ajoute rien. */
+export type Size = "1080p" | "1440p" | "4k";
+export interface Flag { code: string; text: string }
+export interface UpscaleModel {
+  id: string; name: string; group: "anime" | "real"; sentence: string; scale: number; default: boolean; unconfirmed: boolean; slow: boolean;
+  denoise: { min: number; max: number; default: number } | null; unavailable: string | null;
+}
+export type Phase = "preparing" | "upscaling" | "assembling" | "thermal" | "card" | "yielding";
+export type JobState = "queued" | "running" | "pausing" | "paused" | "done" | "failed" | "cancelled";
+/** La vidéo entière. `refundable` : annuler maintenant rend les crédits. */
+export interface UpscaleJob {
+  id: string; video: string; model: string; resolution: Size; denoise: number | null; keep_colors: boolean; state: JobState; phase: Phase | null; step: string | null;
+  width: number; height: number; container: string; cost: number; refunded: boolean; refundable: boolean; retry_cost: number | null; warnings: Flag[];
+  error: string | null; waiting: string | null; ahead: number; frames_done: number; frames_total: number; chunks_done: number | null; chunks_total: number | null;
+  elapsed: number; remaining_s: number | null; playable: boolean; play: { state: "none" | "preparing" | "ready" | "failed"; error: string | null } | null; created: number; finished: number | null; actions: ("pause" | "resume" | "cancel" | "retry" | "delete")[];
+  result: { width: number; height: number; fps: string; frames: number; bytes: number; seconds: number; filename: string; complement: number | null; dropped: string[]; checked: boolean } | null;
+}
+export interface SampleItem { model: string; denoise: number | null; keep_colors: boolean; state: JobState; phase: Phase | null; step: string | null; error: string | null; waiting: string | null; done?: number; total?: number }
+export interface Sample {
+  id: string; video: string; start_s: number; seconds: number; resolution: Size; width: number; height: number; fps: string; frames: number; cost: number; refundable: boolean; created: number;
+  original: { state: JobState; error: string | null }; items: SampleItem[]; actions: "cancel"[];
+}
+export interface UpscaleVideo {
+  id: string; name: string; origin: "upload" | "film"; film: string | null; state: "uploading" | "checking" | "ready" | "refused"; progress?: number | null; error: string | null; code: string | null;
+  size: number; received: number; created: number; updated: number; thumb: boolean; disk_bytes: number; busy: boolean; current: UpscaleJob | null; results: number; warnings: Flag[];
+  info: { width: number; height: number; display_width: number; display_height: number; fps: string; frames: number; duration_s: number; variable_fps: boolean; interlaced: boolean; audio: number; subtitles: number; attachments: number; chapters: number } | null;
+  resolutions: { id: Size; width: number | null; height: number | null; possible: boolean; reason: string | null }[];
+}
+export interface UpscaleDetail extends UpscaleVideo { sample: Sample | null; renders: UpscaleJob[] }
+export interface Preparation { model: string; source: string; resolution: Size; state: "todo" | "queued" | "running" | "done" | "failed"; error: string | null }
+export interface UpscaleShelf {
+  videos: UpscaleVideo[]; models: UpscaleModel[]; resolutions: Size[]; films: { id: string; name: string; width: number; height: number; duration_s: number }[];
+  limits: { file_bytes: number; chunk_bytes: number; sample_seconds: number; sample_models: number; sample_cost: number; extensions: string[] };
+  disk: { free_bytes: number; reserve_bytes: number; available_bytes: number }; quota: { used_bytes: number; limit_bytes: number | null };
+  active_sample: { video: string; sample: string } | null; preparation: Preparation[];
+}
+export interface Forecast { seconds: number; preparation_seconds: number; measured: boolean; bytes: number; work_bytes: number; enough_room: boolean; room_reason: string | null; complement: number | null; sample_seconds: number; warnings: Flag[] }
+export interface Estimate { resolution: Size; width: number; height: number; container: string; container_reason: string | null; cost: number; starts_in: number; models: Record<string, Forecast> }
+export interface UpscaleLive { id: string; job: string; model: string; phase: Phase | null; step: string | null; frames_done: number; frames_total: number; elapsed: number; remaining_s: number | null }
 
 export const takeFile = (id: number) => `/api/takes/${id}/file`;
 export const takeThumb = (id: number) => `/api/takes/${id}/thumb`;

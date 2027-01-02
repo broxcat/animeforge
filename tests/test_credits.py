@@ -768,14 +768,14 @@ def test_the_terminal_pays_nothing_and_leaves_a_trace(world):
 
 
 def test_the_price_of_upscaling_is_ready(world):
-    world.give(5)
+    world.give(1)
     with world.db() as db:
         credits.charge(db.conn, user(), [("agrandi", "upscale", credits.prices(db.conn)["upscale"])])
     assert world.balance() == 0
     with world.db() as db:
         credits.refund(db.conn, "agrandi")
         credits.refund(db.conn, "agrandi")
-    assert world.balance() == 5
+    assert world.balance() == 1
 
 
 # --- routes

@@ -57,6 +57,10 @@
 - **Encodage VAAPI** : HEVC et AV1 ajoutent une bande noire, même en 1920x1080 ; H.264 est juste. Contrôler la taille de l'image décodée, pas celle annoncée. AV1 se règle par `-global_quality`, `-qp` est ignoré sans erreur.
 - **ncnn** : 3 à 8 fois plus lent que ROCm ; les 3 modèles communs marchent sous ROCm, pas besoin de secours.
 - **Une mesure qui tient le verrou fait attendre les demandes du site**, par essais toutes les 30 s ; le journal écrit « en échec » à tort. Calculs courts, et site inactif.
+- **Préparation interruptible** : MIOpen écrit chaque réglage dès qu'il est trouvé, dans `MIOPEN_USER_DB_PATH`. 10 `kill -9` : rien d'abîmé. Seul le réglage en cours est perdu, et le dernier est le plus long. animevideov3, v2-xsx4 et general partagent un réglage ; x4plus et x4plus-anime aussi.
+- **4K** : H.264 sur la carte ; x264 double le temps d'animevideov3 depuis 832x480. Réglage 18 : blocs sur un dégradé très sombre, vus seulement à contraste poussé 5 fois ; 14 les enlève presque, fichier 2 fois plus gros, même vitesse.
+- **Morceaux en .mkv** : donner une durée à la dernière image, sinon la cadence annoncée est fausse.
+- **Mesurer** : pas une taille de fichier sur une mire, ni une vitesse sur la fin d'un extrait court.
 - **SSIM ou PSNR contre du brut** : même base de temps (`settb`), et un témoin sans perte d'abord.
 
 **Machine**

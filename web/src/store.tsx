@@ -193,7 +193,7 @@ export function StoreProvider({ session, children, loading, failed, lapsed, onSi
       });
       on("removed", ({ ids }) => { emit("removed", ids); later(); });
       on("projects", later);
-      for (const name of ["queue", "film", "film_live", "shot", "storyboard", "film_removed", "voice", "voice_live"]) on(name, (data) => emit(name, data)); // films.tsx, voices.tsx
+      for (const name of ["queue", "film", "film_live", "shot", "storyboard", "film_removed", "voice", "voice_live", "upscale", "upscale_removed", "upscale_live", "upscale_preparation"]) on(name, (data) => emit(name, data)); // films.tsx, voices.tsx, upscales.tsx
       on("characters", () => reloadCharacters().catch(() => {}));
       // Coupure : session finie, ou serveur injoignable ? On le demande avant de l'annoncer.
       source.onerror = async () => {

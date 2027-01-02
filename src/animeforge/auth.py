@@ -15,7 +15,8 @@ LOCAL = [ipaddress.ip_network(n) for n in
          ("127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "::1/128", "fe80::/10", "fc00::/7")]
 SAFE = {"GET", "HEAD"}
 SMALL_BODY = 64 * 1024
-CHUNK = "/api/voices/[a-z0-9_]+/clips/[0-9a-z-]+/chunk"  # un morceau de clip (AF-43)
+# Un morceau de clip (AF-43) ou d'une vidéo à agrandir (AF-35).
+CHUNK = "/api/voices/[a-z0-9_]+/clips/[0-9a-z-]+/chunk|/api/upscales/[0-9a-z-]+/chunk"
 
 # Tout ce qu'un compte sans les droits d'administrateur peut appeler. Liste fermée : une route oubliée ou
 # ajoutée plus tard est refusée.
@@ -32,7 +33,8 @@ USER_ROUTES = (("GET", "/api/session"), ("DELETE", "/api/session"), ("GET", "/ap
                ("(GET|POST)", "/api/characters"), ("(PUT|DELETE)", "/api/characters/[0-9a-z-]+"))
 # Ce qui calcule : refusé à un utilisateur avec une phrase qui l'annonce.
 COMPUTING = (("POST", "/api/creations"), ("POST", "/api/media/[0-9a-z-]+/(redo|retry|cancel)"),
-             ("[A-Z]+", "/api/(films|takes)(/.*)?"))
+             ("[A-Z]+", "/api/(films|takes)(/.*)?"),
+             ("[A-Z]+", "/api/upscales(/(?!prepare$).*)?"))  # préparer la carte : l'administrateur seul
 # Ce qu'un compte activé (crédits réglés une première fois, AF-38) a en plus ; la file ne lui montre que la sienne.
 ACTIVATED_ROUTES = (*COMPUTING, ("GET", "/api/queue"))
 # Avec un mot de passe provisoire : se lire, le changer, partir.

@@ -1094,3 +1094,42 @@ HEVC et AV1 sur la carte ajoutent une bande, même en 1920x1080 exact : 1088 et 
 Le 01/01/2027, une image demandée pendant une mesure a trouvé la carte prise. Le journal du site l'annonce « en échec », mais la file a attendu 30 s (`busy_retry`), a repris seule et a fini l'image à 18:24:22, sans erreur en base. Le mot « échec » du journal est trompeur. Une première version de cette page parlait d'un échec : c'était faux.
 
 **Non mesurés** : une vraie prise de vues, une vidéo longue entière, la chaîne complète avec H.264 sur la carte, un autre navigateur, un vrai téléphone.
+
+### Phase B : vrai moteur, encodage 4K, couleurs et préparation (01/01/2027)
+
+Carte à 272 W, machine calme, vitesse en régime établi, encodage compris. Mesures de video, pas encore refaites par qualite. Preuves : `/srv/projects/af35-essai/rapports/b/` et `journaux/b-*.log`.
+
+- **832x480 vers 1080p**, images/s : animevideov3 99, v2-xsx2 109, v2-xsx4 98, general 57, x2plus 12,8, x4plus 3,3. 24 min à 23,976 avec general : 10 min.
+- **Temps annoncé** : de 2 % trop bas à 29 % trop haut sur 17 essais de 18 à 52 s, avant la marge de 25 %. Aucune vidéo de plus de 80 s dans cette série.
+
+**4K, x264 contre H.264 sur la carte**, images/s :
+
+| Modèle | Depuis 832x480 | Depuis 1080p |
+|---|---|---|
+| animevideov3 | 35 / 70 | 16,6 / 17,0 |
+| general | 40 / 42 | 10,0 / 10,0 |
+| x2plus | 12,6 / 12,5 | non mesuré |
+
+Un film AnimeForge en 1080p donne, pour 24 min en 4K, 3,2 Go en x264 et 1,7 Go sur la carte (calculé d'après un extrait). Une première mesure, 11,2 et 7,6 Go, venait d'une mire de couleurs : sans valeur. Sur deux images agrandies, aucune différence vue entre les deux encodages.
+
+**« Garder les couleurs d'origine »**, 1080p, deux images d'un film. Écart de teinte avec la source agrandie sans IA (distance a/b en Lab), sans l'option puis avec :
+
+| Modèle | Peau claire | Peau mate | Yeux | Liserés |
+|---|---|---|---|---|
+| animevideov3 | 1,21 / 0,64 | 1,13 / 0,46 | 1,96 / 1,38 | 3,57 / 2,33 |
+| x4plus-anime | 2,30 / 0,65 | 1,01 / 0,51 | 2,58 / 1,52 | 5,76 / 3,27 |
+| v2-xsx2 | 1,57 / 0,67 | 1,20 / 0,48 | 2,53 / 1,52 | 4,98 / 2,97 |
+| v2-xsx4 | 2,64 / 0,68 | 2,23 / 0,44 | 2,67 / 1,65 | 5,14 / 3,24 |
+
+Aucune couleur ne bave sur les traits ; les petits détails colorés pâlissent un peu. Moins de 3 % de temps en plus. Scintillement et 4K non mesurés avec l'option.
+
+**Préparation de la carte**, la première fois, en secondes :
+
+| Modèle | 832x480 | 720p | 1080p |
+|---|---|---|---|
+| animevideov3, v2-xsx4, general (réglage partagé) | 3,6 | 8 | 22 |
+| v2-xsx2 | 1,5 | 3 | 9 |
+| x2plus | 19 | environ 67 | 140 |
+| x4plus | 100 | environ 290 | 722 |
+
+x4plus-anime profite du réglage de x4plus (vu en 832x480). Interrompue, la préparation garde les réglages trouvés ; 10 arrêts brutaux n'ont rien abîmé. Coupée trop souvent, elle ne finit pas : x2plus toutes les 8 s, x4plus-anime toutes les 25 s.

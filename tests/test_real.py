@@ -21,7 +21,7 @@ def test_one_comfyui_client_and_a_silent_film(engines, settings):
     assert engines.image.comfy.url == settings.comfy_url
     assert engines.reclaim == engines.image.comfy.reclaim
     fake_engines().reclaim()  # rien à reprendre
-    assert (engines.voice, engines.upscale, engines.music) == (None, None, None)
+    assert (engines.voice, engines.music) == (None, None) and engines.upscale.comfy is engines.image.comfy
 
 
 def test_image_settings_are_the_ones_sent(engines):

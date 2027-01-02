@@ -251,6 +251,67 @@ CREATE TABLE IF NOT EXISTS credit_used (        -- droits du forfait consommés,
     used INTEGER NOT NULL,
     PRIMARY KEY (project, shot, kind)
 );
+-- Agrandir (AF-35). Tables à part : une version précédente les ignore.
+CREATE TABLE IF NOT EXISTS upscales (           -- une vidéo source, dans projects/upscales/<id>
+    id TEXT PRIMARY KEY,
+    owner TEXT NOT NULL,                        -- uid du compte
+    name TEXT NOT NULL,
+    ext TEXT NOT NULL,
+    origin TEXT NOT NULL,                       -- upload ou film
+    film TEXT,
+    film_take INTEGER,
+    size INTEGER NOT NULL,                      -- annoncée par le dépôt
+    head TEXT,
+    state TEXT NOT NULL,                        -- uploading, checking, ready, refused
+    error TEXT,
+    code TEXT,
+    info TEXT,                                  -- JSON de Source, une fois contrôlée
+    progress REAL,
+    touched REAL NOT NULL,                      -- dernier morceau reçu
+    created REAL NOT NULL,
+    updated REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS upscale_samples (    -- un essai : ses calculs sont dans upscale_jobs
+    id TEXT PRIMARY KEY,
+    video TEXT NOT NULL,
+    start_s REAL NOT NULL,
+    seconds REAL NOT NULL,
+    resolution TEXT NOT NULL,
+    created REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS upscale_jobs (
+    seq INTEGER PRIMARY KEY,
+    id TEXT NOT NULL UNIQUE,
+    video TEXT NOT NULL,                        -- vide pour une préparation
+    kind TEXT NOT NULL,                         -- render, sample, prepare
+    sample TEXT,
+    choice TEXT NOT NULL,                       -- JSON de Choice
+    source TEXT,                                -- préparation : « 832x480 »
+    state TEXT NOT NULL,                        -- queued, running, pausing, paused, done, failed, cancelled
+    started INTEGER NOT NULL DEFAULT 0,         -- un calcul a commencé : annuler ne rend plus rien
+    cost INTEGER NOT NULL DEFAULT 0,
+    paid TEXT,                                  -- demande au registre des crédits
+    refunded INTEGER NOT NULL DEFAULT 0,
+    error TEXT,
+    width INTEGER,
+    height INTEGER,
+    container TEXT,
+    estimate REAL,                              -- secondes annoncées, marge comprise
+    out_bytes INTEGER,                          -- sortie annoncée : réservée dans la place du compte
+    frames_done INTEGER,
+    frames_total INTEGER,
+    chunks_done INTEGER,
+    chunks_total INTEGER,
+    elapsed REAL NOT NULL DEFAULT 0,
+    phase TEXT,
+    result TEXT,
+    warnings TEXT,
+    play TEXT,                                  -- copie de lecture d'un .mkv : preparing, ready, failed
+    play_error TEXT,
+    play_at REAL,                               -- préparée ou regardée pour la dernière fois
+    created REAL NOT NULL,
+    finished REAL
+);
 CREATE TABLE IF NOT EXISTS storyboards (        -- storyboards remplacés, gardés
     project TEXT NOT NULL, revision INTEGER NOT NULL, text TEXT NOT NULL, PRIMARY KEY (project, revision)
 );
@@ -290,6 +351,11 @@ class Database:
         self.conn = sqlite3.connect(path, isolation_level=None, timeout=30)
         self.conn.row_factory = sqlite3.Row
         self.conn.execute("PRAGMA foreign_keys = ON")
+        # AF-35 : le prix `upscale` change de sens (par minute). Une seule fois, avant que les tables d'Agrandir
+        # existent : l'ancien défaut (5) enregistré ne devient pas 5 crédits par minute. Un autre prix choisi reste.
+        tables = {row["name"] for row in self.conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+        if "credit_prices" in tables and "upscales" not in tables:
+            self.conn.execute("DELETE FROM credit_prices WHERE name = 'upscale' AND price = 5")
         self.conn.executescript(SCHEMA)
         # Bases créées avant l'ajout de ces colonnes.
         for table, name, kind in (("takes", "cause", "TEXT"), ("takes", "source", "INTEGER REFERENCES takes(id)"),
@@ -306,7 +372,8 @@ class Database:
                                   # pour cette raison, dont le calcul en cours finit.
                                   ("credit_accounts", "closed", "INTEGER NOT NULL DEFAULT 0"),
                                   ("films", "finishing", "INTEGER NOT NULL DEFAULT 0"),
-                                  ("films", "written", "TEXT")):  # durée du dernier storyboard écrit
+                                  ("films", "written", "TEXT"),  # durée du dernier storyboard écrit
+                                  ("upscale_jobs", "out_bytes", "INTEGER")):  # AF-35
             if name not in {row["name"] for row in self.conn.execute(f"PRAGMA table_info({table})")}:
                 self.conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {kind}")
         self.conn.executescript(TRIGGERS)

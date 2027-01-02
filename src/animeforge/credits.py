@@ -12,7 +12,9 @@ import time
 
 from animeforge.db import Refused
 
-PRICES = {"image": 1, "writing": 1, "video": 5, "upscale": 5, "film_short": 20, "film_normal": 40}
+PRICES = {"image": 1, "writing": 1, "video": 5, "film_short": 20, "film_normal": 40,
+          # Agrandir (AF-35) : par minute de vidéo commencée, selon la résolution (upscale : 1080p).
+          "upscale": 1, "upscale_1440": 1, "upscale_4k": 2}
 MAX_AMOUNT = 1_000_000
 BASE = 100  # crédits d'un nouveau compte, tant que l'administrateur n'a pas choisi un autre nombre
 GONE = "Cette recharge a déjà été faite avec d'autres valeurs. Recharge la page, puis recommence."

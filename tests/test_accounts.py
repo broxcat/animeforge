@@ -106,7 +106,8 @@ def test_every_route_is_refused_unless_listed(app, store, temporary):
                 assert reply.status_code not in (401, 403) or "actuel incorrect" in reply.text, (method, path, reply.text)
             else:
                 assert reply.status_code == 403, (method, path, reply.status_code)
-                computing = (path.startswith(("/api/films", "/api/takes", "/api/creations")) and path != "/api/{path:path}"
+                computing = (path.startswith(("/api/films", "/api/takes", "/api/creations", "/api/upscales")) and path not in
+                             ("/api/{path:path}", "/api/upscales/prepare")
                              or path.endswith(("/redo", "/retry", "/cancel")) and not path.startswith("/api/voices"))
                 wanted = "provisoire" if temporary else "bientôt" if computing else "administrateur"
                 assert wanted in reply.json()["detail"], (method, path)

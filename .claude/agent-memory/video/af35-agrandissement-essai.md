@@ -1,6 +1,6 @@
 ---
 name: af35-agrandissement-essai
-description: AF-35 phase A - lots 1 et 2 mesurés le 01/01/2027, attend le choix de Lucas ; pièges trouvés en mesurant l'agrandissement et l'encodage
+description: AF-35, agrandissement Real-ESRGAN - pièges trouvés en mesurant (phase A) et en construisant le moteur (phase B, 01/01/2027)
 metadata:
   type: project
 ---
@@ -21,11 +21,29 @@ Pièges rencontrés :
 - Ne pas mettre `timeout` autour d'une série protégée, ni modifier un script pendant qu'il tourne.
 - Le vrai site prend la carte entre deux mesures et ComfyUI la garde 5 min : voir qui tient la VRAM avant de parler de programme extérieur.
 
-À régler dans le moteur de la phase B, laissé tel quel dans l'outil d'essai (trouvé par qualite) :
-- son décalé si la vidéo source ne commence pas à 0 ;
-- fichier abîmé accepté, car le nombre d'images attendu est lu dans ce même fichier ;
-- titre et métadonnées du fichier perdus ;
-- cadence variable refusée : garder les horodatages.
+Phase B, moteur écrit et essayé sur la carte le 01/01/2027. Outils : `outils-b/moteur.py` (vrai moteur, dossier jetable), `outils-b/attendre.sh` (attend site, verrou, VRAM, fils occupés). Pièges :
+- Mesurer la vitesse en régime établi : sur un extrait court, la fin de l'encodage x264 fausse l'écart (88 % au lieu de 98, 8 au lieu de 5).
+- `uptime` garde la trace de l'essai précédent : mesurer les fils occupés sur 2 s dans `/proc/stat`. Prévenir l'équipe avant une série.
+- `sources-b/long1080.mp4` est une MIRE : bonne pour la vitesse, fausse pour les tailles de fichier.
+- Un .mkv recopie la cadence moyenne du premier morceau ; `-r` en copie n'y change rien. Il faut une durée sur la dernière image (`setts=pts=PTS:dts=DTS:duration=N` ; sans pts ni dts explicites, setts écrase les instants). Ne se voit qu'en vraie taille d'image.
+- MIOpen écrit chaque réglage fini : arrêt et reprise sans perte, sauf le réglage en cours, le dernier étant le plus long.
+- Un test sans carte peut lire la vraie VRAM : fausse carte par `read_vram.__defaults__`.
 
 **Why:** chacun de ces pièges a donné un résultat faux qui avait l'air normal.
-**How to apply:** relire avant d'écrire le moteur de la phase B. Aucune vidéo de prises de vues réelles n'existe sur la machine : demander à Lucas. Voir [[epreuves-comfyui-cache]], [[seuils-thermiques-banc]].
+**How to apply:** relire avant de toucher au moteur ou de mesurer. Aucune vidéo de prises de vues réelles n'existe sur la machine : demander à Lucas. Voir [[epreuves-comfyui-cache]], [[seuils-thermiques-banc]].
+
+**Assemblage (01/01/2027)** : site d'essai avec le vrai moteur par `/srv/projects/af35-essai/outils-b/site-essai.py` (seuils abaissés en dernier argument ; ComfyUI du site en lecture seule). Piège : l'instance de qualite (`tests/e2e/instance.py`) remplace `thermal._guard` par des capteurs simulés ; avec un vrai calcul, remettre un vrai `thermal.Guard`, sinon rien ne protège la carte.
+
+**Place et cadence (02/01/2027)** :
+- Fabriquer un fichier qui dérive : `-fps_mode passthrough` ne suffit pas, il faut aussi `-enc_time_base:v demux`, sinon FFmpeg recale les instants et la dérive disparaît. Toujours comparer les instants à l'original.
+- `/srv/projects/af46-essai/videos/episode1.mkv` est une MIRE : 0,224 bit par pixel en 4K, contre 0,05 à 0,09 pour des films. Ne pas caler la taille montrée dessus, seulement vérifier que la place exigée la couvre.
+- Après une coupure de courant, un morceau peut porter son nom définitif et être tronqué (renommé avant d'être sur le disque) : `chunk_ok` le refuse, et `media.settle` l'évite depuis le 02/01. Un nouveau relevé (`scan`) qui change la cadence rend tous les morceaux invalides : reprendre avec l'ancien relevé.
+- Le disque a deux vitesses : `fsync` de 180 Mo en 0,2 s ou en 2,9 s d'une série à l'autre. Mesurer plusieurs séries avant d'annoncer un coût.
+
+**Disque (02/01/2027, 13:50 UTC)** :
+- `df` ment : les disques du container sont dans une réserve commune de l'hôte (pool LVM thin `pve-data`, 363 Gio pour 450 promis). ENOSPC et « disk I/O error » avec plus de 27 Go affichés libres. Cause probable, à confirmer par `lvs` sur l'hôte. Mes séries de mesures avaient écrit plus de 109 Go : compter les écritures totales avant une série, pas seulement la place.
+- Essais sans écrire sur le disque : `TMPDIR=/dev/shm` et `--basetemp=/dev/shm/...`.
+- Un gros `fsync` final bloque la base 6 à 17 s. Étaler : pause de FFmpeg (SIGSTOP), vidage tous les 16 Mo, repos de 25 %. `+faststart` réécrit tout le fichier : `-moov_size` garde la place de l'index.
+- Taille d'une sortie : le débit de la source ne dit rien ; réencoder quelques passages (x264 crf 16) sépare calme et action. 8 passages ne suffisent pas sur 24 min, 24 oui.
+- Une mutation « détectée » en moins d'une seconde avec `-x` peut n'être qu'un essai déjà en échec : toujours un témoin.
+

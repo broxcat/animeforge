@@ -26,3 +26,4 @@
 - [Page Voix, AF-43](controle-page-voix-af43.md) — accepté, vrai moteur compris ; débordement invisible à 390 px, `protege` pour la coupure thermique
 - [Trois épisodes entiers, AF-46](controle-episodes-af46.md) — partie A : durées, question de piste oubliée, correction à revoir, pièges d'essais en série
 - [Agrandissement, AF-35 phase A](controle-agrandissement-af35.md) — accepté ; protéger le site pendant les mesures, chapitres, image perdue, bandes VAAPI
+- [Page Agrandir, AF-35 phase B](controle-agrandir-page-af35.md) — gel du site par un gros fsync, taille annoncée ; pièges de mes essais et mesures

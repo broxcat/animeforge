@@ -20,12 +20,12 @@ from contextlib import closing, contextmanager
 
 from starlette.concurrency import run_in_threadpool
 
-from animeforge import catalog, credits, filmqueue, films, owned, pictures, thermal, voicejobs, voices
+from animeforge import catalog, credits, filmqueue, films, owned, pictures, thermal, upscales, voicejobs, voices
 from animeforge.comfy import ComfyDown
 from animeforge.config import Settings
 from animeforge.db import Database
 from animeforge.engines.anima import AnimaEngine, need
-from animeforge.engines.base import Cancelled, Engine, Engines, GpuLost, Job, Overheated, PowerUnsafe
+from animeforge.engines.base import Cancelled, Engine, Engines, GpuLost, Job, Outage, Overheated, PowerUnsafe
 from animeforge.filmrun import LoadFailed, Runner, TaskFailed
 from animeforge.films import Refused, new_id
 from animeforge.gpu import GpuArbiter, GpuBusy
@@ -33,9 +33,11 @@ from animeforge.llama import LlamaDown
 from animeforge.owned import ADMIN, DEFAULT_PROJECT, Space
 from animeforge.pipeline import is_general
 from animeforge.storyboard import DraftError
+from animeforge.upscaletypes import DONE, Rejected, Upscaler
 from animeforge.vram import VramShortage, gb, read_vram
 
 log = logging.getLogger("animeforge")
+SAID_EVERY = 5  # secondes entre deux annonces d'une préparation d'agrandissement
 DECODES = 2  # images décodées à la fois : une de 50 mégapixels prend des centaines de Mo
 IMPORTS_PER_ACCOUNT = 4  # imports d'un compte reçus ou en attente ; l'interface les envoie un par un
 TOO_MANY_IMAGES = "Trop d'images à la fois. Réessaie dans un instant."
@@ -229,6 +231,8 @@ class Studio:
         self.current: str | None = None  # image de la page Générer en cours
         self.task = None  # calcul de film en cours
         self.voicing = None  # étape de voix en cours
+        self.upscaling: str | None = None  # calcul d'agrandissement en cours
+        self.scaled: dict = {}  # son avancement, pour les pages
         self.voiced: str | None = None  # compte de la voix en cours, à qui dire son avancement
         self.cancel = threading.Event()
         self.live: dict = {}
@@ -296,6 +300,8 @@ class Studio:
                 db.conn.execute("UPDATE media SET status = 'queued' WHERE status = 'running'")
                 db.conn.execute("UPDATE tasks SET status = 'queued' WHERE status = 'running'")
                 voicejobs.requeue(db)
+                upscales.requeue(db)
+                upscales.verify(db, self.settings)
                 filmqueue.set_state(db, waiting=None)
                 films.forget_orphans(db)
                 filmqueue.sync(db)
@@ -650,7 +656,7 @@ class Studio:
         if found is None:
             return False
         kind, row = found
-        {"images": self._work, "film": self._compute, "voice": self._voice}[kind](row)
+        {"images": self._work, "film": self._compute, "voice": self._voice, "upscale": self._upscale}[kind](row)
         return True
 
     def _reclaimed(self) -> bool:
@@ -689,14 +695,18 @@ class Studio:
             with db.transaction():
                 db.conn.execute("UPDATE tasks SET status = 'queued' WHERE status = 'running'")
                 voicejobs.requeue(db)
+                upscales.requeue(db)
                 self._retire(db)  # ce qu'un compte fermé a vu revenir en attente ne se calcule pas
                 found = filmqueue.pick(db)
                 if found is None:
                     self._nothing_waits(db)
                     return None
                 kind, row = found
-                table = voicejobs.table(row) if kind == "voice" else {"images": "media", "film": "tasks"}[kind]
-                db.conn.execute(f"UPDATE {table} SET status = 'running' WHERE id = ?", (row["id"],))
+                if kind == "upscale":
+                    upscales.start_job(db, row["id"])
+                else:
+                    table = voicejobs.table(row) if kind == "voice" else {"images": "media", "film": "tasks"}[kind]
+                    db.conn.execute(f"UPDATE {table} SET status = 'running' WHERE id = ?", (row["id"],))
                 if kind == "film":
                     films.touch(db, row["project"])
                     films.stamp(db)
@@ -708,6 +718,8 @@ class Studio:
                 self.current = row["id"]
             elif kind == "voice":
                 self.voicing = row
+            elif kind == "upscale":
+                self.upscaling, self.scaled = row["id"], {"job": row["id"]}
             else:
                 self.task = row
                 self.live.update(kind=row["kind"], shot=row["shot"], number=None)
@@ -830,6 +842,165 @@ class Studio:
                 if stop:
                     self._set_queue(error=stop)
             self._publish_film_live(task["project"], None)
+
+    # --- agrandissement (AF-35)
+
+    def _upscale(self, row):
+        ident, work, outcome, stop = row["id"], None, None, None
+        try:
+            engine = self.engines.upscale
+            if not isinstance(engine, Upscaler):
+                raise Rejected(upscales.NOT_INSTALLED)
+            hooks = {"cancelled": self._upscale_cancelled(ident), "paused": self._upscale_paused,
+                     "yielding": self._upscale_yielding(ident)}
+            work = upscales.Computation(self.settings, engine, row, self._use, hooks, self._upscale_told)
+            if work.run() == DONE:
+                self._set_queue(waiting=None)
+            else:
+                self._set_queue(waiting=None)
+        except Cancelled:
+            outcome = "cancelled" if self.cancel.is_set() else "queued"  # arrêt du service : il reprendra
+        except Exception as error:
+            waiting = waits(error)
+            note(error, waiting, f"agrandissement {ident}", "en échec")
+            self._release()
+            if work and (waiting or is_general(error)):
+                work.nothing_done()
+            if waiting:
+                outcome = "waiting"
+                with self.lock:
+                    self._wait(waiting)
+                    self.blocked = ident
+            elif isinstance(error, (Rejected, Refused)) or disk_full(error):
+                outcome = str(error.strerror if disk_full(error) and getattr(error, "strerror", None) else error)
+            elif isinstance(error, VramShortage) and work and work.running:
+                outcome = "La carte graphique a manqué de mémoire. Choisis une résolution plus basse, ou un autre modèle."
+            elif is_general(error):
+                outcome, stop = "queued", explain(error)[0]
+            else:
+                outcome = upscales.FAILED
+        finally:
+            with self.lock:
+                self.upscaling, self.scaled, self.live = None, {}, {}
+            try:
+                self._upscale_ends(ident, outcome)
+            finally:  # l'arrêt ne s'annonce qu'une fois le calcul remis en attente
+                if stop:
+                    self._set_queue(error=stop)
+
+    def _upscale_ends(self, ident: str, outcome: str | None):
+        """`outcome` : None (le calcul a écrit sa fin), « queued », « waiting », « cancelled », ou la phrase d'échec."""
+        with self.lock, self.db() as db:
+            with db.transaction():
+                job = upscales.job_row(db, ident)
+                if job is None:
+                    return
+                if job["state"] == "cancelled" or outcome == "cancelled":
+                    upscales.remove_tree(self.settings, upscales.job_folder(self.settings, job))
+                    if self.blocked == ident:
+                        self.blocked, self.retry_at = None, 0.0
+                        filmqueue.set_state(db, waiting=None)
+                elif outcome in ("queued", "waiting"):
+                    state = "paused" if job["state"] == "pausing" else "queued"
+                    upscales.update(db, ident, state=state, phase=None)
+                elif outcome:
+                    upscales.fail(db, job, outcome)
+                if job["video"]:
+                    upscales.touch(db, job["video"])
+                filmqueue.sync(db)
+
+    def _upscale_state(self, ident: str) -> str | None:
+        with self.db() as db:
+            found = upscales.job_row(db, ident)
+        return found and found["state"]
+
+    def _upscale_cancelled(self, ident: str):
+        looked = [0.0]
+
+        def cancelled() -> bool:
+            if self.stopping.is_set() or self.cancel.is_set():
+                return True
+            # La préparation n'annonce aucune avancée : la durée qui reste est redite de temps en temps.
+            if self.scaled.get("phase") == "preparing" and time.monotonic() - self.scaled["said"] >= SAID_EVERY:
+                self.scaled["said"] = time.monotonic()
+                self._publish_upscale(ident)
+            if time.monotonic() - looked[0] < 0.5:
+                return False
+            looked[0] = time.monotonic()
+            if self._upscale_state(ident) in (None, "cancelled"):
+                self.cancel.set()
+            return self.cancel.is_set()
+        return cancelled
+
+    def _upscale_yielding(self, ident: str):
+        """Rendre la carte après le morceau : un rendu attend, pause demandée, file en pause, ou essai derrière une
+        vidéo entière."""
+        def yielding() -> bool:  # demandé entre deux morceaux seulement
+            with self.db() as db:
+                job = upscales.job_row(db, ident)
+                first = upscales.waiting_entries(db)
+                now = filmqueue.state(db)
+                return bool(job is None or job["state"] == "pausing" or now["paused"] or now["error"]
+                                 or filmqueue.others_wait(db)
+                                 or job["kind"] == "render" and any(
+                                     upscales.job_row(db, other)["kind"] != "render" for other in first
+                                     if other != ident))
+        return yielding
+
+    def _upscale_told(self, ident: str, phase: str | None, done: int | None, total: int | None):
+        with self.lock:
+            if self.upscaling != ident:
+                return
+            if phase == "preparing" and self.scaled.get("phase") != "preparing":
+                self.scaled.update(since=time.monotonic(), said=time.monotonic())
+            self.scaled.update(phase=phase)
+            if done is not None:
+                self.scaled.update(frames_done=done, frames_total=total)
+        self._publish_upscale(ident)
+
+    def _upscale_paused(self, cause: str | None, degrees: float):
+        hot = cause and degrees >= thermal.guard().limits.cool
+        said = cause and f"Pause, {'carte trop chaude' if hot else 'la carte refroidit'} ({degrees:.0f} °C)"
+        with self.lock:
+            ident = self.upscaling
+            if not ident or said == self.scaled.get("pause"):
+                return
+            self.scaled["pause"] = said
+        self._publish_upscale(ident)
+
+    def _publish_upscale(self, ident: str):
+        with self.db() as db:
+            job = upscales.job_row(db, ident)
+            video = job and upscales.video_row(db, job["video"])
+            if not video:
+                return
+        live, admin = dict(self.scaled), video["owner"] == self.admin()
+        phase, step = upscales.step_of(job, live, None, admin)
+        self.publish("upscale_live", {"id": video["id"], "job": job["sample"] or job["id"],
+                                      "model": json.loads(job["choice"])["model"], "phase": phase, "step": step,
+                                      # la température n'est dite qu'à l'administrateur
+                                      "pause": live.get("pause") and step, "frames_done": job["frames_done"] or 0,
+                                      "frames_total": job["frames_total"], "elapsed": round(job["elapsed"]),
+                                      "remaining_s": upscales.remaining(job, live)}, video["owner"])
+
+    def upscale_context(self, admin: bool, free: bool) -> dict:
+        """Ce que les vues d'un calcul demandent à la file."""
+        with self.lock, self.db() as db:
+            waiting, ahead = filmqueue.state(db)["waiting"], {}
+            for position, entry in enumerate(filmqueue.ordered_entries(db)):
+                if entry["kind"] == "upscale":
+                    ahead[entry["ref"]] = position
+            return {"admin": admin, "free": free, "live": dict(self.scaled), "waiting": waiting,
+                    "blocked": self.blocked, "ahead": ahead}
+
+    def cancel_upscale(self, jobs: list[str]):
+        """Après l'annulation en base : le calcul en cours s'arrête, ce qui attendait la carte la quitte."""
+        with self.lock:
+            if self.upscaling in jobs:
+                self.cancel.set()
+            if self.blocked in jobs:
+                self._unblock()
+        self.wake.set()
 
     def _voice(self, row):
         """Une étape de voix, puis les effacements qu'elle retenait."""

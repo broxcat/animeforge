@@ -228,13 +228,14 @@ def fake_engines(log: list | None = None, scenario: Scenario | None = None, voic
                  **llm) -> Engines:
     """`voice_dir` : dossier des voix simulées, jamais celui du vrai moteur ; sans lui, un dossier temporaire."""
     from animeforge.engines import fakevoice
+    from animeforge.engines.fakeupscale import FakeUpscaleEngine
     log, scenario = log if log is not None else [], scenario or Scenario()
     voices = voice_dir or fakevoice.Scratch()
     if voice_dir:
         fakevoice.prepare_folder(voice_dir)
     return Engines(llm=FakeLLM(log, scenario=scenario, **llm), voice=FakeVoice(log, scenario),
                    image=FakeImage(log, scenario), video=FakeVideo(log, scenario),
-                   upscale=FakeUpscale(log, scenario), music=FakeMusic(log, scenario),
+                   upscale=FakeUpscaleEngine(log, scenario), music=FakeMusic(log, scenario),
                    analysis=fakevoice.FakeAnalysis(log, scenario, voices),
                    separation=fakevoice.FakeSeparation(log, scenario, voices),
                    speakers=fakevoice.FakeSpeakers(log, scenario, voices),

@@ -4,9 +4,12 @@ import { asked, call, emit, tell, plain, events, seconds, type ApiError, type Fi
 import { usePath } from "./router";
 import { useStore } from "./store";
 
+/** La place du premier de la file : son tour n'arrive pas tant que la file est retenue. */
+export const turn = (q: QueueState) => q.error ? "Partira quand la file sera relancée" : q.paused ? "Partira à la reprise de la file" : q.waiting ? "Partira dès que la carte sera libre" : "Ton tour arrive";
+
 const NO_QUEUE: QueueState = { paused: false, waiting: null, error: null, holding: null, entries: [] };
 /** Nom d'une demande. Celle d'un autre compte n'a que son propriétaire, et seulement chez l'administrateur. Celui d'images est le début de leur texte : le serveur peut couper au milieu d'un personnage cité. */
-export const entryName = (e: QueueEntry) => e.mine === false || e.name === undefined ? e.owner ? `${e.kind === "film" ? "Film" : "Images"} de ${e.owner}` : "Demande d'un autre compte" : e.kind !== "images" ? e.name : `${plain(e.name).replace(/@\[([^\]]*)(\].*)?$/, "$1").trim()}${e.name.length >= 80 ? "…" : ""}`;
+export const entryName = (e: QueueEntry) => e.mine === false || e.name === undefined ? e.owner ? `${e.kind === "film" ? "Film" : e.kind === "upscale" ? "Agrandissement" : "Images"} de ${e.owner}` : "Demande d'un autre compte" : e.kind !== "images" ? e.name : `${plain(e.name).replace(/@\[([^\]]*)(\].*)?$/, "$1").trim()}${e.name.length >= 80 ? "…" : ""}`;
 /** Demandes placées avant celle-ci, -1 si elle n'est pas en file. Un utilisateur ne voit que les siennes : le serveur compte pour lui. */
 export function ahead(queue: QueueState, test: (e: QueueEntry) => boolean) {
   const at = queue.entries.findIndex(test);

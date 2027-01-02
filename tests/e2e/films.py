@@ -10,7 +10,8 @@ from collections import Counter
 from pathlib import Path
 
 STEPS = {"storyboard": "essai-storyboard", "shot": "essai-storyboard", "image": "essai-image", "video": "essai-video",
-         **{step: f"essai-{step}" for step in ("analysis", "separation", "speakers", "review", "drop")}}
+         **{step: f"essai-{step}" for step in ("analysis", "separation", "speakers", "review", "drop")},
+         "upscale": "essai-upscale", "upscale-prepare": "essai-upscale"}
 SHOTS = ("p1", "p2", "p3")  # la scène simulée a toujours ces trois plans
 IDEA = "Mika retrouve Ren sur les toits au crépuscule."
 

@@ -636,8 +636,15 @@ def test_gros_fichier(bare, open_page, tmp_path):
         return int(re.search(r"VmRSS:\s+(\d+)", Path(f"/proc/{pid}/status").read_text())[1]) // 1024
 
     def tabs():
-        found = [int(p.name) for p in Path("/proc").iterdir() if p.name.isdigit() and (p / "cmdline").exists()]
-        return sum(memory(p) for p in found if b"--type=" in (line := Path(f"/proc/{p}/cmdline").read_bytes()) and b"ms-playwright" in line)
+        total = 0
+        for path in Path("/proc").glob("[0-9]*/cmdline"):
+            try:
+                line = path.read_bytes()
+                if b"--type=" in line and b"ms-playwright" in line:
+                    total += memory(path.parent.name)
+            except (OSError, TypeError):  # processus fini entre-temps
+                continue
+        return total
     before, peaks, waits, began = (memory(bare.process.pid), tabs()), [0, 0], [], time.monotonic()
     choose(page, path)
     page.get_by_role("button", name="Envoyer le clip").click()

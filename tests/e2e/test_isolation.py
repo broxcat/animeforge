@@ -73,8 +73,8 @@ ATTEMPTS = {
     ("GET", "/api/takes/{}/file"): [("/api/takes/<take>/file", None)],
     ("GET", "/api/takes/{}/thumb"): [("/api/takes/<take>/thumb", None)],
 }
-# Éprouvées ailleurs : comptes (test_comptes.py), espaces (test_isolation_admin.py), ordre de la file (plus bas), voix (test_voix_isolation.py).
-ELSEWHERE = ("/api/voices", "/api/accounts", "/api/spaces", "/api/account/sessions")
+# Éprouvées ailleurs : comptes (test_comptes.py), espaces (test_isolation_admin.py), ordre de la file (plus bas), voix (test_voix_isolation.py), agrandir (test_agrandir_comptes.py).
+ELSEWHERE = ("/api/voices", "/api/upscales", "/api/accounts", "/api/spaces", "/api/account/sessions")
 
 
 @pytest.fixture(scope="module")

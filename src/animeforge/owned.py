@@ -18,7 +18,7 @@ import time
 from contextlib import closing
 from pathlib import Path
 
-from animeforge import credits, films
+from animeforge import credits, films, upscales
 from animeforge.accounts import COMMAND, AccountError, Accounts, Unmigratable
 from animeforge.auth import full_rights
 from animeforge.config import Settings
@@ -479,4 +479,4 @@ def retire_closed(db: Database) -> list[str]:
         if state != "done":
             films.touch(db, ident, cancelled=1, finishing=1)
             gone.append(ident)
-    return gone
+    return gone + upscales.retire(db)

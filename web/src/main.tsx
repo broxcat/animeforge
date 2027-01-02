@@ -9,6 +9,7 @@ import { Canvas } from "./lots/Canvas";
 import { FilmsProvider } from "./films";
 import { Account } from "./pages/Account";
 import { Administration } from "./pages/Administration";
+import { Upscale, UpscalePage } from "./pages/Upscale";
 import { FilmPage } from "./pages/Film";
 import { Films } from "./pages/Films";
 import { Generate } from "./pages/Generate";
@@ -25,18 +26,18 @@ import { dropUploads } from "./uploads";
 import "./styles/variables.css";
 import "./styles/app.css";
 
-const TITLES: Record<string, string> = { "/generer": "Générer", "/films": "Films", "/voix": "Voix", "/canvas": "Canvas", "/ressources": "Ressources", "/compte": "Compte", "/administration": "Administration" };
+const TITLES: Record<string, string> = { "/generer": "Générer", "/films": "Films", "/agrandir": "Agrandir", "/voix": "Voix", "/canvas": "Canvas", "/ressources": "Ressources", "/compte": "Compte", "/administration": "Administration" };
 
 const Wait = () => <LoaderCircle size={24} className="spin" role="status" aria-label="Chargement" />;
 
 /** Les adresses d'un utilisateur : toutes celles-ci dès qu'il peut créer, les deux dernières avant. */
-const USER_PATHS = ["/", "/generer", "/films", "/ressources", "/compte"];
+const USER_PATHS = ["/", "/generer", "/films", "/agrandir", "/ressources", "/compte"];
 
 /** L'app ouverte. L'arbre reste le même quand la création s'ouvre en direct : rien de saisi n'est perdu. */
 function Inside({ username }: { username: string }) {
   const { admin, canRender, notify } = useStore();
   const path = usePath();
-  const allowed = admin || (canRender ? USER_PATHS.includes(path) || path.startsWith("/films/") : USER_PATHS.slice(-2).includes(path));
+  const allowed = admin || (canRender ? USER_PATHS.includes(path) || path.startsWith("/films/") || path.startsWith("/agrandir/") : USER_PATHS.slice(-2).includes(path));
   useEffect(() => {
     if (!allowed) { history.replaceState(null, "", canRender ? "/" : "/ressources"); dispatchEvent(new PopStateEvent("popstate")); }
   }, [allowed, canRender]);
@@ -46,6 +47,7 @@ function Inside({ username }: { username: string }) {
     before.current = canRender;
   }, [canRender, notify]);
   const page = path === "/compte" ? <Account /> : path === "/administration" && admin ? <Administration username={username} /> : path === "/ressources" || !canRender ? <Resources /> : path === "/films" ? <Films /> : path.startsWith("/films/") ? <FilmPage key={path} id={path.slice(7)} />
+    : path === "/agrandir" ? <Upscale /> : path.startsWith("/agrandir/") ? <UpscalePage key={path} id={path.slice(10)} />
     : admin && path === "/voix" ? <Voices /> : admin && path.startsWith("/voix/") ? <VoicePage key={path} id={path.slice(6)} />
     : path === "/generer" ? <Generate /> : path === "/canvas" && admin ? <Canvas /> : <Home />;
   return <FilmsProvider><div className="app"><Sidebar />{admin && <CertificateNotice />}{admin && <CleanupNotice />}{page}<Messages /></div></FilmsProvider>;
@@ -112,7 +114,7 @@ function App() {
   const visited = path.startsWith("/espace/") ? path.slice(8) : "";
   useEffect(() => { if (visited) return () => closeSpace(visited); }, [visited]); // « Précédent » ferme l'espace, comme « Quitter »
   useEffect(() => {
-    const title = path.startsWith("/espace/") ? "Espace d'un compte" : TITLES[path.startsWith("/films/") ? "/films" : path.startsWith("/voix/") ? "/voix" : path];
+    const title = path.startsWith("/espace/") ? "Espace d'un compte" : TITLES[path.startsWith("/films/") ? "/films" : path.startsWith("/voix/") ? "/voix" : path.startsWith("/agrandir/") ? "/agrandir" : path];
     document.title = title && session && !choosing && !lapsed ? `${title} · AnimeForge` : "AnimeForge";
   }, [path, session, user, choosing, lapsed]);
 

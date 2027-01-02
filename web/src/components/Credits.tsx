@@ -6,12 +6,13 @@ import { useFilms } from "../films";
 import { useBase, useStore } from "../store";
 import { Guarded } from "./Access";
 import { QueueDialog } from "./Queue";
-import { cx, Dialog, Popover, Segmented, Soon } from "./ui";
+import { cx, Dialog, Popover, Segmented } from "./ui";
 
 const MAX = 1_000_000;
 export const PRICES: { id: Price; label: string }[] = [
   { id: "image", label: "Image" }, { id: "video", label: "Vidéo d'un plan" }, { id: "writing", label: "Réécriture" },
-  { id: "film_short", label: "Film court" }, { id: "film_normal", label: "Film normal" }];
+  { id: "film_short", label: "Film court" }, { id: "film_normal", label: "Film normal" },
+  { id: "upscale", label: "Agrandir, 1080p, par minute" }, { id: "upscale_1440", label: "Agrandir, 1440p, par minute" }, { id: "upscale_4k", label: "Agrandir, 4K, par minute" }];
 const figure = (n: number) => n.toLocaleString("fr-FR");
 export const credits = (n: number) => `${figure(n)} crédit${n > 1 ? "s" : ""}`;
 
@@ -226,8 +227,8 @@ export function PriceCard() {
     <p className="muted">Les mêmes pour tous les comptes. Un changement vaut pour les prochaines demandes. Toi, tu ne paies rien.</p>
     <form onSubmit={save} noValidate>
       <div className="price-fields">{PRICES.map((p) => <label key={p.id} className="field">{p.label}
-        <input inputMode="numeric" autoComplete="off" value={draft[p.id] ?? String(studio.prices[p.id])} onChange={(e) => { setDraft({ ...draft, [p.id]: digits(e.target.value) }); setError(""); }} /></label>)}
-        <label className="field soon-price"><span>Agrandissement <Soon /></span><input value={studio.prices.upscale} disabled readOnly /></label></div>
+        <input inputMode="numeric" autoComplete="off" value={draft[p.id] ?? String(studio.prices[p.id])} onChange={(e) => { setDraft({ ...draft, [p.id]: digits(e.target.value) }); setError(""); }} /></label>)}</div>
+      <p className="muted small-text">Agrandir se paie par minute de vidéo commencée, quel que soit le modèle.</p>
       <p className="form-error" role="alert">{error}</p>
       <button className="button primary" disabled={busy || !changed.length}>{busy && <LoaderCircle size={16} className="spin" aria-hidden />}Enregistrer les prix</button>
     </form></section>;

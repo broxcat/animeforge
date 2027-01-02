@@ -1,4 +1,4 @@
-/** Envoi des clips vers une voix, hors de React : il continue quand on change de page. Un fichier à la fois, un morceau à la fois.
+/** Envoi des clips vers une voix, ou des vidéos à agrandir, hors de React : il continue quand on change de page. Un fichier à la fois, un morceau à la fois.
  *  Le serveur dit ce qu'il a reçu ; la page repart toujours de là. Un fichier n'est jamais lu en entier en mémoire. */
 import { useSyncExternalStore } from "react";
 import { call, emit, events, type ApiError, type Clip } from "./api";
@@ -6,7 +6,7 @@ import { call, emit, events, type ApiError, type Clip } from "./api";
 /** `cut` : réseau coupé, nouvel essai seul. `session` : attend la reconnexion. `full` : disque plein, attend « Réessayer ». */
 export type Phase = "waiting" | "reading" | "sending" | "checking" | "cut" | "session" | "full" | "refused";
 export interface Upload {
-  key: number; voice: string; file: File; speakers: number | null; clip: string | null; sent: number; phase: Phase; error: string;
+  key: number; voice: string | null; file: File; speakers: number | null; clip: string | null; sent: number; phase: Phase; error: string;
   since: number; from: number; // début de l'envoi en cours, pour estimer la fin
 }
 
@@ -27,7 +27,8 @@ const find = (key: number) => list.find((u) => u.key === key);
 const watch = (w: () => void) => { watchers.add(w); return () => { watchers.delete(w); }; };
 export const useUploads = () => useSyncExternalStore(watch, () => list);
 
-export function addUploads(voice: string, files: { file: File; speakers: number | null }[]) {
+/** `voice` vaut null pour une vidéo à agrandir. */
+export function addUploads(voice: string | null, files: { file: File; speakers: number | null }[]) {
   const known = (f: File) => list.some((u) => u.voice === voice && u.phase !== "refused" && u.file.name === f.name && u.file.size === f.size && u.file.lastModified === f.lastModified);
   publish([...list, ...files.filter(({ file }) => !known(file)).map(({ file, speakers }): Upload =>
     ({ key: ++serial, voice, file, speakers, clip: null, sent: 0, phase: "waiting", error: "", since: 0, from: 0 }))]);
@@ -59,7 +60,8 @@ const until = (name: string, ms?: number) => new Promise<void>((done) => {
 });
 
 async function send({ key, voice, file, speakers }: Upload) {
-  const { size } = file, path = `voices/${voice}/clips`;
+  const { size } = file, path = voice === null ? "upscales" : `voices/${voice}/clips`;
+  const changed = () => voice === null ? emit("upscale", { id: clip }) : emit("voice", { id: voice });
   let head = "", clip = "", chunk = 0, failures = 0, stuck = 0;
   let at: number | null = null; // reçu par le serveur ; null : à lui demander
   let doing: "open" | "chunk" | "complete" = "open";
@@ -73,7 +75,7 @@ async function send({ key, voice, file, speakers }: Upload) {
         if (!find(key)) { call("DELETE", `${path}/${open.id}`).catch(() => {}); return; } // arrêté pendant l'ouverture
         clip = open.id; chunk = open.chunk_bytes; at = open.received;
         change(key, { clip, sent: at, phase: "sending", error: "", since: performance.now(), from: at });
-        emit("voice", { id: voice });
+        changed();
       }
       while (at < size) {
         doing = "chunk";
@@ -88,25 +90,26 @@ async function send({ key, voice, file, speakers }: Upload) {
       doing = "complete";
       change(key, { sent: size, phase: "checking", error: "" });
       const done = await call<Clip>("POST", `${path}/${clip}/complete`, undefined, 600_000);
-      emit("clip_received", { id: voice, clip: done }); // le clip prend aussitôt la suite dans la liste
-      emit("voice", { id: voice });
+      if (voice !== null) emit("clip_received", { id: voice, clip: done }); // le clip prend aussitôt la suite dans la liste
+      changed();
       dropUpload(key);
       return;
     } catch (error) {
       if (!find(key)) return;
       const { status, message, data } = error as ApiError;
-      const refuse = (text = message) => { change(key, { phase: "refused", error: text }); emit("voice", { id: voice }); };
+      const refuse = (text = message) => { change(key, { phase: "refused", error: text }); changed(); };
       if (error instanceof Unreadable || status === undefined) return refuse();
       if (status === 401) {
         change(key, { phase: "session" });
         await until("verified");
         if (doing === "chunk") at = null;
-      } else if (status === 404 && doing === "complete" && failures) return refuse("Le serveur n'a pas gardé ce clip : fichier refusé au contrôle pendant la coupure, ou clip supprimé. Vérifie que c'est une vidéo MP4, MKV ou MOV d'au plus 45 min, puis dépose-la à nouveau.");
+      } else if (status === 404 && doing === "complete" && failures) return refuse("Le serveur n'a pas gardé ce clip : fichier refusé au contrôle pendant la coupure, ou supprimé. Vérifie que c'est une vidéo MP4, MKV ou MOV" + (voice === null ? "" : " d'au plus 45 min") + ", puis dépose-la à nouveau.");
       else if (status === 409 && typeof data?.received === "number") {
-        if (++stuck > 5) return refuse();
+        stuck = at !== null && data.received > at ? 0 : stuck + 1; // reçu d'un autre onglet : le dépôt avance, ce n'est pas un blocage
+        if (stuck > 5) return refuse();
         at = data.received; change(key, { sent: data.received });
       } else if (status === 409 && doing === "chunk") at = size; // déjà terminé : le contrôle le confirmera
-      else if (status === 507) { change(key, { phase: "full", error: message }); emit("voice", { id: voice }); return; } // les suivants, plus petits, passent peut-être
+      else if (status === 507 || status === 413 && data?.quota) { change(key, { phase: "full", error: message }); changed(); return; } // les suivants, plus petits, passent peut-être
       else if (status === 0 || status >= 500) {
         if (status && failures >= 5) return refuse();
         change(key, { phase: "cut" });

@@ -10,7 +10,7 @@ from fastapi import FastAPI, Query, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from animeforge import credits, filmqueue, films, owned, voices
+from animeforge import credits, filmqueue, films, owned, upscales, voices
 from animeforge.config import Settings
 from animeforge.db import Database
 from animeforge.studio import censored
@@ -134,7 +134,7 @@ class Announcer:
         self.read: dict = {}  # film -> (date de modification, résumé, plans) : seul un film modifié est relu
 
     def snapshot(self) -> dict:
-        found = {"film": {}, "shot": {}, "storyboard": {}, "credits": {}, "queues": {}, "voices": {}}
+        found = {"film": {}, "shot": {}, "storyboard": {}, "credits": {}, "queues": {}, "voices": {}, "upscales": {}}
         # Une seule lecture : une suppression tombée en cours de relevé laisserait un film sans propriétaire,
         # et son `film_removed` ne partirait à personne. Les écritures attendent la fin, sans échouer.
         with closing(Database(self.settings.db_path)) as db, db.reading():
@@ -158,6 +158,8 @@ class Announcer:
                 return read[ident][1] if ident in read else films.summary(db, ident)
             label = voices.label(self.settings)
             found["voices"] = voices.signatures(db)
+            found["upscales"] = upscales.signatures(db)
+            found["preparation"] = upscales.preparation_signature(db)
             found["queue"] = filmqueue.public(db, summary, self.admin(), names=self.names and self.names(),
                                               label=label)
             for uid in found["credits"]:  # les comptes activés : chacun sa file
@@ -200,6 +202,14 @@ class Announcer:
             now, before = found["voices"].get(ident), old["voices"].get(ident)
             if now != before:
                 self.publish("voice", {"id": ident}, (now or before)[0])
+        for ident in old["upscales"].keys() | found["upscales"].keys():
+            now, before = found["upscales"].get(ident), old["upscales"].get(ident)
+            if now is None:
+                self.publish("upscale_removed", {"id": ident}, before[0])
+            elif now != before:
+                self.publish("upscale", {"id": ident}, now[0])
+        if old["preparation"] != found["preparation"]:
+            self.publish("upscale_preparation", {}, ADMIN)
         if old["queue"] != found["queue"]:
             self.publish("queue", found["queue"], ADMIN)
         for uid, mine in found["queues"].items():

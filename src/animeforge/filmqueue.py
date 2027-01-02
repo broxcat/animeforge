@@ -5,7 +5,7 @@ commencée finit son étape (`holder`, `stage`) avant qu'une autre prenne son to
 transaction.
 """
 
-from animeforge import catalog, films, owned, voicejobs
+from animeforge import catalog, films, owned, upscales, voicejobs
 from animeforge.db import Database
 
 # Ce qu'un utilisateur lit d'une file qui attend ou s'est arrêtée : la cause est à l'administrateur.
@@ -22,10 +22,13 @@ def sync(db: Database):
         "SELECT batch, MIN(created), MIN(seq) FROM media WHERE status IN ('queued', 'running') GROUP BY batch "
         "ORDER BY 2, 3")]
     wanted += [("voice", voice) for voice in voicejobs.waiting(db)]
+    wanted += [("upscale", job) for job in upscales.waiting_entries(db)]
     present = {(r["kind"], r["ref"]): r["id"] for r in db.conn.execute("SELECT * FROM queue")}
     for key, ident in present.items():
         if key not in wanted:
             db.conn.execute("DELETE FROM queue WHERE id = ?", (ident,))
+    # Un numéro libéré ressert : la place gardée à une demande partie ne passe pas à la suivante. Avant les ajouts.
+    db.conn.execute("UPDATE queue_state SET holder = NULL, stage = NULL WHERE holder NOT IN (SELECT id FROM queue)")
     last = db.conn.execute("SELECT COALESCE(MAX(position), 0) FROM queue").fetchone()[0]
     for kind, ref in wanted:
         if (kind, ref) not in present:
@@ -53,8 +56,28 @@ def paused(db: Database, entry) -> bool:
     return bool(db.conn.execute("SELECT paused FROM films WHERE project = ?", (entry["ref"],)).fetchone()["paused"])
 
 
+def ordered_entries(db: Database) -> list:
+    """L'ordre réel des calculs : un agrandissement passe après tout rendu (AF-35) ; entre eux, les préparations, puis
+    les essais, puis les vidéos entières, chacun dans l'ordre de la file."""
+    found = entries(db)
+    ranks = {ident: rank for rank, ident in enumerate(upscales.waiting_entries(db))}
+    later = [e for e in found if e["kind"] == "upscale"]
+    kinds = {r["id"]: r["kind"] for r in db.conn.execute("SELECT id, kind FROM upscale_jobs")} if later else {}
+    later.sort(key=lambda e: ({"prepare": 0, "sample": 1}.get(kinds.get(e["ref"]), 2), e["position"], e["id"],
+                              ranks.get(e["ref"], 0)))
+    return [e for e in found if e["kind"] != "upscale"] + later
+
+
+def others_wait(db: Database) -> bool:
+    """Un rendu attend : l'agrandissement en cours lui rend la carte après son morceau."""
+    return any(e["kind"] != "upscale" and not paused(db, e) and item(db, e) for e in entries(db))
+
+
 def item(db: Database, entry, stage: str | None = None):
     """(étape, ligne) du prochain calcul de cette demande, ou None. `stage` limite à cette étape."""
+    if entry["kind"] == "upscale":
+        found = upscales.job_row(db, entry["ref"])
+        return ("upscale", found) if found and found["state"] == "queued" else None
     if entry["kind"] == "images":
         found = db.conn.execute("SELECT * FROM media WHERE batch = ? AND status = 'queued' ORDER BY created, seq DESC "
                                 "LIMIT 1", (entry["ref"],)).fetchone()
@@ -79,12 +102,14 @@ def pick(db: Database):
     now = state(db)
     if now["paused"] or now["error"]:
         return None
-    ordered = entries(db)
-    holder = next((e for e in ordered if e["id"] == now["holder"]), None)
+    ordered = ordered_entries(db)
+    # Un agrandissement ne retient jamais la place (AF-35), même sous un numéro resté noté.
+    holder = next((e for e in ordered if e["id"] == now["holder"] and e["kind"] != "upscale"), None)
     choices = [(holder, now["stage"])] if holder else []
     for entry, stage in [*choices, *((e, None) for e in ordered)]:
         if not paused(db, entry) and (found := item(db, entry, stage)):
-            set_state(db, holder=entry["id"], stage=found[0])
+            if entry["kind"] != "upscale":  # il ne retient jamais la place d'un rendu
+                set_state(db, holder=entry["id"], stage=found[0])
             return entry["kind"], found[1]
     return None
 
@@ -112,8 +137,18 @@ def public(db: Database, summary=None, viewer: str | None = None, own: bool = Fa
 def _public(db: Database, summary, viewer: str | None, own: bool, names: dict[str, str] | None, label) -> dict:
     """Sans écrire : une entrée pas encore placée apparaît au prochain calcul ou à la prochaine demande."""
     now, found, before, holding, ahead = state(db), [], 0, None, 0
-    for entry in entries(db):
-        if entry["kind"] == "film":
+    for entry in ordered_entries(db):
+        extra = {}
+        if entry["kind"] == "upscale":
+            job = upscales.job_row(db, entry["ref"])
+            video = job and upscales.video_row(db, job["video"])
+            if job is None or (video is None and job["kind"] != "prepare"):
+                continue
+            seconds = upscales.remaining(job) or 0
+            shown = {"film": None, "batch": None, "name": video["name"] if video else "Préparation de la carte",
+                     "paused": False, "running": job["state"] == "running"}
+            extra = {"upscale": video["id"] if video else None, "job": job["sample"] or job["id"]}
+        elif entry["kind"] == "film":
             try:
                 film = (summary or films.summary)(db, entry["ref"])
             except films.Refused:
@@ -142,6 +177,9 @@ def _public(db: Database, summary, viewer: str | None, own: bool, names: dict[st
             found_voice = db.conn.execute("SELECT owner FROM voices WHERE id = ?", (entry["ref"],)).fetchone()
             owner = found_voice["owner"] if found_voice else viewer
             shown.update(voice=entry["ref"], mine=viewer is None or owner == viewer)
+        elif entry["kind"] == "upscale":  # la préparation est à l'administrateur
+            owner = video["owner"] if video else viewer
+            shown.update(**extra, mine=viewer is None or owner == viewer)
         else:
             project = entry["ref"] if entry["kind"] == "film" else rows[0]["project"]
             owner = owned.project_owner(db, project)
@@ -150,6 +188,8 @@ def _public(db: Database, summary, viewer: str | None, own: bool, names: dict[st
             shown["owner"] = names.get(owner)
         if not shown["mine"]:
             shown.update(film=None, batch=None, voice=None, name="")
+            if entry["kind"] == "upscale":
+                shown.update(upscale=None, job=None)
         if not (shown["paused"] or now["paused"]):
             before += seconds
         if not own:
@@ -158,7 +198,7 @@ def _public(db: Database, summary, viewer: str | None, own: bool, names: dict[st
             del shown["voice"]  # les voix ne sont pas dans la file d'un utilisateur
             found.append({**shown, "id": entry["ref"], "ahead": ahead})
         ahead += 1
-        if not own and entry["id"] == now["holder"] and not shown["paused"] and entry["kind"] != "voice":
+        if not own and entry["id"] == now["holder"] and not shown["paused"] and entry["kind"] not in ("voice", "upscale"):
             left = [t for t in films.tasks_of(db, entry["ref"]) if t["kind"] == now["stage"] and t["status"] != "failed"
                     ] if entry["kind"] == "film" else rows
             if left:

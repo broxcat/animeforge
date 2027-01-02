@@ -32,6 +32,8 @@ Largeurs de contrôle : 1440, 1024 et 390 px.
 | `/generer` | Générer | `web/src/pages/Generate.tsx` |
 | `/films` | Films : nouveau film, file, liste | `web/src/pages/Films.tsx` |
 | `/films/{id}` | Un film, étape par étape | `web/src/pages/Film.tsx` |
+| `/agrandir` | Agrandir : place, dépôt, vidéos, préparation de la carte (AF-35) | `web/src/pages/Upscale.tsx` |
+| `/agrandir/{id}` | Une vidéo : essai, comparaison, réglages, agrandissements | `web/src/pages/Upscale.tsx` |
 | `/voix` | Voix : liste, création (AF-43, administrateur seulement) | `web/src/pages/Voices.tsx` |
 | `/voix/{id}` | Une voix : clips, doutes, passages, statistiques | `web/src/pages/Voice.tsx` |
 | `/ressources` | Ressources | `web/src/pages/Resources.tsx` |
@@ -41,7 +43,7 @@ Largeurs de contrôle : 1440, 1024 et 390 px.
 | `/espace/{uid}` | Espace d'un autre compte, administrateur, lecture seule | `web/src/pages/Space.tsx` |
 | toutes, avec un mot de passe provisoire | Première connexion | `web/src/pages/FirstPassword.tsx` |
 
-**Barre latérale** (administrateur, tous les écrans sauf Connexion) : logo, Accueil, Générer, Films, Voix, Canvas, Ressources (sur téléphone, Voix et Canvas sont dans le menu « … », faute de place) ; en bas, notifications (une par demande d'images terminée, et une par film qui attend un accord, se termine ou se bloque, avec pastille), état de la carte graphique (Libre, Calcul, Occupée, Absente), menu « … » : compte, administration, réglages, déconnexion. Un point signale un certificat à vérifier. Celle d'un utilisateur : voir « Rôles ».
+**Barre latérale** (administrateur, tous les écrans sauf Connexion) : logo, Accueil, Générer, Films, Agrandir, Voix, Canvas, Ressources (sur téléphone, Agrandir, Voix et Canvas sont dans le menu « … », faute de place) ; en bas, notifications (une par demande d'images terminée, et une par film qui attend un accord, se termine ou se bloque, avec pastille), état de la carte graphique (Libre, Calcul, Occupée, Absente), menu « … » : compte, administration, réglages, déconnexion. Un point signale un certificat à vérifier. Celle d'un utilisateur : voir « Rôles ».
 
 **Connexion** : identifiant, mot de passe (« Afficher » ou « Masquer »), case « Rester connecté » (30 jours ; sinon 12 heures au plus, ou jusqu'à la fermeture du navigateur), décochée au départ.
 - Le bouton reste actif quand un champ est vide : un gestionnaire de mots de passe peut remplir les champs sans prévenir la page. Un champ vide est signalé à l'envoi ; ici comme dans Compte, l'erreur d'un champ disparaît dès qu'on y écrit.
@@ -72,7 +74,7 @@ Largeurs de contrôle : 1440, 1024 et 390 px.
 - **Mot de passe provisoire** : montré une fois, avec « Copier » (qui a le focus). Exception à la règle d'Échap : tant qu'il n'est pas copié, ni Échap, ni la croix, ni un clic à côté ne ferment la boîte ; seul « C'est noté, fermer » le fait. Copie refusée : il est sélectionné. Il ne va ni dans le stockage, ni dans l'adresse, ni dans la console, et il est effacé de la mémoire à la fermeture.
 - **Crédits d'un compte** (administrateur) : le solde est sur la ligne du compte, ou « Illimité », et suit les dépenses. « Pas encore activé » ne concerne que les comptes d'avant AF-38, jamais réglés. Menu « … », « Crédits » : recharger (le nouveau solde s'écrit sous le champ), fixer, rendre illimité, remettre la limite. Rendre illimité demande le mot de passe de l'administrateur, dans la même boîte que la suppression ; « Revenir » ramène aux crédits. Réponse perdue : la liste est relue, et la boîte montre « Illimité » si c'était fait. Pour un compte d'avant, donner un solde l'active, et la boîte le dit. Réponse perdue : renvoyer la même recharge ne la compte qu'une fois, et le message le dit.
 - **Crédits de base** (administrateur) : une carte sous les comptes, un champ, un bouton grisé tant que rien n'a changé. La boîte « Créer un compte » dit combien le compte recevra et quand il pourra créer ; à 0, elle dit de le recharger. Un nouveau compte est ouvert d'emblée : jamais « Pas encore activé » ni « Bientôt ».
-- **Prix** (administrateur) : une carte à côté des crédits de base, un champ par prix, un seul bouton, grisé tant que rien n'a changé. L'agrandissement est grisé, « À venir ».
+- **Prix** (administrateur) : une carte à côté des crédits de base, un champ par prix, un seul bouton, grisé tant que rien n'a changé.
 - **File** : celle de Films, avec le compte à qui est chaque demande (« Images de copain », « nom (toi) » pour les siennes), jamais le titre d'un autre. Longue, elle défile dans sa carte, pour que l'activité reste à portée.
 - **Activité** : une phrase par action, une icône, la date, le solde après, l'auteur. La plus récente d'abord, 20 à la fois, puis « Afficher la suite » : le focus va à la première ligne ajoutée. Les images d'un même lot font une ligne. Relue après une action, quand la file bouge et au retour sur la page, sans perdre la suite déjà affichée. Ni titre, ni texte, ni projet de personne. Une action inconnue de l'écran s'affiche « Autre action ».
 
@@ -259,10 +261,26 @@ Icônes : tailles données à Lucide, de 13 à 28 px selon le bouton.
 | `ClipsView` | `VoiceClips.tsx` | dépôt : vide, survolé, fichiers à relire, disque plein ; clip : tous les états du contrat ; questions |
 | `DoubtsView`, `PassagesView` | `VoicePassages.tsx` | chargement, erreur, vide, à écouter, répondu, tout écouté, longue liste |
 | `Minutes`, `StatsView` | `VoiceStats.tsx` | chargement, erreur, vide, valeurs, objectif atteint |
+| `useUpscales`, `useUpscale`, `useEstimate` | `upscales.tsx` | liste, vidéo et estimation tenues à jour en direct ; chargement, erreur, supprimée, ancienne estimation grisée |
+| `UpscaleSettings` | `UpscaleSettings.tsx` | modèle, résolution, débruitage, couleurs d'origine ; estimation ; modèle lent, solde ou place insuffisants |
+| `UpscaleSample` | `UpscaleSample.tsx` | à préparer, en cours modèle par modèle, prêt, en échec, essai déjà en cours ailleurs |
+| `UpscaleCompare` | `UpscaleCompare.tsx` | image fixe, lecture, zoom x2 et x4, plein écran |
+| `JobRow`, `CancelUpscale` | `UpscaleJobs.tsx` | en file, attend la carte, préparation, calcul, carte trop chaude, laisse passer un rendu, pause demandée, en pause, en échec, terminé ; lecture : à préparer, en préparation, ouverte, en échec |
 | `FilmBar` | `FilmBar.tsx` | les situations du tableau ci-dessus |
 | `Storyboard`, `ShotDialog`, `SheetDialog` | `Storyboard.tsx` | en écriture, écrit, plan en réécriture, avertissement, confirmation de ce qui est écarté |
 | `Picks`, `Compare` | `Picks.tsx` | place vide, en calcul, à choisir, choisie, en échec, écartée ; une par une ou côte à côte |
 | `Clips`, `FinalFilm`, `TakeDialog` | `Clips.tsx` | pas encore de vidéo, en calcul, prise choisie ou non, écartée, film périmé |
+
+## Agrandir (AF-35)
+
+- **Ordre** : à gauche, l'essai puis la comparaison, et dessous les agrandissements ; à droite, les réglages, collés en haut. À 1000 px et moins, une colonne, et une barre de lancement fixe en bas : modèle, résolution, durée, poids, coût.
+- **Modèles** : deux groupes, Anime et Images réelles. Chaque ligne donne la durée pour cette vidéo. « Par défaut », « à confirmer », « Lent » sont écrits. Un modèle indisponible reste visible, avec sa raison.
+- **Modèle lent** : une boîte donne la durée avant de lancer. Le focus est sur « Revenir ».
+- **Nom d'un modèle** : il va à la ligne, jamais « … » dans le comparateur : sa fin le distingue des autres.
+- **Comparateur** : un trait à glisser à la souris, au doigt ou aux flèches. Les deux vidéos restent sur la même image.
+- **Durée** : celle du serveur, marge et préparation comprises. L'écran n'ajoute rien.
+- **Annuler** : la confirmation dit si les crédits reviennent, d'après `refundable`.
+- **Suivi** : ce qui calcule d'abord, puis ce qui attend, puis le reste. Un seul trait de couleur : ce qui calcule.
 
 ## États obligatoires d'un écran
 

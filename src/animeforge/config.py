@@ -30,6 +30,12 @@ class Settings:
     voice_chunk_bytes: int = 8_000_000
     voice_reserve_bytes: int = 10_000_000_000
     voice_second_bytes: int = 1_000_000  # audio extrait, séparé et découpé : 0,63 à 0,76 Mo mesurés (AF-42)
+    # Page Agrandir (AF-35). Quota et délai : valeurs provisoires, à confirmer par Lucas.
+    upscale_file_bytes: int = 16_000_000_000
+    upscale_quota_bytes: int = 15_000_000_000  # par utilisateur ; l'administrateur n'en a pas
+    upscale_reserve_bytes: int = 10_000_000_000  # toujours libres sur le disque des projets
+    upscale_abandon_seconds: float = 86400  # un dépôt sans morceau depuis un jour est effacé
+    upscale_play_seconds: float = 6 * 3600  # copie de lecture d'un .mkv, effacée ce temps après la dernière lecture
     llama_port: int = 8190
     comfy_url: str = "http://127.0.0.1:8188"
     https_port: int = 8443

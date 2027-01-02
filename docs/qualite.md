@@ -305,6 +305,57 @@ Essais : `test_voix_depot.py`, `test_voix_isolation.py`, `test_voix_ecran.py` (o
 
 Dans l'instance : `DOSSIER_JETABLE/libre` (octets libres annoncés), `lent` (disque lent), `ANIMEFORGE_E2E_RESERVE` (réserve en octets), `tue` avec `morceau`, `controle`, `controle-fini`, `menage`, `menage-fini` ou une étape. Tout essai se fait sur une copie figée de `src/` (`PYTHONPATH=COPIE/src`) : un fichier modifié pendant la série donne de faux échecs.
 
+## 12. Agrandir (AF-35)
+
+Critères figés le 01/01/2027, avant le premier contrôle. « Simulé » : sans carte, preuve rejouable. « Carte » : vrai moteur, carte attribuée par le chef ; une réussite simulée ne la coche pas.
+
+Outils : `agrandir.py fabriquer DOSSIER` (44 fichiers, 15 Mo), `verifier SOURCE SORTIE`, `suivre SOURCE SORTIE` (vraie vidéo, image par image). Chaque image porte son numéro et son inverse. `test_agrandir_outils.py` prouve que le vérificateur accepte une sortie juste et trouve 26 fautes volontaires, un son décalé et une plage changée. Dossier d'une instance : jamais sous `/srv/projects`, elle le refuse.
+
+Essais simulés, 30 min environ en tout : `test_agrandir_fichiers.py` (formats, refus, 4 modèles × 3 tailles), `test_agrandir_file.py` (pause, arrêts brutaux, priorité, place, crédits), `test_agrandir_comptes.py` (isolement), `test_agrandir_ecran.py` (page, aux trois largeurs), `test_agrandir_carte_prise.py`. Instance : `DOSSIER/absents` rend un modèle indisponible, `DOSSIER/tue` arrête net à un moment choisi, `ANIMEFORGE_E2E_RESERVE` et `ANIMEFORGE_E2E_PLACE` règlent la réserve et la place par compte. `mutations_agrandir.py DOSSIER_JETABLE` abîme une copie du code de 14 façons : chacune doit être trouvée, le témoin doit réussir.
+
+| | Exigence | Réussi si |
+|---|---|---|
+| [ ] | Carte prise, même par un autre programme (lot 1, `test_agrandir_carte_prise.py`) | Simulé, vrai verrou : image, film, voix attendent 4 s et plusieurs essais, l'attente est écrite à l'écran et au journal, ni « en échec » ni trace ; arrêt brutal pendant l'attente ; reprise sans clic ; un débit, un calcul. Annuler rend les crédits d'une image ; un film annulé reste payé jusqu'à sa suppression (AF-38). Échoue sur le code d'avant |
+| [ ] | Cadence et images : 16, 24000/1001, 24, 25, variable, en .mp4, .mkv et .mov | `verifier` ne dit rien : même nombre, même ordre, aucun numéro sauté, doublé ou mêlé, `r_frame_rate` égale en fraction, chaque horodatage à 2,1 ms près (arrondi du .mkv) |
+| [ ] | `complet.mkv` : 2 sons, 2 sous-titres, 2 polices, chapitres, titre | Paquets, polices, langues, titres, pistes « par défaut » et « forcé » identiques. Un sous-titre ne devient pas « par défaut » (ce que fait FFmpeg sans `-disposition`) |
+| [ ] | Son calé : départ de l'image à 0,5 s, du son à 0,7 s, de tout à 5 s, AAC à 23,976, son plus long | Écart de moins d'une image, par les paquets et par les bips décodés ; première image présente, aussi dans l'extrait de 10 s |
+| [ ] | Affiche jointe, vidéo sans son, d'une seule image, immobile, debout, tournée par étiquette, dimensions impaires, 10 bits, 4:4:4 | Acceptée et juste, ou refusée avant le lancement par une phrase claire ; jamais une erreur en cours de calcul |
+| [ ] | Proportions | Écart de 2 px au plus sur la largeur affichée, pixels non carrés compris ; 832x480 donne 1872x1080 ; aucune bande, lue dans le fichier et dans Chromium |
+| [ ] | Couleurs | Étiquettes identiques. Conversion seule, sans modèle (matrice, plage, primaires) : 2 niveaux au plus en Y, U et V (`verifier SOURCE SORTIE 2`). Avec modèle, sur la mire : 8 au plus ; au-delà, vérifier sur de vraies images avant de parler de défaut, car les aplats fabriqués exagèrent (19 vus en phase A, 0 à 4 sur de vraies images) |
+| [ ] | HDR10, HLG | Signalés et refusés avant tout débit |
+| [ ] | Entrelacé, déjà à la taille ou au-dessus | Signalés avant de lancer |
+| [ ] | Tronqué, abîmé au milieu, sans index, vide, texte, playlist, `ffconcat`, son seul | Refus clair au dépôt, ou échec clair et remboursé ; jamais une sortie annoncée bonne. Aucun fichier local lu. Nom avec `'`, `;`, `$(...)` : rien d'exécuté |
+| [ ] | L'original | Empreinte et date identiques après réussite, échec, annulation et arrêt brutal ; un film du site aussi |
+| [ ] | Tué net pendant un morceau, entre deux, pendant l'assemblage, puis relancé | `verifier` ne dit rien ; les morceaux finis ne sont pas recalculés (journal) ; un seul débit ; aucun fichier orphelin |
+| [ ] | Pause, reprise, annulation | Pause affichée en 5 s au plus après le clic ; carte libérée à la fin du morceau en cours. Carte : ce temps mesuré pour un modèle léger et un lent ; au-dessus de 60 s, défaut (décision du chef, 01/01/2027). Annulation en 5 s au plus : processus mort, VRAM rendue, morceaux effacés, crédits selon le contrat, une seule fois |
+| [ ] | Rendu demandé pendant un agrandissement | Passe au prochain morceau, 60 s au plus, mesuré sur la carte comme la pause ; l'agrandissement reprend seul ; jamais deux modèles à la fois |
+| [ ] | Disque | Jamais moins de 10 Go libres, demandes simultanées comprises ; place perdue en route : arrêt clair, repris quand elle revient. Jamais toutes les images sur le disque : dossier de travail relevé chaque seconde |
+| [ ] | Site pendant l'assemblage d'un gros fichier | Carte : page et enregistrement en moins de 5 s pendant tout l'assemblage de 8 Go. Simulé sans carte : un gros fichier écrit puis vidé, base relevée |
+| [ ] | Mémoire graphique insuffisante | Tuiles plus petites, puis échec clair et remboursé ; aucune image sautée. Carte : avec et sans tuiles, aucun raccord visible |
+| [ ] | Chaleur | Simulé : pause, puis coupure à 109 °C, reprise au même morceau. Carte : point chaud relevé toutes les 2 s, seuils inchangés |
+| [ ] | Comptes | Chaque route tirée de l'application : l'objet d'un autre répond comme un objet inexistant ; file, événements, fichiers, extraits et téléchargement compris |
+| [ ] | Crédits | Annonce égale au débit ; prix changé avant l'accord ; double lancement, double annulation ; échec remboursé une fois ; `audit` vide |
+| [ ] | Les 7 modèles dans la page, 2 groupes, défauts signalés, « à confirmer » | Textes comparés à `docs/agrandissement.md`. Modèle indisponible affiché avec sa raison, non lançable, même par l'API |
+| [ ] | Les 4 modèles d'anime, depuis la page | Carte : lancés au clic dans Chromium, `verifier` muet pour chacun, modèle noté sur le résultat ; quatre sorties différentes |
+| [ ] | Comparaison de 1 à 4 modèles sur 10 s, curseur | Même image des deux côtés à chaque position (numéro lu à l'écran) ; souris, clavier et toucher |
+| [ ] | « Garder les couleurs d'origine » | Désactivée au départ. Activée : U et V à 2 niveaux au plus de la source agrandie classiquement |
+| [ ] | Temps annoncé | Carte : temps réel entre 60 et 100 % de l'annonce (marge de 25 % et préparation comprises). Hors de cette plage : le chiffre et la cause ; au-dessus de 100 %, un défaut. Taille : réelle au plus égale à l'annonce. « Préparation de la carte » dite la première fois, absente après un redémarrage |
+| [ ] | 24 min du début à la fin | Carte : 34 526 images, à recompter dans la source ; `verifier` sans numéro et `suivre` muets ; son au début, au milieu et à la fin ; temps, point chaud, VRAM et taille notés ; regardée par extraits |
+| [ ] | Scintillement, lignes, visages | Carte : côte à côte avec la source, grille figée avant, modèles sous un nom tiré au hasard. Lucas juge en mouvement |
+| [ ] | Écrans | Vide, dépôt, analyse, refus, choix, extrait, attente, calcul, pause, échec, fini, à 1440, 1024 et 390 px ; clavier seul ; aucun débordement ; contraste de 4,5:1 ; notes de 4 au moins |
+| [ ] | Fautes volontaires dans le code livré | Chacune trouvée, témoin vert : image perdue au raccord, morceau refait en double, débit en double, original ouvert en écriture, filtre de compte retiré |
+
+Contrôle sur la carte du 02/01/2027, à refaire à tout changement du moteur : reprise après une vraie coupure de la machine (38 morceaux gardés sur 39, 34 526 images justes), carte rendue en 33 à 48 s au pire, 4 modèles d'anime au clic, 32 fichiers de formats, mémoire prise par un autre programme.
+
+Pièges de ces mesures :
+- Un disque occupé par un autre agent fait passer le même calcul de 19 à 32 s. Attendre `/proc/pressure/io` sous 2 % avant chaque temps.
+- Comparer à l'annonce redemandée à la version contrôlée, jamais à celle gardée dans un ancien relevé.
+- `suivre` réduit l'image à 32x18 : sur une image presque immobile, il peut désigner la précédente à tort. Remesurer de près avant de parler de défaut.
+- `df` ne dit pas si le stockage de l'hôte est plein : `fsync` peut répondre « plus de place » avec 73 Go libres. Les séries simulées se lancent alors dans `/dev/shm`.
+- Deux séries en même temps : un `ANIMEFORGE_E2E_PORT` différent pour chacune, à 20 d'écart.
+
+Non couvert par les fichiers d'essai : sous-titres en images (PGS, DVD), FFmpeg ne sait pas en fabriquer depuis un texte ; vraies prises de vues ; Dolby Vision.
+
 ## Notes
 
 De 1 à 5, avec une phrase de justification. **En dessous de 4 sur un point, le lot est refusé.**

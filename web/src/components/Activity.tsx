@@ -9,7 +9,8 @@ import { Failure } from "./ui";
 const PAGE = 20;
 type Page = { items: Activity[]; next: string | null };
 const ITEMS: Record<Price, [one: string, more: string]> = {
-  image: ["image", "images"], video: ["vidéo de plan", "vidéos de plan"], writing: ["réécriture", "réécritures"], upscale: ["agrandissement", "agrandissements"],
+  image: ["image", "images"], video: ["vidéo de plan", "vidéos de plan"], writing: ["réécriture", "réécritures"], upscale: ["agrandissement en 1080p", "agrandissements en 1080p"],
+  upscale_1440: ["agrandissement en 1440p", "agrandissements en 1440p"], upscale_4k: ["agrandissement en 4K", "agrandissements en 4K"],
   film_short: ["film court", "films courts"], film_normal: ["film normal", "films normaux"] };
 const works = (item: Price | null, count: number) => item && ITEMS[item] ? many(count, ...ITEMS[item]) : many(count, "calcul");
 const when = (at: number) => {

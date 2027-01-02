@@ -38,10 +38,11 @@ La barre de gauche est présente partout. Sur téléphone, elle est en bas. Voic
 | **Accueil** | créer, reprendre un projet, revoir ses images |
 | **Générer** | travailler dans un projet |
 | **Films** | d'une idée à une scène : storyboard, images, vidéos, film |
+| **Agrandir** | rendre une vidéo plus nette, en 1080p, 1440p ou 4K. Sur téléphone, dans le menu **…** |
 | **Voix** | créer la voix d'un personnage à partir de clips ; administrateur seulement. Sur téléphone, dans le menu **…** |
 | **Canvas** | page d'attente, « À venir ». Sur téléphone, dans le menu **…** |
 | **Ressources** | toutes les images et les personnages |
-| Cloche | créations terminées ou en échec, films qui attendent ton accord, finis ou arrêtés ; un clic les ouvre |
+| Cloche | créations et agrandissements terminés ou en échec, films qui attendent ton accord, finis ou arrêtés ; un clic les ouvre |
 | Carte graphique | mémoire utilisée et état : Libre, Calcul, Occupée ou Absente ; un clic donne le détail et **Voir la file**. Un utilisateur voit son solde de crédits à la place |
 | **…** | Compte, Administration (administrateur), Réglages, Se déconnecter |
 
@@ -53,7 +54,7 @@ La barre de gauche est présente partout. Sur téléphone, elle est en bas. Voic
 
 - **Barre de création** : la même que dans Générer. L'image va dans le projet ouvert en dernier.
 - **Reprendre** : ouvre le projet qui contient ton image la plus récente.
-- **Outils** : **Image**, **Film** et **Personnages** fonctionnent. Les autres sont grisés, « À venir ».
+- **Outils** : **Image**, **Film**, **Personnages** et **Agrandir** fonctionnent. Les autres sont grisés, « À venir ».
 - **Récentes**, **Favoris**, **Projets** : trois façons de revoir ce que tu as fait. **Rechercher** filtre la liste affichée.
 
 ## Générer
@@ -209,13 +210,33 @@ Le moteur n'entend pas les émotions : c'est à toi de les indiquer, si tu veux.
 - **Annuler les calculs** : arrête tout pour cette voix ; ce qui est fini est gardé.
 - **Supprimer la voix**, dans le menu **…** : efface ses clips, passages, réponses et références du serveur. Tes vidéos d'origine ne sont pas touchées.
 
+## Agrandir
+
+Une vidéo plus nette, en 1080p, 1440p ou 4K. La cadence, le son et les sous-titres ne changent pas. Ta vidéo n'est jamais modifiée : le résultat est un nouveau fichier.
+
+1. **Choisir un fichier** MP4, MKV ou MOV, ou **Prendre un film du site**. La vidéo est relue en entier avant d'être acceptée.
+2. **Essaie avant de lancer** : place le début de l'extrait, coche 1 à 4 modèles, puis **Essayer**. Un seul essai à la fois.
+3. **Compare** : glisse le trait, à la souris, au doigt ou avec les flèches. Le menu de chaque côté change le modèle. **×2** et **×4** grossissent.
+4. **Règle** le modèle et la résolution. La durée, le poids et le coût s'affichent avant de lancer. Un modèle **Lent** demande une confirmation.
+5. **Agrandir**. Tu peux fermer la page : le calcul continue.
+
+- **Modèles** : un groupe pour l'anime, un pour les images réelles. Le choix par défaut des images réelles reste à confirmer.
+- **Garder les couleurs d'origine** : le modèle redessine les traits, les couleurs viennent de ta vidéo. Désactivé au départ.
+- **Petits visages** : ils peuvent être simplifiés. Regarde-les pendant l'essai.
+- **Préparation de la carte** : la première fois pour une taille, la carte se règle. L'administrateur peut le faire d'avance, en bas de la page.
+- **Pause** garde ce qui est calculé. **Annuler** le perd : les crédits ne reviennent que si rien n'a commencé, et la confirmation le dit.
+- **Réessayer** repart de ce qui est déjà calculé.
+- **Regarder** : un résultat MP4 s'ouvre tout de suite. Un MKV est d'abord préparé pour le navigateur, puis s'ouvre seul. Cette copie n'a pas les sous-titres ; **Télécharger** donne toujours le fichier complet.
+- **Place** : la jauge en haut montre ce que tu utilises et ta limite. Supprime une vidéo depuis son menu **…** pour en libérer.
+- **Dépôt interrompu** : choisis à nouveau le même fichier, l'envoi repart de là. Sans nouvelle pendant 24 h, il est effacé.
+
 ## File d'attente
 
 ![Une création au pas 5 sur 8 et deux en attente, en tête de la grille](captures/file-1440.webp)
 
 *Une création en cours et deux en attente. Moteur simulé ; les autres images sont les vignettes de l'interface, importées.*
 
-Une seule file sert aux films, aux images et aux voix. Un calcul à la fois, dans l'ordre. Tu peux changer de page ou fermer le navigateur : la file continue sur la machine. Après un redémarrage du service, elle reprend.
+Une seule file sert aux films, aux images, aux voix et aux agrandissements. Un calcul à la fois, dans l'ordre. Tu peux changer de page ou fermer le navigateur : la file continue sur la machine. Après un redémarrage du service, elle reprend.
 
 La file est dans la page **Films**, et derrière le bouton à liste numérotée d'un film. Ce qui suit est la file de l'administrateur ; un utilisateur voit [Mes demandes](#mes-demandes).
 
@@ -438,7 +459,7 @@ Menu **…** du compte, puis **Crédits** :
 - **Fixer le solde** : remplace le solde.
 - **Rendre illimité** : tout devient gratuit pour lui. Il faut ton mot de passe. **Remettre la limite** lui rend le solde qu'il avait.
 
-La carte **Prix, en crédits**, à côté, fixe ce que coûte chaque calcul, pour tous les comptes. Un changement vaut pour les prochaines demandes. 0 : gratuit. L'agrandissement est « À venir ».
+La carte **Prix, en crédits**, à côté, fixe ce que coûte chaque calcul, pour tous les comptes. Un changement vaut pour les prochaines demandes. 0 : gratuit. L'agrandissement se compte par minute de vidéo commencée.
 
 ### Première connexion
 
@@ -499,6 +520,7 @@ Tout ce qui marche sur ordinateur est présent. Ce qui change :
 | 1 à 9 | montrer cette image, dans le comparateur |
 | Entrée | choisir l'image montrée et passer au plan suivant, dans le comparateur |
 | C | côte à côte, dans le comparateur |
+| Flèches gauche et droite, Début, Fin | déplacer le trait, dans la comparaison d'Agrandir |
 | Espace | écouter le passage, dans Doutes d'une voix |
 | O, N | c'est lui, ce n'est pas lui, dans Doutes |
 | 1 à 7, 0 | émotion, aucune émotion, dans Doutes |
@@ -510,7 +532,7 @@ Tout ce qui marche sur ordinateur est présent. Ce qui change :
 
 **Visible dans l'interface, marqué « À venir »** : aucun de ces éléments ne fonctionne.
 
-- Vidéo (AniSora V3.2), Transfert de mouvement, Dialogue, Bruitages, Agrandissement, Changement de style et Agent.
+- Vidéo (AniSora V3.2), Transfert de mouvement, Dialogue, Bruitages, Changement de style et Agent.
 - **Timeline**, en haut de Générer.
 - **Canvas** : la page s'ouvre, mais ne contient qu'une annonce.
 - Le bouton **+** de la barre et « Références multiples » : partir d'une image existante.

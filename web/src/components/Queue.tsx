@@ -1,11 +1,12 @@
-/** File commune aux films, aux images et aux voix : ordre, pause, annulation. Un utilisateur n'y voit que ses demandes. */
-import { ArrowDown, ArrowUp, AudioLines, Clapperboard, Clock, ImageIcon, LoaderCircle, Pause, Play, TriangleAlert, X } from "lucide-react";
+/** File commune aux films, aux images, aux voix et aux agrandissements : ordre, pause, annulation. Un utilisateur n'y voit que ses demandes. */
+import { ArrowDown, ArrowUp, AudioLines, Clapperboard, Clock, ImageIcon, LoaderCircle, Pause, Play, ImageUpscale, TriangleAlert, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { about, call, many, type Media, type QueueEntry } from "../api";
-import { entryName, heldBy, label, nameOf, stepOf, useFilmActions, useFilms } from "../films";
+import { entryName, heldBy, label, nameOf, stepOf, useFilmActions, useFilms, turn } from "../films";
 import { go, type Path } from "../router";
 import { useStore } from "../store";
 import { useCredits } from "./Credits";
+import { CancelUpscale } from "./UpscaleJobs";
 import { Confirm, cx, Dialog } from "./ui";
 
 /** Ce qui retient toute la file : panne, pause, ou carte prise. `resume` : avec le bouton de reprise, hors de la file elle-même. */
@@ -34,9 +35,9 @@ function useCancel() {
     const { items } = await call<{ items: Media[] }>("GET", "media?status=active&limit=200");
     for (const m of items.filter((m) => m.batch === batch)) await call("POST", `media/${m.id}/cancel`);
   });
-  return { ask: setCancelling, dialog: cancelling && <CancelDialog entry={{ kind: cancelling.kind, page: hasPage(cancelling), name: entryName(cancelling) }} onClose={() => setCancelling(undefined)} onConfirm={() => cancelling.voice ? attempt(() => call("POST", `voices/${cancelling.voice}/cancel`)) : cancelling.film ? actions.cancel(cancelling.film) : cancelImages(cancelling.batch!)} /> };
+  return { ask: setCancelling, dialog: cancelling && (cancelling.upscale && cancelling.job ? <CancelUpscale video={cancelling.upscale} job={cancelling.job} onClose={() => setCancelling(undefined)} /> : <CancelDialog entry={{ kind: cancelling.kind, page: hasPage(cancelling), name: entryName(cancelling) }} onClose={() => setCancelling(undefined)} onConfirm={() => cancelling.voice ? attempt(() => call("POST", `voices/${cancelling.voice}/cancel`)) : cancelling.film ? actions.cancel(cancelling.film) : cancelImages(cancelling.batch!)} />) };
 }
-const ICONS = { film: Clapperboard, images: ImageIcon, voice: AudioLines };
+const ICONS = { film: Clapperboard, images: ImageIcon, voice: AudioLines, upscale: ImageUpscale };
 /** Une voix créée au terminal est dans la file, mais n'a pas de page : son identifiant n'a pas cette forme. */
 const hasPage = (e: QueueEntry) => /^v[0-9a-f]{12}$/.test(e.voice ?? "");
 /** Le film ou la voix d'une demande. La boîte de la file se ferme en y allant. */
@@ -54,15 +55,15 @@ function MyQueue({ heading = true }: { heading?: boolean }) {
   return <section className="queue mine" aria-label="Mes demandes">
     <header>{heading && <h2>Mes demandes</h2>}<span className="muted">{entries.length ? `${many(entries.length, "demande")} en file` : "Rien en attente"}</span></header>
     {entries.length > 0 && <QueueNotice />}
-    {!entries.length ? <p className="muted">Tes films validés et les images demandées dans Générer attendent ici leur tour.</p> : <>
+    {!entries.length ? <p className="muted">Tes films validés, les images demandées dans Générer et les vidéos à agrandir attendent ici leur tour.</p> : <>
       <ol>{entries.map((e) => {
         const film = films.find((f) => f.id === e.film), name = film ? nameOf(film) : entryName(e), before = e.ahead ?? 0;
         const Icon = ICONS[e.kind];
         const place = e.running ? [film ? label(film).text : "En cours", film?.live && stepOf(film.live), e.estimate > 0 && `encore ${about(e.estimate)}`]
-          : e.paused ? ["En pause"] : [before ? `${many(before, "demande")} devant toi` : "Ton tour arrive", before > 0 && !held && e.starts_in > 0 && `début dans ${about(e.starts_in)}`, e.estimate > 0 && `${about(e.estimate)} de calcul`];
+          : e.paused ? ["En pause"] : [before ? `${many(before, "demande")} devant toi` : turn(queue), before > 0 && !held && e.starts_in > 0 && `début dans ${about(e.starts_in)}`, e.estimate > 0 && `${about(e.estimate)} de calcul`];
         return <li key={e.id} data-entry={e.id} className={cx(e.running && "running", e.paused && "paused")}>
           <i className="queue-icon" aria-hidden>{e.running ? <LoaderCircle size={17} className="spin" /> : e.paused ? <Pause size={17} /> : <Icon size={17} />}</i>
-          <div>{film ? <FilmLink to={`/films/${film.id}`} name={name} /> : <b>{e.kind === "images" ? `Images : ${name}` : name}</b>}<small>{place.filter(Boolean).join(" · ")}</small></div>
+          <div>{film ? <FilmLink to={`/films/${film.id}`} name={name} /> : e.upscale ? <FilmLink to={`/agrandir/${e.upscale}`} name={name} /> : <b>{e.kind === "images" ? `Images : ${name}` : name}</b>}<small>{place.filter(Boolean).join(" · ")}</small></div>
           <span className="queue-actions"><button type="button" className="icon-button" aria-label={`Annuler : ${name}`} title="Annuler" onClick={() => ask(e)}><X size={16} /></button></span></li>;
       })}</ol>
       <p className="queue-help">Un calcul à la fois, pour tous les comptes. Les temps sont des estimations.</p></>}
@@ -98,7 +99,7 @@ function WholeQueue({ heading = true, owners }: { heading?: boolean; owners?: bo
       {!queue.error && (entries.length > 0 || queue.paused) && <button type="button" className="button small" onClick={() => actions.queue(!queue.paused)}>
         {queue.paused ? <><Play size={14} aria-hidden />Reprendre la file</> : <><Pause size={14} aria-hidden />Mettre en pause</>}</button>}</header>
     <QueueNotice />
-    {!entries.length ? <p className="muted">Les films validés, les images demandées dans Générer et les voix attendent ici leur tour.</p> : <>
+    {!entries.length ? <p className="muted">Les films validés, les images demandées dans Générer, les voix et les vidéos à agrandir attendent ici leur tour.</p> : <>
       <ol>{entries.map((e, i) => {
         const film = films.find((f) => f.id === e.film);
         const name = film ? nameOf(film) : entryName(e);
@@ -107,7 +108,7 @@ function WholeQueue({ heading = true, owners }: { heading?: boolean; owners?: bo
         const Icon = ICONS[e.kind];
         return <li key={e.id} data-entry={e.id} className={cx(e.running && "running", e.paused && "paused")}>
           <i className="queue-icon" aria-hidden>{e.running ? <LoaderCircle size={17} className="spin" /> : e.paused ? <Pause size={17} /> : <Icon size={17} />}</i>
-          <div>{film ? <FilmLink to={`/films/${film.id}`} name={name} /> : hasPage(e) ? <FilmLink to={`/voix/${e.voice}`} name={name} /> : <b>{e.kind === "images" && e.mine !== false ? `Images : ${name}` : name}</b>}
+          <div>{film ? <FilmLink to={`/films/${film.id}`} name={name} /> : hasPage(e) ? <FilmLink to={`/voix/${e.voice}`} name={name} /> : e.upscale ? <FilmLink to={`/agrandir/${e.upscale}`} name={name} /> : <b>{e.kind === "images" && e.mine !== false ? `Images : ${name}` : name}</b>}
             <small>{[owners && (e.mine !== false ? `${e.owner ?? "Toi"} (toi)` : !e.owner && "Compte supprimé"), film ? label({ ...film, paused: e.paused }).text : e.running ? "En cours" : "En file", live && stepOf(live), e.estimate > 0 && about(e.estimate)].filter(Boolean).join(" · ")}</small>
             {held && <small className="queue-held">Commence quand l'étape en cours de « {entryName(held.entry)} » finit, dans {about(held.seconds)}</small>}</div>
           <span className="queue-actions">

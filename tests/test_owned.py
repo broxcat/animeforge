@@ -236,8 +236,10 @@ def routes(app):
 
 def test_every_route_has_its_case(app):
     """Une route ajoutée sans son cas d'accès croisé fait échouer ceci."""
-    # Les routes des voix : test_voices.py les tire aussi de l'application et les essaie toutes (AF-43).
-    found = {(method, path) for method, path in routes(app) if not path.startswith("/api/voices")}
+    # Les routes des voix (AF-43) et d'Agrandir (AF-35) : test_voices.py et test_upscales.py les tirent aussi de
+    # l'application et les essaient toutes.
+    found = {(method, path) for method, path in routes(app)
+             if not path.startswith(("/api/voices", "/api/upscales"))}
     assert found - set(CASES) - ELSEWHERE - WITHOUT == set()
     assert set(CASES) | ELSEWHERE <= found
     assert all(key in CASES or key in ELSEWHERE for key in found if "{" in key[1] and "path:path" not in key[1])

@@ -6,10 +6,10 @@ SCREENS = {"accueil": ("/", {}), "grille": ("/generer", {"project": "course"}), 
            "projets": ("/generer", {"project": "course", "panel": True}), "echecs": ("/generer", {"project": "echecs"}),
            "ressources": ("/ressources", {"tab": "imports"}), "personnages": ("/ressources", {"tab": "characters"}),
            "canvas": ("/canvas", {}), "compte": ("/compte", {}), "administration": ("/administration", {})}
-# Rend l'élément qui a le focus et ses défauts. La barre compacte porte le contour de sa ligne de texte.
+# Rend l'élément qui a le focus et ses défauts. La barre compacte et la ligne d'un modèle à essayer portent le contour de leur champ.
 LOOK = """() => { const e = document.activeElement; if (!e || e === document.body) return null;
   if (!window.seenFocus) window.seenFocus = new Set(); const again = seenFocus.has(e); seenFocus.add(e);
-  const ringed = e.matches('.compact-text') ? e.closest('.compact') : e, s = getComputedStyle(ringed), b = ringed.getBoundingClientRect(), bad = [];
+  const ringed = e.matches('.compact-text') ? e.closest('.compact') : e.matches('.sample-model input') ? e.closest('.sample-model') : e.matches('.wipe-handle') ? e.querySelector('i') : e, s = getComputedStyle(ringed), b = ringed.getBoundingClientRect(), bad = [];
   const name = `${e.className || e.tagName} « ${(e.ariaLabel || e.innerText || e.placeholder || '').slice(0, 40)} »`;
   if (e.matches('.prompt-input, .new-film textarea')) return {name, again, bad};  // champ de texte : le curseur et le trait de la barre
   if (s.outlineStyle !== 'solid' || s.outlineWidth !== '2px') bad.push(`contour ${s.outlineStyle} ${s.outlineWidth}`);

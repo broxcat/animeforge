@@ -103,7 +103,8 @@ const Row = ({ icon, tone, name, facts, children, actions, id }: { icon: ReactNo
     <div className="clip-main"><h3 tabIndex={-1}>{name}</h3><small>{facts.filter(Boolean).join(" · ")}</small>{children}</div>
     {actions && <span className="clip-actions">{actions}</span>}</li>;
 
-function Sending({ upload: u, settle, reload }: { upload: Upload; settle: () => void; reload: () => Promise<void> }) {
+/** Sert aussi aux vidéos à agrandir (`voice` null). */
+export function Sending({ upload: u, settle, reload }: { upload: Upload; settle: () => void; reload: () => Promise<void> }) {
   const { attempt } = useStore();
   const [asking, setAsking] = useState(false);
   const { size } = u.file, spent = (performance.now() - u.since) / 1000, speed = spent > 3 ? (u.sent - u.from) / spent : 0;
@@ -111,7 +112,7 @@ function Sending({ upload: u, settle, reload }: { upload: Upload; settle: () => 
     session: "Session finie. L'envoi reprend quand tu es reconnecté.", full: u.error, refused: u.error }[u.phase];
   const drop = async () => {
     flushSync(() => dropUpload(u.key));
-    if (u.clip && u.phase !== "refused") await attempt(() => call("DELETE", `voices/${u.voice}/clips/${u.clip}`).catch((e: ApiError) => { if (e.status !== 404) throw e; }));
+    if (u.clip && u.phase !== "refused") await attempt(() => call("DELETE", u.voice === null ? `upscales/${u.clip}` : `voices/${u.voice}/clips/${u.clip}`).catch((e: ApiError) => { if (e.status !== 404) throw e; }));
     await reload(); settle();
   };
   const bad = u.phase === "refused" || u.phase === "full";

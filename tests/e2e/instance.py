@@ -120,6 +120,9 @@ def settings(folder: Path, **more):
         more.setdefault("voice_dir", folder / "moteur-voix")  # jamais celui du dépôt
     if "voice_reserve_bytes" in Settings.__dataclass_fields__ and "ANIMEFORGE_E2E_RESERVE" in os.environ:
         more["voice_reserve_bytes"] = int(os.environ["ANIMEFORGE_E2E_RESERVE"])
+    for field, name in (("upscale_reserve_bytes", "ANIMEFORGE_E2E_RESERVE"), ("upscale_quota_bytes", "ANIMEFORGE_E2E_PLACE")):
+        if field in Settings.__dataclass_fields__ and name in os.environ:
+            more[field] = int(os.environ[name])
     return Settings(**more, projects_dir=folder / "projets", gpu_lock=folder / "gpu.lock",
                     config_dir=folder / "acces", comfy_url="http://127.0.0.1:9",
                     idle_seconds=float(os.environ.get("ANIMEFORGE_E2E_IDLE", 300)))
@@ -603,7 +606,58 @@ def engines(folder: Path):
         Piloted.__name__ = f"essai-{step}"  # nom du modèle dans les journaux et les prises
         return Piloted(scenario=scenario, **options)
     return Engines(llm=piloted(FakeLLM, "storyboard", 20_800_000_000), voice=None, image=piloted(FakeImage, "image", 6_800_000_000),
-                   video=piloted(FakeVideo, "video", 21_000_000_000), upscale=None, music=None, reclaim=reclaimer(folder), **voice_steps(folder, piloted))
+                   video=piloted(FakeVideo, "video", 21_000_000_000), upscale=upscaler(folder, piloted, note), music=None, reclaim=reclaimer(folder), **voice_steps(folder, piloted))
+
+
+def upscaler(folder: Path, piloted, note):
+    """Le moteur simulé d'« Agrandir », ses morceaux de 12 images pilotés par DOSSIER/mode. None pour une version d'avant AF-35.
+
+    Étapes « upscale » et « upscale-prepare », le modèle à la place du plan : « hold:upscale:general ». DOSSIER/tue : « milieu
+    upscale », « apres upscale » (morceau calculé, pas encore gardé), « assemblage », « fini » (sortie écrite, pas enregistrée).
+    DOSSIER/absents : {modèle: raison}, montrés indisponibles."""
+    try:
+        from animeforge.engines.fakeupscale import FakeUpscaleEngine
+        from animeforge.upscaletypes import STEP
+    except ImportError:
+        return None
+
+    class Chunks(FakeUpscaleEngine):
+        def models(self):
+            with suppress(OSError, ValueError):
+                self.missing = json.loads((folder / "absents").read_text())
+            return super().models()
+
+        def run(self, job):
+            if "model" not in job.params:
+                return super().run(job)
+            told = job.phase
+
+            def phase(name):
+                told and told(name)
+                name == "assembling" and armed(folder, "assemblage") and die()
+            found = super().run(replace(job, phase=phase, shot=job.params["model"]))
+            job.step == STEP and armed(folder, "fini") and die()
+            return found
+
+        def play(self, job):
+            note("start", self, job)
+            try:
+                for value in range(1, 9):
+                    value == 5 and armed(folder, "milieu", job.step) and die()
+                    self.wait(job, value)
+            except BaseException as error:
+                note("stop", self, job, error=type(error).__name__)
+                raise
+            note("end", self, job)
+
+        def compute(self, source, seen, times, choice, size, first, last, out, job, progress):
+            what = replace(job, prompt=f"{job.source.parent.name} {choice.model} {choice.resolution} {first}-{last}")
+            found = super().compute(source, seen, times, choice, size, first, last, out, what, progress)
+            armed(folder, "apres", job.step) and die()
+            return found
+    engine = piloted(Chunks, "upscale", 4_000_000_000, chunk=12)
+    engine.model = type(engine).__name__  # le simulé garde le nom de sa classe d'origine
+    return engine
 
 
 VOICE_STEPS = ("analysis", "separation", "speakers", "review", "drop")
@@ -692,6 +746,9 @@ def voice_accidents(folder: Path):
     ask = voices.voicejobs.request
     os.write, voices.complete, voices.sweep, voices.remove_video, voices.disk_free = half, finished, clean, erased, room
     voices.voicejobs.request = request
+    with suppress(ImportError):  # absent avant AF-35
+        from animeforge import upscales
+        upscales.disk_free = room
 
 
 def reclaimer(folder: Path):

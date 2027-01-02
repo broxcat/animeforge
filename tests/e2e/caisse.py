@@ -16,7 +16,7 @@ import films
 from comptes import Person, access, people, veteran
 from instance import HOST, PASSWORD, Instance
 
-PRICES = {"image": 1, "writing": 1, "video": 5, "upscale": 5, "film_short": 20, "film_normal": 40}  # recopiés du cahier
+PRICES = {"image": 1, "writing": 1, "video": 5, "upscale": 1, "upscale_1440": 1, "upscale_4k": 2, "film_short": 20, "film_normal": 40}  # recopiés du cahier ; agrandir : par minute de vidéo commencée (AF-35)
 OPEN = ("queued", "running", "failed")
 GIFT = 100  # crédits d'un compte neuf, tant que l'administrateur n'a pas changé ce nombre
 # (méthode, adresse, champ) du réglage de ce nombre : nulle part ailleurs.

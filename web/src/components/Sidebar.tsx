@@ -1,4 +1,4 @@
-import { AudioLines, Bell, CircleCheck, Clapperboard, Eye, ListOrdered, CircleUserRound, Cpu, Ellipsis, Folder, House, LogOut, UserRound, Settings, ShieldUser, TriangleAlert, WandSparkles, Workflow } from "lucide-react";
+import { AudioLines, Bell, CircleCheck, Clapperboard, Eye, ListOrdered, CircleUserRound, Cpu, Ellipsis, Folder, House, LogOut, ImageUpscale, UserRound, Settings, ShieldUser, TriangleAlert, WandSparkles, Workflow } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { go as size, many, seconds, takeThumb, thumbUrl, titleOf, type Media } from "../api";
 import { go, usePath, type Path } from "../router";
@@ -9,11 +9,13 @@ import { label as filmLabel, nameOf, useFilms } from "../films";
 import { useBelow, useMedia, useSaved, useStore } from "../store";
 import { QueueDialog } from "./Queue";
 import { pending, useUploads } from "../uploads";
+import { useUpscales } from "../upscales";
 import { Confirm, cx, Dialog, Menu, Popover, Segmented, Soon } from "./ui";
 
 const PAGES: { path: Path; label: string; icon: typeof House }[] = [
   { path: "/", label: "Accueil", icon: House }, { path: "/generer", label: "Générer", icon: WandSparkles },
   { path: "/films", label: "Films", icon: Clapperboard },
+  { path: "/agrandir", label: "Agrandir", icon: ImageUpscale },
   { path: "/voix", label: "Voix", icon: AudioLines },
   { path: "/canvas", label: "Canvas", icon: Workflow }, { path: "/ressources", label: "Ressources", icon: Folder },
 ];
@@ -27,7 +29,7 @@ export function Sidebar() {
   const [settings, setSettings] = useState(false);
   const [leaving, setLeaving] = useState(false); // se déconnecter pendant un envoi
   const sending = useUploads().filter(pending).length;
-  const phone = useBelow(760); // cinq entrées ne tiennent pas sur téléphone : Voix et Canvas sont dans le menu
+  const phone = useBelow(760); // quatre entrées au plus sur téléphone : Agrandir, Voix et Canvas sont dans le menu
   useEffect(() => { // « Voir », depuis l'alerte du nettoyage
     const open = () => setSettings(true);
     events.addEventListener("settings", open);
@@ -36,15 +38,16 @@ export function Sidebar() {
   const home = canRender ? "/" : "/ressources", menu = canRender ? "Compte, réglages et déconnexion" : "Réglages et déconnexion";
   return <nav className="sidebar" aria-label="Navigation">
     <a href={home} className="logo" aria-label="AnimeForge, accueil" onClick={(e) => { e.preventDefault(); go(home); }}><img src="/logo.svg" alt="" width={30} height={30} /></a>
-    <div className="nav">{(canRender ? PAGES : USER_PAGES).filter((p) => p.path !== "/canvas" && p.path !== "/voix" || admin && !phone).map((p) => <a key={p.path} href={p.path} className="nav-item" aria-current={path === p.path || (p.path === "/films" || p.path === "/voix") && path.startsWith(`${p.path}/`) ? "page" : undefined}
+    <div className="nav">{(canRender ? PAGES : USER_PAGES).filter((p) => p.path === "/agrandir" ? !phone : p.path !== "/canvas" && p.path !== "/voix" || admin && !phone).map((p) => <a key={p.path} href={p.path} className="nav-item" aria-current={path === p.path || ["/films", "/voix", "/agrandir"].includes(p.path) && path.startsWith(`${p.path}/`) ? "page" : undefined}
       onClick={(e) => { if (e.ctrlKey || e.metaKey) return; e.preventDefault(); go(p.path); }}>
       <p.icon size={21} strokeWidth={1.8} aria-hidden /><span>{p.label}</span></a>)}
       {!canRender && USER_SOON.map((p) => <div key={p.label} className="nav-item off"><p.icon size={21} strokeWidth={1.8} aria-hidden /><span>{p.label}</span><Soon text="Bientôt" /></div>)}</div>
     <div className="nav-bottom">
       {canRender && <><Notifications />{admin ? <GpuState /> : <Balance />}</>}
-      <Popover side="right" className={cx("nav-icon", (canRender && path === "/compte" || path === "/administration" || phone && path.startsWith("/voix")) && "current")} label={certificate?.error ? `${menu}. Certificat à vérifier` : menu} width="sm"
+      <Popover side="right" className={cx("nav-icon", (canRender && path === "/compte" || path === "/administration" || phone && (path.startsWith("/voix") || path.startsWith("/agrandir"))) && "current")} label={certificate?.error ? `${menu}. Certificat à vérifier` : menu} width="sm"
         button={<><Ellipsis size={20} aria-hidden />{certificate?.error && <i className="dot" />}</>}>
         {(close) => <Menu label={menu} close={close} items={[
+          canRender && phone && { id: "upscale", label: "Agrandir", icon: ImageUpscale, run: () => go("/agrandir") },
           admin && phone && { id: "voices", label: "Voix", icon: AudioLines, run: () => go("/voix") },
           canRender && { id: "account", label: "Compte", icon: CircleUserRound, run: () => go("/compte") },
           admin && { id: "admin", label: "Administration", icon: ShieldUser, note: certificate?.error ? "Certificat à vérifier" : undefined, run: () => go("/administration") },
@@ -72,17 +75,22 @@ function Notifications() {
       .sort((a, b) => b.at - a.at).slice(0, 12);
   }, [items]);
   const { films } = useFilms();
+  const { shelf } = useUpscales();
   const news = useMemo(() => [
-    ...groups.map((g) => ({ id: g.first.batch, at: g.at, group: g, film: undefined })),
-    ...films.filter((f) => ["waiting", "done", "blocked"].includes(f.state)).map((f) => ({ id: f.id, at: f.since ?? f.updated, group: undefined, film: f })),
-  ].sort((a, b) => b.at - a.at).slice(0, 12), [groups, films]);
+    ...groups.map((g) => ({ id: g.first.batch, at: g.at, group: g, film: undefined, video: undefined })),
+    ...films.filter((f) => ["waiting", "done", "blocked"].includes(f.state)).map((f) => ({ id: f.id, at: f.since ?? f.updated, group: undefined, film: f, video: undefined })),
+    ...(shelf?.videos ?? []).filter((v) => v.current?.finished && (v.current.state === "done" || v.current.state === "failed")).map((v) => ({ id: v.current!.id, at: v.current!.finished!, group: undefined, film: undefined, video: v })),
+  ].sort((a, b) => b.at - a.at).slice(0, 12), [groups, films, shelf]);
   const fresh = news.filter((n) => n.at > seen).length;
   return <Popover side="right" className="nav-icon" label={fresh ? `Notifications, ${fresh} nouvelles` : "Notifications"} width="lg"
     button={<><Bell size={20} aria-hidden />{fresh > 0 && <b className="badge">{fresh}</b>}</>}>
     {(close) => <Seen mark={() => setSeen(news[0]?.at ?? seen)}>
       <h3>Notifications</h3>
-      {!news.length && <p className="muted">Rien pour l'instant. Tes créations terminées et tes films à valider s'afficheront ici.</p>}
-      {news.map(({ id, film: f, group: g }) => f ? <button key={id} type="button" className="menu-item" onClick={() => { close(); go(`/films/${f.id}`); }}>
+      {!news.length && <p className="muted">Rien pour l'instant. Tes créations et agrandissements terminés, et tes films à valider, s'afficheront ici.</p>}
+      {news.map(({ id, film: f, group: g, video: v }) => v ? <button key={id} type="button" className="menu-item" onClick={() => { close(); go(`/agrandir/${v.id}`); }}>
+        {v.current!.state === "failed" ? <TriangleAlert size={18} className="bad" aria-hidden /> : <i className="portrait" aria-hidden><ImageUpscale size={15} /></i>}
+        <span className="menu-text">{v.current!.state === "failed" ? "Agrandissement en échec" : "Agrandissement terminé"}<small>{v.current!.state === "failed" ? v.current!.error ?? v.name : v.name}</small></span>
+        {v.current!.state === "done" && <CircleCheck size={15} className="good" aria-hidden />}</button> : f ? <button key={id} type="button" className="menu-item" onClick={() => { close(); go(`/films/${f.id}`); }}>
         {f.state === "blocked" ? <TriangleAlert size={18} className="bad" aria-hidden /> : f.cover ?? f.film ? <img className="portrait" src={takeThumb((f.cover ?? f.film)!)} alt="" /> : <i className="portrait" aria-hidden><Clapperboard size={15} /></i>}
         <span className="menu-text">{f.state === "done" ? f.stale ? "Film à refaire" : "Film terminé" : f.state === "blocked" ? "Film arrêté" : filmLabel(f).text}<small>{f.state === "blocked" ? f.error ?? nameOf(f) : nameOf(f)}</small></span>
         {f.state === "done" && !f.stale ? <CircleCheck size={15} className="good" aria-hidden /> : f.state !== "blocked" && <Eye size={15} className="you" aria-hidden />}</button> : g && <button key={id} type="button" className="menu-item" onClick={() => { close(); setProject(g.first.project); go("/generer"); }}>
@@ -111,7 +119,7 @@ function GpuState() {
   const model = studio.models.find((m) => m.available)!;
   const { queue, films } = useFilms();
   const [showing, setShowing] = useState(false);
-  const film = films.find((f) => f.state === "running"), voice = queue.entries.find((e) => e.kind === "voice" && e.running);
+  const film = films.find((f) => f.state === "running"), voice = queue.entries.find((e) => e.kind === "voice" && e.running), upscale = queue.entries.some((e) => e.kind === "upscale" && e.running);
   return <><Popover side="right" className={cx("gpu", gpu.working && "busy")}
     label={`Carte graphique : ${label}${gpu.used === null ? "" : `, ${size(gpu.used)} utilisés`}`}
     button={<><svg viewBox="0 0 36 36" aria-hidden><circle cx="18" cy="18" r="15.5" /><circle cx="18" cy="18" r="15.5" pathLength={100} strokeDasharray={`${part * 100} 100`} /></svg>
@@ -120,7 +128,7 @@ function GpuState() {
       {gpu.used === null ? <p className="muted">La carte ne répond pas. Redémarre le container.</p> : <>
         <div className="progress"><i style={{ width: `${part * 100}%` }} /></div>
         <p><b>{size(gpu.used)}</b> utilisés sur {size(gpu.total!)}</p>
-        <p className="muted">{gpu.working ? voice ? `${voice.name} : calcul en cours.` : film ? `Film « ${nameOf(film)} » : ${filmLabel(film).text}.` : "Une création est en cours." : gpu.external ? "Un rendu lancé dans le terminal utilise la carte."
+        <p className="muted">{gpu.working ? voice ? `${voice.name} : calcul en cours.` : film ? `Film « ${nameOf(film)} » : ${filmLabel(film).text}.` : upscale ? "Une vidéo est en cours d'agrandissement." : "Une création est en cours." : gpu.external ? "Un rendu lancé dans le terminal utilise la carte."
           : gpu.short ? "Un autre programme occupe la carte. La file attend et réessaie seule. Pour aller plus vite, éteins le container Ollama."
           : gpu.loaded ? `${model.name} est prêt. Il est déchargé après 5 minutes sans demande.` : `Aucun modèle chargé. La prochaine création prendra environ ${seconds(model.load_seconds ?? 0)} de plus.`}</p></>}
       <h3>File d'attente</h3>

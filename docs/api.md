@@ -189,7 +189,7 @@ Entiers de 0 à 1 000 000, réglables par l'administrateur. Une image coûte par
 | `image` | 1 | une image (page Générer, ou prise d'image d'un plan) |
 | `writing` | 1 | une réécriture par Qwen4 (plan ou storyboard) |
 | `video` | 5 | une vidéo d'un plan |
-| `upscale` | 5 | agrandissement : **pas encore dans l'app**, à afficher « À venir » |
+| `upscale`, `upscale_1440`, `upscale_4k` | 1, 1, 2 | minute de vidéo commencée, vers 1080p, 1440p, 4K : [Agrandir](#agrandir-af-35) |
 | `film_short` | 20 | un film court |
 | `film_normal` | 40 | un film normal |
 
@@ -716,6 +716,195 @@ L'avancement d'un envoi se suit dans la page, à partir de `received`.
 ### Base
 
 Tables ajoutées : `voices`, `voice_clips`, `voice_work` (étapes `analysis`, `review` et `drop`, le retrait d'un clip supprimé), `voice_answers` (réponses sur les passages). `voice_requests` garde les séparations et découpages. Aucune table existante n'est modifiée : 3433a23 ouvre la base et ignore les nouvelles. Ses clips pas encore analysés attendent alors le retour de la nouvelle version ; un découpage qu'elle aurait fini est repris sur son clip au démarrage suivant. Les voix, leurs passages et leurs vidéos sont dans `moteur-voix/`, hors de la base.
+
+## Agrandir (AF-35)
+
+La page « Agrandir » (Real-ESRGAN, règles : [agrandissement.md](agrandissement.md)). **Contrat figé le 01/01/2027** (relu par designer, video et le chef ; tout changement leur est annoncé). Ouverte à l'administrateur et à tout compte **activé** (comme les films) : chacun ne voit que ses vidéos, celle d'un autre répond **404** comme une inconnue. Aucun détail de la carte graphique n'est dit à un utilisateur. Aucune réponse ne contient de chemin ; tous les identifiants suivent `^[0-9a-z-]{1,40}$`.
+
+### Objets
+
+**Modèle** (de `GET /api/upscales`, dans l'ordre d'affichage)
+
+```json
+{"id": "general", "name": "realesr-general-x4v3", "group": "real", "sentence": "Léger, débruitage réglable.",
+ "scale": 4, "default": true, "unconfirmed": true, "slow": false,
+ "denoise": {"min": 0, "max": 1, "default": 0.5}, "unavailable": null}
+```
+
+`group` : `anime` ou `real`. `default` : un par groupe (`animevideov3`, `general`). `denoise` : les bornes du réglage, `null` s'il n'y en a pas. `slow` : à signaler avant de lancer. `unavailable` : la raison d'un modèle inutilisable, affiché grisé. Identifiants : `animevideov3`, `x4plus-anime`, `v2-xsx2`, `v2-xsx4`, `general`, `x4plus`, `x2plus`.
+
+**Résolutions** : `1080p`, `1440p`, `4k`.
+
+**Vidéo** (une source)
+
+```json
+{"id": "a1b2c3d4e5f6", "name": "episode 12.mkv", "origin": "upload", "film": null,
+ "state": "ready", "error": null, "code": null, "size": 734003200, "received": 734003200, "created": 1798800000.0, "updated": 1798800000.0,
+ "info": {"width": 1920, "height": 1080, "display_width": 1920, "display_height": 1080, "fps": "24000/1001",
+          "frames": 34047, "duration_s": 1420.0, "variable_fps": false, "interlaced": false,
+          "audio": 2, "subtitles": 1, "attachments": 3, "chapters": 5},
+ "resolutions": [{"id": "1080p", "width": 1920, "height": 1080, "possible": false,
+                  "reason": "Cette vidéo est déjà en 1920x1080 : rien à agrandir vers 1080p."},
+                 {"id": "1440p", "width": 2560, "height": 1440, "possible": true, "reason": null}],
+ "warnings": [{"code": "interlaced", "text": "..."}],
+ "thumb": true, "disk_bytes": 734003200, "current": null, "results": 0, "sample": null, "renders": []}
+```
+
+- `origin` : `upload` ou `film` (film du site, `film` = son identifiant).
+- `state` : `uploading` (dépôt en cours), `checking` (le fichier est relu en entier sur le processeur, environ 1 min pour 24 min de vidéo ; `progress` de 0 à 1 ; la clé est toujours là, `null` dans les autres états), `ready`, ou `refused` (`error` : la phrase ; `code` : `unreadable`, `damaged`, `hdr`, `no_video`, `unsupported` ; le fichier est effacé, la ligne reste jusqu'au `DELETE`). `info` est `null` et `resolutions` vide avant `ready`. La relecture ne passe pas par la file de la carte ; elle reprend après un redémarrage.
+- Codes stables des signalements : `interlaced`, `variable_fps`, `ten_bits`, `streams` (une piste non gardée) ; « déjà à cette taille » est dit par résolution (`possible`, `reason`). `thumb` : une vignette existe.
+- `GET /api/upscales` donne les vidéos **sans** `sample` ni `renders` ; le détail les donne. Dans les deux : `busy` (un calcul attend ou tourne), `current` (le calcul en cours, sinon le dernier, même forme que ci-dessous, ou `null`), `results` (nombre de résultats finis), `disk_bytes` (source, morceaux, essai et résultats).
+- `GET .../frame?at=S` : une image de la source à l'instant S, JPEG de 640 px de large au plus, pour choisir le début d'un essai.
+
+**Calcul** (`renders` : la vidéo entière)
+
+```json
+{"id": "0f9e8d7c6b5a", "video": "a1b2c3d4e5f6", "model": "animevideov3", "resolution": "4k",
+ "denoise": null, "keep_colors": false, "state": "running", "phase": "upscaling", "step": "Calcul",
+ "width": 3840, "height": 2160, "container": "mkv", "cost": 48, "refunded": false, "refundable": false,
+ "retry_cost": null, "warnings": [],
+ "error": null, "waiting": null, "ahead": 0,
+ "frames_done": 4320, "frames_total": 34047, "chunks_done": 6, "chunks_total": 48,
+ "elapsed": 640, "remaining_s": 1900, "result": null, "playable": false,
+ "created": 1798800000.0, "finished": null, "actions": ["pause", "cancel"]}
+```
+
+| `state` | Sens | `actions` |
+|---|---|---|
+| `queued` | attend son tour (`ahead` demandes devant), la carte, ou laisse passer un rendu (voir `phase`) | `pause`, `cancel` |
+| `running` | `phase` : `preparing`, `upscaling`, `assembling` ou `thermal` | `pause`, `cancel` |
+| `pausing` | pause demandée : le morceau en cours finit (30 à 60 s) | `cancel` |
+| `paused` | morceaux faits gardés | `resume`, `cancel` |
+| `done` | `result` rempli, `model` reste noté | `delete` |
+| `failed` | `error` dit quoi faire ; crédits rendus ; morceaux gardés pour `retry` | `retry`, `delete` |
+| `cancelled` | morceaux effacés | `delete` |
+
+- **`phase`** est le code stable de l'étape, `step` sa phrase ; les deux sont `null` s'il n'y a rien à dire. La page ne reconnaît jamais le texte.
+
+| `phase` | `step` (exemple) | `state` |
+|---|---|---|
+| `preparing` | « Préparation de la carte » | `running` |
+| `upscaling` | « Calcul » | `running`, `pausing` |
+| `assembling` | « Assemblage et contrôle » | `running` |
+| `thermal` | « Pause, carte trop chaude (106 °C) » (utilisateur : sans la température) | `running`, `pausing` |
+| `card` | la phrase de `waiting` | `queued` |
+| `yielding` | « Laisse passer un rendu » | `queued`, `chunks_done` > 0, `waiting` `null` |
+
+- La demande de pause change `state` en `pausing` dans la réponse même ; le morceau en cours finit ensuite.
+- `refundable` : vrai si annuler (ou supprimer) maintenant rend les crédits. `retry_cost` : sur `failed`, le prix à montrer sur « Réessayer » (le prix du moment) ; `null` sinon. `warnings` : gardés sur le résultat (`complement`, `ten_bits`…). `result.seconds` : la durée réelle du calcul.
+- `remaining_s` : `null` si inconnu et hors `queued`, `running`, `paused` (donc en `pausing`) ; il part de l'estimation, puis suit la vitesse mesurée à partir de 5 % des images faites ; marge de 25 % comprise. `elapsed` : temps de calcul cumulé, sans les pauses de refroidissement ni la préparation de la carte (comme `result.seconds`). `frames_done`, `frames_total` et `chunks_done` sont toujours des nombres (0 avant la première image) ; seul `chunks_total` vaut `null` tant que le moteur n'a pas compté les morceaux.
+- `waiting` : la phrase de la file quand ce calcul attend la carte (utilisateur : « La carte graphique est occupée. La reprise est automatique. »).
+- `cost` : ce qui a été débité (0 pour un compte illimité) ; `refunded` : rendu.
+- `result` : `{width, height, fps, frames, bytes, seconds, filename, complement, dropped, checked}`. `complement` : facteur complété classiquement, ou `null` ; `dropped` : phrases sur ce qui n'a pas pu être gardé (vide le plus souvent) ; `checked` : images, cadence, durée et pistes contrôlées par ffprobe.
+- `playable` : le navigateur peut lire le résultat tel quel (sortie `.mp4`, par `.../file`).
+- `play` : pour regarder un résultat `.mkv` ; `null` s'il n'y a rien à préparer (résultat `.mp4`, ou pas fini). Sinon `{state, error}`, `state` : `none` (proposer « Regarder »), `preparing`, `ready` (lire `.../jobs/{job}/play`), `failed` (`error` : la phrase ; un nouveau `POST` réessaie). La copie est faite sur le processeur, sans passer par la file de la carte : même image sans réencodage, première piste son en AAC si besoin, sans sous-titres. Elle compte dans la place du compte et la réserve du disque, est effacée **6 h** après la dernière lecture ou avec le résultat, et ne remplace jamais le `.mkv` au téléchargement. Chaque changement d'état publie `upscale`.
+
+**Essai** (`sample` : un seul par vidéo, un neuf efface le précédent)
+
+```json
+{"id": "5e4d3c2b1a09", "video": "a1b2c3d4e5f6", "start_s": 120.0, "seconds": 10, "resolution": "4k",
+ "width": 3840, "height": 2160, "fps": "24000/1001", "frames": 240, "cost": 0, "refundable": false, "created": 1798800000.0,
+ "original": {"state": "done", "error": null},
+ "items": [{"model": "animevideov3", "denoise": null, "keep_colors": false, "state": "running",
+            "step": "Calcul", "error": null, "waiting": null}],
+ "actions": ["cancel"]}
+```
+
+- `original` : le même extrait agrandi classiquement, préparé comme les autres. L'« avant » et chaque élément sont des MP4 H.264 sans son, de même taille, même cadence, même première image et même nombre d'images, quelle que soit la sortie d'un calcul entier ; l'« avant » est encodé assez finement pour ne pas paraître plus abîmé que la source. Chaque côté a aussi une image fixe (celle du milieu, même numéro).
+- `state` d'un élément : `queued`, `running`, `done`, `failed`, `cancelled` ; il a aussi `phase` et `step`. Un échec n'arrête pas les autres. `actions` : `cancel` tant qu'un élément n'est pas fini.
+- **Gratuit**, 1 à 4 modèles différents, **un seul essai en attente ou en cours par compte** (choix provisoire du chef, à confirmer par Lucas) : le coût est annoncé par l'API (`cost`, `limits.sample_cost`), la page ne l'écrit pas en dur. Pour l'annoncer avant le clic, `GET /api/upscales` donne `active_sample` : `{video, sample}` ou `null`. Un second essai : **409** « Un essai est déjà en cours. Attends sa fin ou annule-le. » L'essai est gardé jusqu'au suivant sur cette vidéo, ou à sa suppression.
+
+### Routes
+
+| Méthode et adresse | Demande | Réponse |
+|---|---|---|
+| `GET /api/upscales` | | 200 `{videos, models, resolutions, films, limits, disk, quota, active_sample, preparation}` |
+| `POST /api/upscales` | `{name, size, head}` (dépôt) **ou** `{film}` (film du site) | 201 vidéo ; 200 si un dépôt ouvert est repris, ou si ce film, inchangé depuis, y est déjà. Dépôt : plus `chunk_bytes` |
+| `PUT /api/upscales/{video}/chunk?offset=N` | octets bruts, 8 Mo au plus | 200 `{received, size}` |
+| `POST /api/upscales/{video}/complete` | | 200 vidéo `checking` (rejouable) |
+| `GET /api/upscales/{video}` | | 200 vidéo avec `sample` et `renders` |
+| `DELETE /api/upscales/{video}` | | 200 `{ok}` : source, essais et résultats. 409 si un calcul tourne |
+| `POST /api/upscales/{video}/estimate` | `{resolution, denoise?, keep_colors?}` | 200 estimation de **tous** les modèles ; rien n'est enregistré |
+| `GET /api/upscales/{video}/thumb` | | vignette WebP |
+| `GET /api/upscales/{video}/frame?at=S` | `at` en secondes | image JPEG ; 409 si pas `ready` |
+| `POST /api/upscales/{video}/samples` | `{models: [1 à 4], resolution, start_s, denoise?, keep_colors?, cost?}` | 201 essai ; 409 si un essai de ce compte attend ou tourne |
+| `POST /api/upscales/samples/{sample}/cancel` | | 200 essai |
+| `POST /api/upscales/{video}/renders` | `{model, resolution, denoise?, keep_colors?, cost?}` | 201 calcul |
+| `POST /api/upscales/jobs/{job}/pause`, `/resume`, `/cancel` | | 200 calcul ; 409 si son état ne le permet pas |
+| `POST /api/upscales/jobs/{job}/retry` | `?cost=n` | 200 calcul remis en file ; les morceaux faits sont gardés |
+| `DELETE /api/upscales/jobs/{job}` | | 200 `{ok}` ; 409 s'il tourne ou attend (annuler d'abord) |
+| `GET /api/upscales/jobs/{job}/file` | `download=1` | la vidéo obtenue (`Range` accepté) ; 409 si pas `done` |
+| `POST /api/upscales/jobs/{job}/play` | | 202 calcul, `play.state` `preparing` ; 200 s'il est déjà `ready` ; 409 si rien à préparer ; 413 ou 507 sans place |
+| `GET /api/upscales/jobs/{job}/play` | | la copie de lecture `.mp4` (`Range` accepté) ; 409 si pas `ready` |
+| `GET /api/upscales/samples/{sample}/{side}` | `side` : `original` ou un identifiant de modèle | le MP4 de ce côté (`Range` accepté) ; 409 s'il n'est pas prêt |
+| `GET /api/upscales/samples/{sample}/{side}/still` | | son image fixe, PNG |
+| `POST /api/upscales/prepare` (administrateur) | `{model, source: "832x480", resolution}` | 202 `{ok}` : préparation de la carte mise en file |
+
+- `films` : ses films montés et à jour, `{id, name, width, height, duration_s}` ; un film pas encore monté, ou dont un plan a changé depuis le montage, n'y est pas.
+- `limits` : `{file_bytes: 16000000000, chunk_bytes: 8000000, sample_seconds: 10, sample_models: 4, sample_cost: 0, extensions: [".mp4", ".mkv", ".mov"]}`.
+- `disk` : `{free_bytes, reserve_bytes: 10000000000, available_bytes}`.
+- `quota` : `{used_bytes, limit_bytes}` ; `limit_bytes` vaut `null` pour l'administrateur.
+- `preparation` (administrateur ; vide sinon) : `{model, source, resolution, state, error}`, `state` : `todo`, `queued`, `running`, `done` ou `failed`, pour `animevideov3` et `general`, depuis `832x480`, `1280x720` et `1920x1080`, vers chaque résolution plus grande.
+- La vidéo d'un film est prise à l'instant du `POST` : refaire ou supprimer le film ensuite ne change pas la source.
+
+### Place par compte
+
+Tout ce qui vient d'« Agrandir » (sources, morceaux, essais, résultats) : **15 Go** par utilisateur, **sans limite pour l'administrateur** (valeur provisoire, à confirmer par Lucas ; un seul réglage, `upscale_quota_bytes`). Les 10 Go libres du disque valent pour tous. Vérifié à l'ouverture d'un dépôt ou à l'ajout d'un film (place utilisée, dépôts ouverts comptés pour leur taille annoncée, plus ce fichier), et au lancement d'un calcul ou d'un essai. La limite du compte se compare à **ce qui restera** : les fichiers gardés, la sortie annoncée de chaque calcul déjà lancé (en attente, en cours ou en pause ; ses morceaux n'en sont pas) et celle du nouveau (`bytes` de l'estimation). La place exigée entière (`work_bytes` : morceaux, sortie et marge) ne compte que pour le disque et sa réserve de 10 Go. `quota.used_bytes` est ce même total. Refus **413** `{detail, quota: true, needed_bytes, used_bytes, limit_bytes}` : « Ta place pour Agrandir est pleine : supprime des vidéos pour libérer au moins 2,3 Go. » Un dépôt **abandonné** (aucun morceau reçu depuis 24 h) est effacé avec sa ligne et libère sa place.
+
+**Dépôt** : même protocole qu'un [clip de voix](#dépôt-dun-clip) (`head`, reprise, **409** `{detail, received}`, **507** `{detail, free_bytes, needed_bytes, reserve_bytes}`). Deux écarts : les adresses, et `complete` qui répond tout de suite `checking` ; le verdict arrive dans l'objet (`ready` ou `refused`).
+
+**Estimation**
+
+```json
+{"resolution": "4k", "width": 3840, "height": 2160, "container": "mkv",
+ "container_reason": "Sortie en .mkv, pour tout garder. Un .mp4 perdrait : les sous-titres.", "cost": 48, "starts_in": 0,
+ "models": {"animevideov3": {"seconds": 2800, "preparation_seconds": 80, "measured": false, "bytes": 3900000000,
+                             "work_bytes": 8100000000, "enough_room": true, "room_reason": null, "complement": null,
+                             "sample_seconds": 120,
+                             "warnings": [{"code": "small_faces", "text": "Les petits visages peuvent être simplifiés."}]}}}
+```
+
+- `models` : tous les modèles utilisables. `seconds` : durée annoncée, **marge de 25 % (ajoutée par le serveur, une seule fois) et préparation de la carte comprises** : la page l'affiche telle quelle, sans rien ajouter. `preparation_seconds` : la part de préparation, 0 si la carte est prête. `sample_seconds` : la durée d'un essai de 10 s avec ce modèle, préparation et marge comprises (elle peut dépasser 13 min la première fois). `enough_room` : `work_bytes` tient sur le disque et `bytes` dans la place du compte ; `room_reason` : la phrase qui dit laquelle manque, ou `null`. `measured` : faux si la durée est extrapolée.
+- `starts_in` : attente estimée des demandes devant, en secondes. `warnings` : `complement`, `slow`, `small_faces` (les modèles d'anime).
+- Résolution impossible : **422** avec la raison.
+
+**Lancer** : **201** ; **402** et **409** « Le prix a changé » comme en [crédits](#annoncer-avant) ; **422** modèle indisponible (la raison), résolution impossible, `start_s` hors de la vidéo, modèles répétés ou hors de 1 à 4 ; **409** vidéo pas `ready` ; **507** place insuffisante.
+
+### Prix (défaut à valider par Lucas)
+
+Par **minute de vidéo commencée**, réglable par l'administrateur, selon la résolution : `upscale` (vers 1080p, **1**), `upscale_1440` (**1**), `upscale_4k` (**2**). Le modèle n'y change rien. Les routes de prix et `prices` ont donc huit clés. `prices.upscale` reste un nombre. La clé `upscale` valait 5 avant AF-35 (jamais débitée) : une ligne restée à 5 dans la base est effacée une fois, à la mise à jour ; un autre prix choisi est gardé.
+
+Calcul : 1 crédit vaut ailleurs environ une minute de carte (une vidéo de plan : 5 crédits, 290 s). Avec `animevideov3`, une minute à 24 images/s demande 15 s (832x480 vers 1080p), 39 s (832x480 vers 4K), 82 s (1080p vers 1440p) et 94 s (1080p vers 4K), d'après [mesures.md](mesures.md). Un épisode de 24 min : 24 crédits en 1080p, 48 en 4K ; un film de 2 h : 120 et 240. Limite connue : les modèles lourds coûtent jusqu'à 25 fois plus de temps de carte pour le même prix.
+
+La règle est celle d'AF-38 :
+
+- Débit au lancement, une fois. Essai : gratuit.
+- Annulation (règle d'AF-38, stricte) : remboursée **seulement si aucun calcul n'a commencé** : ni préparation ni premier morceau jamais lancés, attente de la carte comprise. Dès qu'il a commencé, rien n'est rendu, même en pause ou en attente de la carte. `refundable` le dit.
+- **Échec** : remboursé aussitôt, une seule fois ; `retry` redébite.
+- Pause, attente de la carte, redémarrage, panne générale : aucun débit ni remboursement.
+- Vidéo supprimée ou compte fermé : ce qui n'avait rien calculé est remboursé.
+
+### File, place et reprise
+
+- Un morceau vise **60 s de calcul au plus**, d'après l'estimation du moteur (jamais moins qu'un minimum qu'il fixe) : un rendu n'attend pas plus. La préparation de la carte, faite une fois par taille (plus de 10 min pour `x4plus-anime` depuis du 1080p), s'interrompt pour laisser passer un rendu, puis reprend sans reperdre les réglages trouvés.
+- La file commune gagne `kind: "upscale"` (`name` : nom de la vidéo ; `upscale` : son identifiant, `job` : le calcul ou l'essai, tous deux `null` pour la demande d'un autre compte ; `voice`, `film`, `batch` `null`). **Un agrandissement ne passe qu'entre les rendus** : après chaque morceau, toute image, tout film ou toute voix qui attend passe d'abord (un essai compte comme un agrandissement, et passe avant les vidéos entières). Son attente ne compte pas dans le `starts_in` des rendus.
+- Chaque morceau fini est enregistré : après une coupure, seul le morceau en cours est refait.
+- Un résultat n'est enregistré « fini » qu'une fois écrit sur le disque. Au démarrage du service, chaque calcul `done` est recontrôlé : fichier absent ou d'une autre taille que `result.bytes`, il passe `failed` (« Le fichier du résultat manque ou est incomplet. Réessaie : il sera refait. »), `result` redevient `null`, ses crédits sont rendus une fois.
+- 10 Go restent libres sur le disque des projets : vérifié au dépôt, au lancement (`work_bytes`), avant chaque morceau, puis par le moteur à chaque image et pendant l'assemblage. Sans place, le calcul passe `failed` avec la phrase (crédits rendus une fois, morceaux finis gardés, morceau en cours effacé), la file continue ; « Réessayer » redébite et ne refait que ce qui manque.
+- L'original n'est jamais écrit ni remplacé. Les vidéos ne comptent pas dans le quota de 1 Go (comme les films) et la suppression automatique ne les touche pas.
+
+### Événements
+
+- `upscale` `{id}` (la vidéo) : à relire (`GET /api/upscales/{id}`).
+- `upscale_removed` `{id}` : vidéo supprimée.
+- `upscale_preparation` `{}` (administrateur) : `preparation` à relire.
+- `upscale_live` `{id, job, model, phase, step, pause, frames_done, frames_total, elapsed, remaining_s}` : avancement, au propriétaire seul (`model` : l'élément d'un essai).
+- Après une reconnexion, tout se relit : les routes disent l'état complet.
+- `queue` et `credits` : inchangés.
+
+### Interface Python entre la file et le moteur
+
+[`src/animeforge/upscaletypes.py`](../src/animeforge/upscaletypes.py), bibliothèque standard seulement. Le moteur simulé `engines/fakeupscale.py` : `FakeUpscaleEngine(log, scenario)`, branché par `fake_engines` ; le réel `engines/upscale.py` : `UpscaleEngine(settings)`, branché par `engines/real.py`. Un seul moteur, dans `Engines.upscale`. La file range tout sous `projects/upscales/`.
 
 ## File d'attente
 
