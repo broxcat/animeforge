@@ -241,6 +241,11 @@ def size_text(octets: int, rounded=math.ceil) -> str:
     return f"{rounded(octets / 1e8) / 10:.1f}".replace(".", ",") + " Go"
 
 
+def require_pool(db: Database, settings: Settings, needed: int):
+    from animeforge import reserve  # reserve appelle ce module
+    reserve.require(db, settings, needed)
+
+
 def require_room(settings: Settings, needed: int):
     free = disk_free(settings.voice_dir)
     if free - needed < settings.voice_reserve_bytes:
@@ -603,6 +608,7 @@ def open_clip(db: Database, settings: Settings, uid: str, voice: str, name: str,
                     db.conn.execute("UPDATE voice_clips SET speakers = ? WHERE id = ?", (speakers, clip["id"]))
                 return clip_view(db, settings, clip_of(db, uid, voice, clip["id"])), False
         require_room(settings, size + remaining(db, settings))
+        require_pool(db, settings, size)
         ident = secrets.token_hex(6)
         db.conn.execute("INSERT INTO voice_clips (id, voice, name, ext, size, head, speakers, created) "
                         "VALUES (?, ?, ?, ?, ?, ?, ?, ?)", (ident, voice, name, ext, size, head, speakers, time.time()))
@@ -734,6 +740,7 @@ def retry(db: Database, settings: Settings, uid: str, voice: str, ident: str) ->
         clip = clip_of(db, uid, voice, ident)
         if state_of(db, clip)[0] not in ("failed", "cancelled"):
             raise Refused("Ce clip n'a rien à relancer.", 409)
+        require_pool(db, settings, int((clip["duration"] or 0) * settings.voice_second_bytes))
         restart(db, clip)
         touch(db, voice)
         filmqueue.sync(db)
@@ -748,6 +755,7 @@ def redo(db: Database, settings: Settings, uid: str, voice: str, ident: str) -> 
             raise Refused("Seul un clip terminé peut être refait.", 409)
         if running(db, voice):
             raise Refused(BUSY, 409)
+        require_pool(db, settings, int((clip["duration"] or 0) * settings.voice_second_bytes))
         db.conn.execute("UPDATE voice_clips SET forget = 1, finished = 0, chosen_by = NULL, result = NULL WHERE id = ?",
                         (ident,))
         voicejobs.request(db, voice, clip["digest"], clip["name"], "speakers", clip["speakers"])

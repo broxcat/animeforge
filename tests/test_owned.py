@@ -226,6 +226,7 @@ WITHOUT = {("POST", "/api/session"), ("GET", "/api/session"), ("DELETE", "/api/s
            ("GET", "/api/cleanup/preview"), ("POST", "/api/cleanup/confirm"), ("GET", "/api/cleanup/log"),
            ("PUT", "/api/credits/prices"), ("GET", "/api/credits/base"), ("PUT", "/api/credits/base"),
            ("GET", "/api/activity"),  # administrateur seul (test_activity.py)
+           ("GET", "/api/disk"),  # l'état de l'hôte, sans objet ; ses droits : test_reserve.py
            *((m, "/api/{path:path}") for m in ("GET", "POST", "PUT", "PATCH", "DELETE"))}
 
 

@@ -10,7 +10,7 @@ from fastapi import FastAPI, Query, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from animeforge import credits, filmqueue, films, owned, upscales, voices
+from animeforge import credits, filmqueue, films, owned, reserve, upscales, voices
 from animeforge.config import Settings
 from animeforge.db import Database
 from animeforge.studio import censored
@@ -174,7 +174,7 @@ class Announcer:
     def _tick(self):
         if self.conn is None:
             Database(self.settings.db_path).close()
-            self.conn = sqlite3.connect(self.settings.db_path, check_same_thread=False)
+            self.conn = sqlite3.connect(self.settings.db_path, check_same_thread=False, timeout=30)
         version = self.conn.execute("PRAGMA data_version").fetchone()[0]
         if version == self.version and self.seen is not None:
             return
@@ -250,6 +250,9 @@ def add_routes(app: FastAPI, settings: Settings, studio, publish):
         studio.wake.set()
         return found
 
+    def room(db):  # AF-44 : avant tout débit
+        reserve.require(db, settings, reserve.FILM_BYTES)
+
     def told(space: Space, value):
         return value if space.admin else censored(value)
 
@@ -283,7 +286,7 @@ def add_routes(app: FastAPI, settings: Settings, studio, publish):
     @app.post("/api/films", status_code=201)
     def create(body: NewFilm, request: Request):
         space = space_of(request, body.cost)
-        ident = write(space, lambda db: space.create_film(db, body.idea, body.length, body.auto, body.name.strip()))
+        ident = write(space, lambda db: (room(db), space.create_film(db, body.idea, body.length, body.auto, body.name.strip()))[1])
         publish("projects", {}, space.uid)
         return read_summary(space, ident)
 
@@ -309,7 +312,7 @@ def add_routes(app: FastAPI, settings: Settings, studio, publish):
     @app.post("/api/films/{ident}/approve")
     def approve(ident: FilmId, body: Approval, request: Request):
         space = space_of(request, body.cost)
-        return apply(request, ident, lambda db: films.approve(db, ident, body.stage, body.revision, space), space)
+        return apply(request, ident, lambda db: (room(db), films.approve(db, ident, body.stage, body.revision, space)), space)
 
     @app.post("/api/films/{ident}/cancel")
     def cancel(ident: FilmId, request: Request):
@@ -320,21 +323,21 @@ def add_routes(app: FastAPI, settings: Settings, studio, publish):
 
     @app.post("/api/films/{ident}/resume")
     def resume(ident: FilmId, request: Request):
-        found = apply(request, ident, lambda db: films.resume(db, ident))
+        found = apply(request, ident, lambda db: (room(db), films.resume(db, ident)))
         if space_of(request).admin:  # une panne ne s'efface pas à la demande d'un utilisateur
             studio.kick()
         return found
 
     @app.post("/api/films/{ident}/assemble")
     def assemble(ident: FilmId, request: Request):
-        return apply(request, ident, lambda db: films.ask_film(db, ident))
+        return apply(request, ident, lambda db: (room(db), films.ask_film(db, ident)))
 
     # --- plans, prises et storyboard
 
     @app.post("/api/films/{ident}/shots/{shot}/takes")
     def more_takes(ident: FilmId, shot: EntryId, body: MoreTakes, request: Request):
         space = space_of(request, body.cost)
-        return apply(request, ident, lambda db: films.more_takes(db, ident, shot, body.kind, body.count, space), space)
+        return apply(request, ident, lambda db: (room(db), films.more_takes(db, ident, shot, body.kind, body.count, space)), space)
 
     @app.patch("/api/films/{ident}/shots/{shot}")
     def change_shot(ident: FilmId, shot: EntryId, body: ShotChange, request: Request):

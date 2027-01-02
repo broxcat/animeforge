@@ -36,7 +36,7 @@ COMPUTING = (("POST", "/api/creations"), ("POST", "/api/media/[0-9a-z-]+/(redo|r
              ("[A-Z]+", "/api/(films|takes)(/.*)?"),
              ("[A-Z]+", "/api/upscales(/(?!prepare$).*)?"))  # préparer la carte : l'administrateur seul
 # Ce qu'un compte activé (crédits réglés une première fois, AF-38) a en plus ; la file ne lui montre que la sienne.
-ACTIVATED_ROUTES = (*COMPUTING, ("GET", "/api/queue"))
+ACTIVATED_ROUTES = (*COMPUTING, ("GET", "/api/queue"), ("GET", "/api/disk"))
 # Avec un mot de passe provisoire : se lire, le changer, partir.
 TEMPORARY_ROUTES = (("GET", "/api/session"), ("DELETE", "/api/session"), ("POST", "/api/account/password"))
 

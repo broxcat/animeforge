@@ -15,15 +15,15 @@ import shutil
 import subprocess
 import threading
 import time
-from contextlib import closing
+from contextlib import closing, contextmanager
 from dataclasses import asdict
 from fractions import Fraction
 from pathlib import Path
 
-from animeforge import credits, filmqueue, films, thermal
+from animeforge import credits, filmqueue, films, reserve, thermal
 from animeforge.config import Settings
 from animeforge.db import Database
-from animeforge.engines.upscale_media import flush
+from animeforge.engines.upscale_media import copy, flush
 from animeforge.films import Refused
 from animeforge.upscaletypes import (ANIME, CLASSIC, DONE, PREPARE, RESOLUTIONS, STEP, YIELDED, Choice, Estimate, Note,
                                      Rejected, Source, UpscaleJob, Upscaler)
@@ -141,14 +141,20 @@ def used_bytes(db: Database, settings: Settings, uid: str, but: str | None = Non
     return total
 
 
-def on_disk(path: Path):
-    """`flush`, avec la phrase à dire si le disque est plein."""
+@contextmanager
+def disk_errors():
+    """La phrase à dire si le disque est plein."""
     try:
-        flush(path)
+        yield
     except OSError as error:
         if error.errno in (28, 122):
             raise Refused(DISK_FULL, 507) from None
         raise
+
+
+def on_disk(path: Path):
+    with disk_errors():
+        flush(path)
 
 
 def require_disk(settings: Settings, needed: int):
@@ -218,7 +224,7 @@ def target(engine: Upscaler, source: Source, resolution: str) -> tuple[int, int]
 
 def announced(estimate: Estimate) -> int:
     """La durée dite à la personne : préparation et marge comprises."""
-    return math.ceil((estimate.compute_seconds + estimate.prepare_seconds) * MARGIN)
+    return math.ceil((estimate.compute_seconds + estimate.prepare_seconds + estimate.assembly_seconds) * MARGIN)
 
 
 def price(db: Database, video_seconds: float, resolution: str) -> int:
@@ -329,6 +335,7 @@ def open_upload(db: Database, settings: Settings, space, name: str, size: int, h
             return found["id"], False
         require_quota(db, settings, space, size)
         require_disk(settings, size + pending(db, settings))
+        reserve.require(db, settings, size)
         ident, now = secrets.token_hex(6), time.time()
         db.conn.execute("INSERT INTO upscales (id, owner, name, ext, origin, size, head, state, touched, created, "
                         "updated) VALUES (?, ?, ?, ?, 'upload', ?, ?, 'uploading', ?, ?, ?)",
@@ -424,29 +431,42 @@ def add_film(db: Database, settings: Settings, space, film: str) -> tuple[str, b
     size = path.stat().st_size
     ident, now = secrets.token_hex(6), time.time()
     target_file = folder(settings, ident) / f"source{path.suffix}"
-    with db.transaction():
+    def known():
+        return db.conn.execute("SELECT id FROM upscales WHERE owner = ? AND film = ? AND film_take = ? AND "
+                               "state != 'refused'", (space.uid, film, take["id"])).fetchone()
+    with db.reading():
         space.require_open(db)
-        found = db.conn.execute("SELECT id FROM upscales WHERE owner = ? AND film = ? AND film_take = ? AND "
-                                "state != 'refused'", (space.uid, film, take["id"])).fetchone()
-        if found:
+        if found := known():
             return found["id"], False
         require_quota(db, settings, space, size)
         require_disk(settings, 0)
-        target_file.parent.mkdir(parents=True, exist_ok=True)
+        reserve.require(db, settings, size)
+    # Copier et forcer sur le disque peut durer des minutes : hors de toute transaction, la base reste libre.
+    target_file.parent.mkdir(parents=True, exist_ok=True)
+    try:
         try:
             os.link(path, target_file)  # aucune place de plus : une prise n'est jamais réécrite
         except OSError:
             require_disk(settings, size)
-            try:
-                shutil.copyfile(path, target_file)
-                on_disk(target_file)
-            except (OSError, Refused):
-                remove_tree(settings, target_file.parent)
-                raise
-        on_disk(target_file.parent)  # la base ne le dit là qu'une fois sur le disque
-        db.conn.execute("INSERT INTO upscales (id, owner, name, ext, origin, film, film_take, size, state, touched, "
-                        "created, updated) VALUES (?, ?, ?, ?, 'film', ?, ?, ?, 'checking', ?, ?, ?)",
-                        (ident, space.uid, name, path.suffix, film, take["id"], size, now, now, now))
+            with disk_errors():
+                copy(path, target_file)  # écriture étalée, forcée sur le disque, nom compris
+        else:
+            on_disk(target_file)  # la base ne le dit là qu'une fois sur le disque, contenu puis nom
+            on_disk(target_file.parent)
+        with db.transaction():
+            space.require_open(db)
+            found = known()  # la même demande, passée pendant la copie
+            if not found:
+                require_quota(db, settings, space, size)
+                db.conn.execute("INSERT INTO upscales (id, owner, name, ext, origin, film, film_take, size, state, "
+                                "touched, created, updated) VALUES (?, ?, ?, ?, 'film', ?, ?, ?, 'checking', ?, ?, ?)",
+                                (ident, space.uid, name, path.suffix, film, take["id"], size, now, now, now))
+    except BaseException:
+        remove_tree(settings, target_file.parent)
+        raise
+    if found:
+        remove_tree(settings, target_file.parent)
+        return found["id"], False
     return ident, True
 
 
@@ -619,11 +639,12 @@ def render(db: Database, settings: Settings, engine, space, ident: str, model: s
         found = engine.estimate(source, choice)
         require_quota(db, settings, space, found.out_bytes)
         require_disk(settings, found.work_bytes)
+        reserve.require(db, settings, found.work_bytes)
         job, paid = secrets.token_hex(6), credits.new_job()
         amount = price(db, source.duration_s, resolution)
         credits.charge(db.conn, space, [(paid, PRICE_KEYS[resolution], amount)])
         insert_job(db, id=job, video=ident, kind="render", choice=json.dumps(asdict(choice)), width=width,
-                   height=height, container=source.container, cost=0 if credits.free_of_charge(db.conn, space)
+                   height=height, work_bytes=found.work_bytes, assembly=found.assembly_seconds, container=source.container, cost=0 if credits.free_of_charge(db.conn, space)
                    else amount, paid=paid, estimate=announced(found), out_bytes=found.out_bytes,
                    frames_total=source.frames,
                    warnings=json.dumps([asdict(n) for n in found.notes]))
@@ -646,11 +667,12 @@ def retry(db: Database, settings: Settings, engine, space, ident: str) -> str:
         found = engine.estimate(source, choice)
         require_quota(db, settings, space, found.out_bytes - tree_size(job_folder(settings, job)))
         require_disk(settings, found.work_bytes - tree_size(job_folder(settings, job)))
+        reserve.require(db, settings, found.work_bytes - tree_size(job_folder(settings, job)))
         paid, amount = credits.new_job(), price(db, source.duration_s, choice.resolution)
         credits.charge(db.conn, space, [(paid, PRICE_KEYS[choice.resolution], amount)])
         update(db, ident, state="queued", error=None, finished=None, started=0, refunded=0, paid=paid,
                cost=0 if credits.free_of_charge(db.conn, space) else amount, estimate=announced(found),
-               out_bytes=found.out_bytes)
+               out_bytes=found.out_bytes, work_bytes=found.work_bytes, assembly=found.assembly_seconds)
         touch(db, job["video"])
         filmqueue.sync(db)
     return job["video"]
@@ -686,6 +708,7 @@ def sample(db: Database, settings: Settings, engine, space, ident: str, models: 
         require_quota(db, settings, space, sum(e.out_bytes for e in estimates)
                       - sum(tree_size(job_folder(settings, job)) for job in gone))
         require_disk(settings, sum(e.work_bytes for e in estimates))
+        reserve.require(db, settings, sum(e.work_bytes for e in estimates))
         db.conn.execute("DELETE FROM upscale_jobs WHERE video = ? AND kind = 'sample'", (ident,))
         db.conn.execute("DELETE FROM upscale_samples WHERE video = ?", (ident,))
         group = secrets.token_hex(6)
@@ -695,7 +718,8 @@ def sample(db: Database, settings: Settings, engine, space, ident: str, models: 
             found = None if choice.model == CLASSIC else engine.estimate(source, choice, seconds=seconds)
             insert_job(db, video=ident, kind="sample", sample=group, choice=json.dumps(asdict(choice)), width=width,
                        height=height, container="mp4", estimate=announced(found) if found else 0,
-                       out_bytes=found.out_bytes if found else 0,
+                       out_bytes=found.out_bytes if found else 0, work_bytes=found.work_bytes if found else 0,
+                       assembly=found.assembly_seconds if found else 0,
                        frames_total=round(seconds * Fraction(source.fps)))
         touch(db, ident)
         filmqueue.sync(db)
@@ -813,6 +837,7 @@ def ask_play(db: Database, settings: Settings, space, ident: str) -> bool:
             size = output_path(settings, job, job["container"]).stat().st_size
             require_quota(db, settings, space, size)
             require_disk(settings, size)
+            reserve.require(db, settings, size)
             update(db, ident, play="preparing", play_error=None, play_at=time.time())
             touch(db, job["video"])
     return True
@@ -965,6 +990,7 @@ class Computation:
         self.began = 0.0
         self.running = False  # `run` est appelé : une erreur vient du calcul, plus de la prise de la carte
         self.before = job["started"]
+        self.setting, self.rested = None, 0.0
         self.worked, self.first = False, None  # ce tour a-t-il produit quelque chose ?
 
     def database(self):
@@ -976,6 +1002,12 @@ class Computation:
             db.conn.execute("UPDATE upscale_jobs SET started = 1 WHERE id = ? AND started = 0", (self.job,))
 
     def phase(self, name: str):
+        if self.running:  # un réglage en plein calcul n'entre pas dans la vitesse mesurée
+            if name == "preparing" and self.setting is None:
+                self.setting = time.monotonic()
+            elif name != "preparing" and self.setting is not None:
+                self.rested -= time.monotonic() - self.setting
+                self.setting = None
         self.phase_name = name
         if name in ("preparing", "upscaling"):
             self.started()
@@ -1015,12 +1047,17 @@ class Computation:
         source = info_of(video) if video else sized(job["width"], job["height"])
         work = job_folder(self.settings, job) if video else root(self.settings) / "preparation" / job["id"]
         work.mkdir(parents=True, exist_ok=True)
+        seconds = extract["seconds"] if extract else None
+        if video and choice.model != CLASSIC and not job["frames_done"]:
+            # La carte peut être plus prise qu'au lancement (tuiles plus petites) : le temps annoncé est refait.
+            found = self.engine.estimate(source, choice, seconds=seconds)
+            with self.database() as db:
+                update(db, self.job, estimate=announced(found), assembly=found.assembly_seconds)
         if self.kind == "prepare" or (choice.model != CLASSIC and not self.engine.prepared(source, choice)):
             if not self.prepare(video, choice, source, work):
                 return self.yielded()
         if self.kind == "prepare":
             return DONE
-        seconds = extract["seconds"] if extract else None
         needed = self.engine.estimate(source, choice, seconds=seconds).work_bytes - tree_size(work) \
             if choice.model != CLASSIC else 0
         require_disk(self.settings, max(0, needed))
@@ -1029,7 +1066,7 @@ class Computation:
             params.update(start=extract["start_s"], seconds=extract["seconds"])
         out = output_path(self.settings, job, job["container"])
         self.use(self.engine)
-        self.running, self.began = True, time.monotonic()
+        self.running, self.began, self.setting = True, time.monotonic(), None
         self.base, self.rested = job["elapsed"], thermal.guard().stopped
         try:
             found = self.engine.run(UpscaleJob(
@@ -1138,6 +1175,8 @@ def step_of(job, live: dict, waiting: str | None, admin: bool) -> tuple[str | No
             name = "upscaling"
         return name, STEPS.get(name, STEPS["upscaling"])
     if job["state"] == "queued":
+        if waiting == reserve.WAITING:
+            return "disk", waiting
         if waiting:
             return "card", waiting if admin else CARD_BUSY
         if job["phase"] == "yielding" and (job["chunks_done"] or job["frames_done"]):
@@ -1145,14 +1184,27 @@ def step_of(job, live: dict, waiting: str | None, admin: bool) -> tuple[str | No
     return None, None
 
 
+def assembly_left(job, live: dict | None) -> int | None:
+    """Selon l'estimation du moteur et la part écrite. Le contrôle final n'est pas compté par cette part."""
+    planned, spent, share = (job["assembly"] or 0) * MARGIN, 0.0, 0.0
+    if live:
+        spent, share = time.monotonic() - live["since"], live.get("written") or 0.0
+    left = planned - spent
+    if 0.05 <= share < 1:
+        left = max(left, spent / share * (1 - share), 1)
+    return math.ceil(left) if left > 0 else None  # plus long que prévu : ne rien dire plutôt que « 0 »
+
+
 def remaining(job, live: dict | None = None) -> int | None:
     if job["state"] not in ("queued", "running", "paused"):
         return None
+    if job["state"] == "running" and (live and live.get("phase") or job["phase"]) == "assembling":
+        return assembly_left(job, live)
     if live and live.get("phase") == "preparing" and job["estimate"]:  # rien à mesurer : la durée prévue descend
         return max(1, math.ceil(job["estimate"] - (time.monotonic() - live["since"])))
     done, total = job["frames_done"] or 0, job["frames_total"] or 0
     if done and total and job["elapsed"] and done >= total * MEASURED:
-        return math.ceil(job["elapsed"] / done * (total - done) * MARGIN)
+        return math.ceil((job["elapsed"] / done * (total - done) + (job["assembly"] or 0)) * MARGIN)
     if not job["estimate"]:
         return None
     # Trop peu d'images : les démarrages du programme fausseraient la vitesse ; l'estimation du moteur, au prorata.
@@ -1201,7 +1253,7 @@ def job_view(db: Database, settings: Settings, job, context: dict) -> dict:
             "container": job["container"], "cost": job["cost"], "refunded": bool(job["refunded"] and job["cost"]),
             "refundable": refundable(job) and job["state"] in (*ACTIVE, "paused"), "retry_cost": retry_cost,
             "warnings": json.loads(job["warnings"] or "[]"), "error": error,
-            "waiting": said if phase == "card" else None, "ahead": context["ahead"].get(job["id"], 0),
+            "waiting": said if phase in ("card", "disk") else None, "ahead": context["ahead"].get(job["id"], 0),
             "frames_done": frames, "frames_total": job["frames_total"], "chunks_done": chunks_kept(settings, job),
             "chunks_total": job["chunks_total"], "elapsed": round(job["elapsed"] or 0),
             "remaining_s": remaining(job, live), "result": result_of(db, job, choice),

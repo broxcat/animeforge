@@ -33,7 +33,7 @@ FOR_ACTIVATED = {("POST", "/api/creations"), ("POST", "/api/media/{}/redo"), ("P
                  ("PATCH", "/api/films/{}/shots/{}"), ("DELETE", "/api/films/{}/shots/{}"), ("POST", "/api/films/{}/shots/{}/rewrite"),
                  ("PUT", "/api/films/{}/characters/{}"), ("PUT", "/api/films/{}/places/{}"), ("PUT", "/api/films/{}/objects/{}"),
                  ("POST", "/api/films/{}/storyboard/rewrite"), ("POST", "/api/takes/{}/choose"), ("GET", "/api/takes/{}/file"), ("GET", "/api/takes/{}/thumb"),
-                 ("GET", "/api/queue"),
+                 ("GET", "/api/queue"), ("GET", "/api/disk"),
                  # Agrandir (AF-35) ; `prepare` reste à l'administrateur
                  ("GET", "/api/upscales"), ("POST", "/api/upscales"), ("GET", "/api/upscales/{}"), ("DELETE", "/api/upscales/{}"), ("PUT", "/api/upscales/{}/chunk"),
                  ("POST", "/api/upscales/{}/complete"), ("POST", "/api/upscales/{}/estimate"), ("GET", "/api/upscales/{}/thumb"), ("GET", "/api/upscales/{}/frame"),

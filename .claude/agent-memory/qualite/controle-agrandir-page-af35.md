@@ -32,3 +32,9 @@ Mes erreurs, à ne pas refaire :
 - `episode1.mkv` est une mire bruitée, pas un épisode : sa taille de sortie ne dit rien d'un vrai épisode.
 
 Pointes de puissance jusqu'à 544 W malgré la limite de 272 W, surtout avec un modèle léger de 832x480 vers la 4K. Lien avec la coupure du 01/01/2027 non prouvé.
+
+Pièges du 02/01/2027, après le refus :
+- Le dossier de travail change pendant mes essais : les lancer sur une copie de `src/` en mémoire (`PYTHONPATH`), et l'interface compilée à part.
+- Le moteur piloté de `instance.py` hérite du vrai moteur simulé : une méthode du même nom ajoutée par video donnait des erreurs 500 partout. Lire la trace du serveur avant de parler de défaut.
+- AF-44 : une réserve d'essai minuscule est toujours « à moins de 10 Go », donc rien n'y part ; la remettre grande après le refus.
+- Chaque Go écrit dans un bloc neuf remplit la réserve de l'hôte, même effacé ensuite, jusqu'au `fstrim` fait sur l'hôte : le compter dans un plan d'essais.

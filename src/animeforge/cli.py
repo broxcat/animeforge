@@ -8,7 +8,7 @@ import time
 import warnings
 from contextlib import closing
 
-from animeforge import films, owned, terminal, voicecli
+from animeforge import films, owned, reserve, terminal, voicecli
 from animeforge.config import Settings
 from animeforge.db import Database
 from animeforge.engines.fake import Scenario, fake_engines
@@ -79,6 +79,7 @@ def build_parser() -> argparse.ArgumentParser:
     actions = cleanup.add_subparsers(dest="action", required=True)
     shown = actions.add_parser("preview", help="ce qui serait supprimé ; ne change rien")
     shown.add_argument("--days", type=int, choices=(7, 30, 90), help="durée à essayer, sinon celle du réglage")
+    commands.add_parser("disk", help="le remplissage de la réserve disque de l'hôte (code 0, 1 : avertissement, 2 : plein)")
     voicecli.add_parser(commands)
     commands.add_parser("password", help="remplacée par « account »")
     return parser
@@ -490,6 +491,8 @@ def serve_web(settings: Settings, args) -> int:
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     settings = Settings()
+    if args.command == "disk":
+        return reserve.say(settings)
     if args.command == "serve":
         return serve_web(settings, args)
     if args.command == "account":

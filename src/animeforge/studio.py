@@ -20,7 +20,7 @@ from contextlib import closing, contextmanager
 
 from starlette.concurrency import run_in_threadpool
 
-from animeforge import catalog, credits, filmqueue, films, owned, pictures, thermal, upscales, voicejobs, voices
+from animeforge import catalog, credits, filmqueue, films, owned, pictures, reserve, thermal, upscales, voicejobs, voices
 from animeforge.comfy import ComfyDown
 from animeforge.config import Settings
 from animeforge.db import Database
@@ -435,6 +435,7 @@ class Studio:
 
         def room(db):  # avant tout débit
             space.require_open(db)
+            reserve.require(db, self.settings, len(rows) * reserve.IMAGE_BYTES)
             if not space.admin and space.used_bytes(db, self.settings.media_dir) >= self.settings.quota_bytes:
                 raise Refused(FULL, 413, quota=True)
 
@@ -503,6 +504,7 @@ class Studio:
             space.require_open(db)
             if space.media(db, ident)["status"] != "failed":
                 raise Refused("Cette création n'est pas en échec.", 409)
+            reserve.require(db, self.settings, reserve.IMAGE_BYTES)
             if not credits.paid(db.conn, ident):  # d'avant AF-38 : jamais payée
                 credits.charge(db.conn, space, [(ident, "image", credits.prices(db.conn)["image"])])
             db.conn.execute("UPDATE media SET status = 'queued', error = NULL WHERE id = ?", (ident,))
@@ -702,6 +704,12 @@ class Studio:
                     self._nothing_waits(db)
                     return None
                 kind, row = found
+                if phrase := reserve.departure(db, self.settings, kind, row):  # AF-44 : il attend, rien n'échoue
+                    filmqueue.set_state(db, waiting=phrase)
+                    self.blocked = (row["voice"] if kind == "voice" else row["project"] if kind == "film"
+                                    else row["id"])
+                    self.retry_at = time.monotonic() + self.settings.busy_retry
+                    return None
                 if kind == "upscale":
                     upscales.start_job(db, row["id"])
                 else:
@@ -852,7 +860,7 @@ class Studio:
             if not isinstance(engine, Upscaler):
                 raise Rejected(upscales.NOT_INSTALLED)
             hooks = {"cancelled": self._upscale_cancelled(ident), "paused": self._upscale_paused,
-                     "yielding": self._upscale_yielding(ident)}
+                     "yielding": self._upscale_yielding(ident), "assembly": self._upscale_written(ident)}
             work = upscales.Computation(self.settings, engine, row, self._use, hooks, self._upscale_told)
             if work.run() == DONE:
                 self._set_queue(waiting=None)
@@ -895,8 +903,8 @@ class Studio:
                 job = upscales.job_row(db, ident)
                 if job is None:
                     return
-                if job["state"] == "cancelled" or outcome == "cancelled":
-                    upscales.remove_tree(self.settings, upscales.job_folder(self.settings, job))
+                gone = job["state"] == "cancelled" or outcome == "cancelled"
+                if gone:
                     if self.blocked == ident:
                         self.blocked, self.retry_at = None, 0.0
                         filmqueue.set_state(db, waiting=None)
@@ -908,6 +916,8 @@ class Studio:
                 if job["video"]:
                     upscales.touch(db, job["video"])
                 filmqueue.sync(db)
+        if gone:  # effacer des Go peut attendre le disque : ni la base ni la file ne sont tenues
+            upscales.remove_tree(self.settings, upscales.job_folder(self.settings, job))
 
     def _upscale_state(self, ident: str) -> str | None:
         with self.db() as db:
@@ -920,8 +930,8 @@ class Studio:
         def cancelled() -> bool:
             if self.stopping.is_set() or self.cancel.is_set():
                 return True
-            # La préparation n'annonce aucune avancée : la durée qui reste est redite de temps en temps.
-            if self.scaled.get("phase") == "preparing" and time.monotonic() - self.scaled["said"] >= SAID_EVERY:
+            # Préparation et assemblage n'annoncent pas d'images : la durée qui reste est redite de temps en temps.
+            if self.scaled.get("phase") in ("preparing", "assembling") and time.monotonic() - self.scaled["said"] >= SAID_EVERY:
                 self.scaled["said"] = time.monotonic()
                 self._publish_upscale(ident)
             if time.monotonic() - looked[0] < 0.5:
@@ -940,7 +950,7 @@ class Studio:
                 job = upscales.job_row(db, ident)
                 first = upscales.waiting_entries(db)
                 now = filmqueue.state(db)
-                return bool(job is None or job["state"] == "pausing" or now["paused"] or now["error"]
+                return bool(reserve.low(self.settings) or job is None or job["state"] == "pausing" or now["paused"] or now["error"]
                                  or filmqueue.others_wait(db)
                                  or job["kind"] == "render" and any(
                                      upscales.job_row(db, other)["kind"] != "render" for other in first
@@ -951,12 +961,20 @@ class Studio:
         with self.lock:
             if self.upscaling != ident:
                 return
-            if phase == "preparing" and self.scaled.get("phase") != "preparing":
+            if phase in ("preparing", "assembling") and self.scaled.get("phase") != phase:  # leur durée descend
                 self.scaled.update(since=time.monotonic(), said=time.monotonic())
             self.scaled.update(phase=phase)
             if done is not None:
                 self.scaled.update(frames_done=done, frames_total=total)
         self._publish_upscale(ident)
+
+    def _upscale_written(self, ident: str):
+        """La part écrite pendant l'assemblage ; annoncée avec les autres nouvelles, toutes les `SAID_EVERY`."""
+        def written(share: float):
+            with self.lock:
+                if self.upscaling == ident:
+                    self.scaled["written"] = share
+        return written
 
     def _upscale_paused(self, cause: str | None, degrees: float):
         hot = cause and degrees >= thermal.guard().limits.cool

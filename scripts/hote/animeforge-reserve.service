@@ -1,0 +1,8 @@
+[Unit]
+Description=AnimeForge : rendre la place libérée et écrire le remplissage de la réserve (AF-44)
+After=pve-guests.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/animeforge-reserve
+TimeoutStartSec=30min

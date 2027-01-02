@@ -23,7 +23,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, Validation
 from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
 
-from animeforge import activity, catalog, cleanup, credits, filmapi, films, owned, pictures, upscaleapi, voiceapi
+from animeforge import activity, catalog, cleanup, credits, filmapi, films, owned, pictures, reserve, upscaleapi, voiceapi
 from animeforge.accounts import (REMEMBER_SECONDS, AccountError, Accounts, SessionLost, Taken, TooMany,
                                  UnknownAccount, WrongPassword)
 from animeforge.auth import COOKIE, Guard, cookie_token, full_rights
@@ -289,6 +289,8 @@ def create_app(settings: Settings | None = None, engine: Engine | Engines | None
 
     @app.exception_handler(Refused)
     async def refused(request, error):
+        if error.extra.get("pool") and full_rights(request.scope.get("animeforge.session")):
+            return JSONResponse({"detail": reserve.for_admin(str(error)), **error.extra}, error.code)
         return JSONResponse({"detail": str(error), **error.extra}, error.code)
 
     @app.exception_handler(cleanup.NeedsConfirmation)
@@ -685,6 +687,16 @@ def create_app(settings: Settings | None = None, engine: Engine | Engines | None
     def media(request: Request, filters: dict = Depends(media_filters)):
         space = space_of(request)
         return told(space, media_page(space, filters))
+
+    @app.get("/api/disk")
+    def disk(request: Request):
+        space = space_of(request)
+        found = reserve.state(settings)
+        if not space.admin:  # les chiffres sont à l'administrateur
+            return found | {"percent": None, "age_s": None}
+        with closing(Database(settings.db_path)) as db:
+            found |= reserve.detail(db, settings)
+        return found | {"message": found["message"] and reserve.for_admin(found["message"])}
 
     @app.post("/api/creations", status_code=201)
     def create(body: Creation, request: Request):

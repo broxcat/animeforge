@@ -3,6 +3,7 @@
 import hashlib
 import json
 import shutil
+import sqlite3
 import subprocess
 import threading
 from contextlib import closing
@@ -860,8 +861,10 @@ def test_cooling_and_preparation_do_not_count_as_computing(world, clips, monkeyp
     now = [1000.0]
     monkeypatch.setattr(upscales.time, "monotonic", lambda: now[0])
     ident = world.video(clips())
-    job = world.render(ident).json()["id"]
     engine = world.studio.engines.upscale
+    estimate = engine.estimate  # l'assemblage a son propre essai
+    engine.estimate = lambda *a, **k: replace(estimate(*a, **k), assembly_seconds=0)
+    job = world.render(ident).json()["id"]
     play, prepare, seen = engine.compute, engine.prepare, []
 
     def slow_preparation(*args, **kwargs):
@@ -883,7 +886,8 @@ def test_cooling_and_preparation_do_not_count_as_computing(world, clips, monkeyp
 
 @pytest.mark.parametrize("done, left", [(0, 100), (34, 97), (100, 225)])
 def test_the_time_left_follows_the_measured_speed_only_after_a_few_frames(done, left):
-    job = {"state": "running", "frames_done": done, "frames_total": 1000, "elapsed": 20.0, "estimate": 100}
+    job = {"state": "running", "frames_done": done, "frames_total": 1000, "elapsed": 20.0, "estimate": 100,
+           "phase": "upscaling", "assembly": 0}
     assert upscales.remaining(job) == left
 
 
@@ -893,7 +897,8 @@ def test_the_time_left_counts_down_while_the_card_is_prepared(world, clips, monk
     ident = world.video(clips())
     engine = world.studio.engines.upscale
     estimate, prepare, seen = engine.estimate, engine.prepare, []
-    engine.estimate = lambda *a, **k: replace(estimate(*a, **k), compute_seconds=80.0, prepare_seconds=160.0)
+    engine.estimate = lambda *a, **k: replace(estimate(*a, **k), compute_seconds=80.0, prepare_seconds=160.0,
+                                              assembly_seconds=0)
     world.render(ident)
     assert world.job(ident)["remaining_s"] == 300  # marge comprise
 
@@ -1082,13 +1087,19 @@ def test_a_copied_film_is_on_disk_first_and_a_full_disk_leaves_nothing(world, cl
         raise OSError(18, "autre disque")
     monkeypatch.setattr(upscales.os, "link", refused)
     seen = []
-    monkeypatch.setattr(upscales, "flush", lambda path: seen.append((path.name, world.rows("SELECT id FROM upscales"))))
-    made = world.client.post("/api/upscales", json={"film": "f1"})
-    assert made.status_code == 201 and seen == [("source.mp4", []), (made.json()["id"], [])]
+    copy = upscales.copy
 
-    def full(path):
+    def noted(source, out):
+        seen.append((out.name, world.rows("SELECT id FROM upscales")))
+        copy(source, out)
+    monkeypatch.setattr(upscales, "copy", noted)
+    made = world.client.post("/api/upscales", json={"film": "f1"})
+    assert made.status_code == 201 and seen == [("source.mp4", [])]  # forcée par la copie, avant la base
+
+    def full(source, out):
+        out.write_bytes(b"un debut")
         raise OSError(28, "plein")
-    monkeypatch.setattr(upscales, "flush", full)
+    monkeypatch.setattr(upscales, "copy", full)
     monkeypatch.setattr(upscales, "usable_films", lambda *a: [("f2", "Autre", {"id": 2}, source)])
     found = world.client.post("/api/upscales", json={"film": "f2"})
     assert found.status_code == 507 and found.json()["detail"] == upscales.DISK_FULL
@@ -1103,3 +1114,87 @@ def test_an_open_upload_is_never_handed_to_another_account(world, clips):
     assert world.client.put(f"/api/upscales/{mine}/chunk?offset=0", content=data[:1000]).status_code == 200
     theirs = world.friend.post("/api/upscales", json=asked)  # même taille, même empreinte
     assert theirs.status_code == 201 and theirs.json()["id"] != mine and theirs.json()["received"] == 0
+
+
+def test_copying_and_forcing_a_film_to_disk_never_holds_the_database(world, clips, settings, monkeypatch):
+    source = settings.projects_dir / "film.mp4"
+    source.write_bytes(clips())
+    monkeypatch.setattr(upscales, "usable_films", lambda *a: [("f1", "Mon film", {"id": 1}, source)])
+    monkeypatch.setattr(owned.Space, "film", lambda self, db, ident: None)
+    free_base = []
+
+    def probe_base(path):  # pendant ce temps, une autre demande écrit tout de suite
+        with closing(sqlite3.connect(world.settings.db_path, timeout=0, isolation_level=None)) as other:
+            other.execute("BEGIN EXCLUSIVE")
+            other.execute("COMMIT")
+        free_base.append(path.name)
+    monkeypatch.setattr(upscales, "flush", probe_base)
+    made = world.client.post("/api/upscales", json={"film": "f1"})
+    assert made.status_code == 201 and free_base == ["source.mp4", made.json()["id"]]
+    again = world.client.post("/api/upscales", json={"film": "f1"})
+    assert again.status_code == 200 and again.json()["id"] == made.json()["id"]
+
+
+def test_the_time_left_during_assembly_is_never_zero(monkeypatch):
+    monkeypatch.setattr(upscales.time, "monotonic", lambda: 1000.0)
+    job = {"state": "running", "frames_done": 1000, "frames_total": 1000, "elapsed": 500.0, "estimate": 600,
+           "phase": "assembling", "assembly": 128.0}
+    live = {"phase": "assembling", "since": 1000.0}
+    assert upscales.remaining(job, live) == 160  # l'estimation du moteur et la marge
+    assert upscales.remaining(job, live | {"since": 900.0}) == 60
+    assert upscales.remaining(job, live | {"since": 800.0}) is None  # plus long : rien, pas « 0 »
+    assert upscales.remaining(job, live | {"since": 800.0, "written": 0.5}) == 200  # la part écrite le corrige
+    assert upscales.remaining(job, live | {"since": 800.0, "written": 1.0}) is None  # contrôle final
+    assert upscales.remaining(job) == 160  # la file n'a que ce qui est enregistré
+    before = dict(job, phase="upscaling", frames_done=500)  # compté aussi avant : 500 s de calcul et 128 s, marge
+    assert upscales.remaining(before) == 785
+
+
+def test_the_announced_time_includes_the_assembly_and_it_counts_down_on_the_page(world, clips, monkeypatch):
+    now = [1000.0]
+    monkeypatch.setattr(upscales.time, "monotonic", lambda: now[0])
+    ident = world.video(clips())
+    engine = world.studio.engines.upscale
+    run, seen = engine.run, []
+    estimate = engine.estimate
+    engine.estimate = lambda *a, **k: replace(estimate(*a, **k), compute_seconds=80.0, prepare_seconds=0,
+                                              assembly_seconds=80.0)
+    found = world.client.post(f"/api/upscales/{ident}/estimate", json={"resolution": "1080p"}).json()
+    assert found["models"]["animevideov3"]["seconds"] == 200
+
+    def watched(job):
+        told = job.phase
+
+        def phase(name):
+            told(name)
+            if name == "assembling":
+                seen.append(world.job(ident)["remaining_s"])
+                now[0] += 30
+                job.cancelled()  # le moteur le demande sans cesse pendant l'assemblage
+                seen.append(world.job(ident)["remaining_s"])
+                job.assembly(0.5)
+                seen.append(world.job(ident)["remaining_s"])
+        return run(replace(job, phase=phase))
+    engine.run = watched
+    assert world.render(ident).status_code == 201
+    world.run()
+    assert seen == [100, 70, 70] and world.job(ident)["state"] == "done"
+    said = [d["remaining_s"] for kind, d, _ in world.events if kind == "upscale_live" and d["phase"] == "assembling"]
+    assert said[:2] == [100, 70]
+
+
+def test_the_time_is_estimated_again_when_the_computation_starts(world, clips):
+    ident = world.video(clips())
+    engine = world.studio.engines.upscale
+    estimate, run, seen = engine.estimate, engine.run, []
+    assert world.render(ident).status_code == 201
+    before = world.job(ident)["remaining_s"]
+    engine.estimate = lambda *a, **k: replace(estimate(*a, **k), compute_seconds=400.0, prepare_seconds=0)
+
+    def watched(job):
+        if job.step != "prepare":
+            seen.append(world.job(ident)["remaining_s"])
+        return run(job)
+    engine.run = watched
+    world.run()
+    assert before < 100 and seen[0] >= 500

@@ -906,6 +906,37 @@ La règle est celle d'AF-38 :
 
 [`src/animeforge/upscaletypes.py`](../src/animeforge/upscaletypes.py), bibliothèque standard seulement. Le moteur simulé `engines/fakeupscale.py` : `FakeUpscaleEngine(log, scenario)`, branché par `fake_engines` ; le réel `engines/upscale.py` : `UpscaleEngine(settings)`, branché par `engines/real.py`. Un seul moteur, dans `Engines.upscale`. La file range tout sous `projects/upscales/`.
 
+## Agrandir : taille en fourchette et assemblage (AF-35, suite)
+
+- Estimation : chaque modèle garde `bytes` (valeur centrale) et gagne `out_bytes_low` et `out_bytes_high` (octets, `low` ≤ `bytes` ≤ `high`). La limite de 15 Go d'un compte compte `out_bytes_high` ; `enough_room` et `quota.used_bytes` aussi. Un essai n'annonce pas de taille.
+- `phase` d'un calcul (et de `upscale_live`) : `preparing` (0 image, carte réglée), `upscaling`, `assembling` (toutes les images faites, fichier écrit et contrôlé), `thermal`, `card`, `disk`, `yielding`, ou `null`. Pendant `preparing` et `assembling`, `remaining_s` descend ; il vaut `null` quand il n'est pas connu ou que la durée prévue est dépassée, jamais `0` avant la fin. Les événements sont redits toutes les 5 s environ.
+
+## Réserve disque de l'hôte (AF-44)
+
+`df` ne voit pas la réserve commune de l'hôte (pool LVM thin). L'hôte en écrit le remplissage réel chaque heure (`scripts/hote/reserve.sh`) dans `/var/lib/animeforge/reserve.json` (variable `ANIMEFORGE_POOL_FILE` pour les essais) : `{"version":1,"time":<epoch UTC>,"size_bytes":…,"data_percent":76.7,"meta_percent":1.2}`. La garde des 10 Go de `df` reste.
+
+Le chiffre est **non fiable** si le fichier est absent, illisible, d'une autre version, hors bornes (pourcentages 0 à 100, taille positive), daté de plus de 5 min dans le futur ou de plus de 2 h.
+
+**Règle.** `prévu = data_percent + (place du calcul demandé + place encore à écrire des calculs acceptés et dépôts ouverts) / size_bytes` ; `meta_percent` suit les mêmes seuils, sans ajout. À partir de 80 % : avertissement. À partir de 88 % (prévu) : tout nouveau calcul ou dépôt est refusé. Chiffre non fiable : ce qui écrit 1 Go au plus reste permis, le reste est refusé.
+
+**Au départ dans la file** : le même contrôle, pour le calcul qui part et les dépôts ouverts. S'il est refusé, rien n'échoue ni n'est redébité : il reste `queued`, et la phrase d'attente de la file (`waiting`) le dit ; reprise automatique. Un agrandissement en cours rend la main après son morceau (gardé) s'il reste moins de 10 Go dans la réserve.
+
+**Refus** d'une route qui lance un calcul ou un dépôt : **507** `{detail, pool: true}`, `detail` à afficher tel quel. Aucun débit.
+
+Routes concernées : créations (`POST /api/creations`, refaire, réessayer une image) ; films (créer, accorder, reprendre, assembler, prises en plus) ; voix (ouvrir un dépôt de clip, réessayer, refaire) ; Agrandir (ouvrir un dépôt, ajouter un film, lancer, réessayer, essai, copie de lecture). En pratique, une image et un film écrivent moins de 1 Go : un chiffre non fiable ne les bloque pas.
+
+Une demande qui attend au départ : file `waiting` = « En attente de place sur la réserve disque du serveur. La reprise est automatique. » (la même phrase pour tout compte) ; un calcul d'agrandissement a `state: "queued"`, `phase: "disk"`, `step` et `waiting` = cette phrase. Elle repart seule dès que le chiffre le permet (revu toutes les 30 s).
+
+### `GET /api/disk` (tout compte activé)
+
+```json
+{"level": "ok", "reliable": true, "percent": 76.7, "age_s": 340, "message": null}
+```
+
+`level` : `ok`, `warn` (80 % et plus, ou chiffre non fiable), `full` (88 % et plus). `percent` et `age_s` valent toujours `null` pour un utilisateur ; les phrases « préviens l'administrateur » deviennent « vérifie le relevé sur l'hôte » pour l'administrateur. `percent` : le plus haut de `data_percent` et `meta_percent`, `null` si non fiable. `age_s` : `null` si le fichier n'a pas pu être lu. `message` : `null` si `ok`, sinon la phrase à afficher en bandeau. L'administrateur reçoit en plus `{"data_percent", "meta_percent", "size_bytes", "pending_bytes"}` (`null` si non fiable, sauf `pending_bytes`). La page le redemande à l'ouverture, avant un lancement et toutes les minutes : pas d'événement.
+
+Terminal : `animeforge disk` affiche le niveau, le pourcentage, l'âge et la phrase ; code de sortie 0 (`ok`), 1 (`warn`), 2 (`full`).
+
 ## File d'attente
 
 **Depuis AF-10**, les images entrent dans la [file commune](#file-commune) : ordre modifiable, pause, carte prise = attente, et une panne générale arrête la file sans rien mettre en échec : les demandes restent en attente.

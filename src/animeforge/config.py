@@ -24,6 +24,8 @@ class Settings:
     name: str = "animeforge.local"
     # Moteur voix isolé (AF-42) : ses scripts, ses voix et ses environnements.
     voice_dir: Path = _env_path("ANIMEFORGE_VOICE_DIR", str(Path(__file__).resolve().parents[2] / "moteur-voix"))
+    # Remplissage de la réserve disque de l'hôte, écrit par lui (AF-44).
+    pool_file: Path = _env_path("ANIMEFORGE_POOL_FILE", "/var/lib/animeforge/reserve.json")
     # Page Voix (AF-43). La réserve reste toujours libre sur le disque du moteur voix.
     voice_file_bytes: int = 8_000_000_000
     voice_clip_seconds: int = 45 * 60

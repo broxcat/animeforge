@@ -41,6 +41,7 @@ DOSSIER/moteur-voix : dossier des voix simulées (AF-43), jamais le vrai. Les é
     « menage-fini » (vidéo effacée, pas encore noté).
 DOSSIER/lent : secondes d'attente de chaque mesure du disque des voix, comme sous une forte charge.
 DOSSIER/libre : octets libres annoncés au contrôle du disque des voix, à la place de la vraie mesure.
+DOSSIER/reserve.json : remplissage de la réserve de l'hôte (AF-44), 50 % au premier démarrage ; `Instance.pool` le change.
 ANIMEFORGE_E2E_RESERVE : octets toujours libres pour les voix, 10 Go en vrai.
 ANIMEFORGE_E2E_DECODE : secondes d'attente d'un import quand deux images se décodent déjà, 30 en vrai.
 ANIMEFORGE_E2E_CLEANUP : secondes entre deux passages de la suppression automatique, 60 en vrai.
@@ -123,6 +124,8 @@ def settings(folder: Path, **more):
     for field, name in (("upscale_reserve_bytes", "ANIMEFORGE_E2E_RESERVE"), ("upscale_quota_bytes", "ANIMEFORGE_E2E_PLACE")):
         if field in Settings.__dataclass_fields__ and name in os.environ:
             more[field] = int(os.environ[name])
+    if "pool_file" in Settings.__dataclass_fields__:  # absent avant AF-44 ; jamais le vrai relevé de l'hôte
+        more["pool_file"] = folder / "reserve.json"
     return Settings(**more, projects_dir=folder / "projets", gpu_lock=folder / "gpu.lock",
                     config_dir=folder / "acces", comfy_url="http://127.0.0.1:9",
                     idle_seconds=float(os.environ.get("ANIMEFORGE_E2E_IDLE", 300)))
@@ -540,7 +543,7 @@ def engines(folder: Path):
                 if problem:
                     raise problem
 
-            def room(self, job):
+            def place_on_card(self, job):
                 """La place exigée selon la taille, comme AnimaEngine : ce que le modèle tient déjà compte comme libre."""
                 if job.step == "image":
                     card = scenario.card.usage()
@@ -563,7 +566,7 @@ def engines(folder: Path):
                 was and note("unload", self)
 
             def produce(self, job):
-                self.room(job)
+                self.place_on_card(job)
                 note("start", self, job)
                 try:
                     for value in range(1, 9):
@@ -794,6 +797,7 @@ class Instance:
         self.folder.mkdir(parents=True, exist_ok=True)
         with open(self.folder / "calculs.jsonl", "a") as journal:
             journal.write('{"event": "boot"}\n')
+        (self.folder / "reserve.json").exists() or self.pool(50)
         # HOME jetable : le serveur garde des sauvegardes sous ~/sauvegardes, jamais dans le vrai dossier personnel.
         (self.folder / "maison").mkdir(exist_ok=True)
         env = {**os.environ, "HOME": str(self.folder / "maison")} | ({"PYTHONPATH": str(self.source)} if self.source else {})
@@ -873,6 +877,12 @@ class Instance:
         alive = self.process and self.process.poll() is None
         path = (self.inside if alive else self.folder) / "calculs.jsonl"  # tué : plus d'espace de noms à lire
         return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+
+    def pool(self, data: float, meta: float = 1.2, size: float = 390e9, age: float = 0, raw: str | None = None, **changes):
+        """Remplissage de la réserve de l'hôte, comme `scripts/hote/reserve.sh` l'écrit. `raw` : le texte tel quel."""
+        found = {"version": 1, "time": int(time.time() - age), "size_bytes": int(size), "data_percent": data, "meta_percent": meta, **changes}
+        (self.folder / "reserve.part").write_text(json.dumps(found) if raw is None else raw)
+        (self.folder / "reserve.part").rename(self.folder / "reserve.json")
 
     def heat(self, degrees: float):
         (self.folder / "chaleur.part").write_text(str(degrees))

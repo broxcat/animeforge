@@ -5,7 +5,7 @@ commencée finit son étape (`holder`, `stage`) avant qu'une autre prenne son to
 transaction.
 """
 
-from animeforge import catalog, films, owned, upscales, voicejobs
+from animeforge import catalog, films, owned, reserve, upscales, voicejobs
 from animeforge.db import Database
 
 # Ce qu'un utilisateur lit d'une file qui attend ou s'est arrêtée : la cause est à l'administrateur.
@@ -205,6 +205,7 @@ def _public(db: Database, summary, viewer: str | None, own: bool, names: dict[st
                 holding = {"id": shown["id"], "stage": now["stage"], "left": len(left), "seconds": seconds}
     waiting, error = now["waiting"], now["error"]
     if own:
-        waiting, error = waiting and WAITS, error and STOPPED
+        waiting = waiting and (waiting if waiting == reserve.WAITING else WAITS)
+        error = error and STOPPED
     return {"paused": bool(now["paused"]), "waiting": waiting, "error": error, "holding": holding,
             "entries": found}

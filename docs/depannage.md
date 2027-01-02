@@ -389,3 +389,38 @@ Coupure à 109 °C, pause après 30 s à 106 °C, reprise après 30 s de suite s
 | « coupure à … Go (…), nouvel essai » (testé) | réseau | rien : reprise automatique. Après un redémarrage du container, relancer `start` |
 
 Pour « forge n'a pas accès à /dev/kfd », « Vulkan ne voit pas la RX 7900 XTX » ou « PyTorch ne voit pas le GPU », voir [installation](installation.md). Réglages et mesures des moteurs : [moteurs](moteurs.md).
+
+## La réserve disque de l'hôte (AF-44)
+
+**Symptômes** : bandeau « La réserve disque du serveur… », calcul « En attente de place », ou, sans protection, « No space left on device » alors que `df` montre de la place. Les disques du container sont pris dans une réserve commune de l'hôte (pool LVM thin) qui peut être pleine avant eux.
+
+**Voir le chiffre** dans le container : `.venv/bin/animeforge disk` (code 0 : correct, 1 : avertissement, 2 : plein).
+
+- *avertissement* (80 %) : supprimer ce qui ne sert plus ;
+- *plein* (88 %) : rien de nouveau n'est accepté ; libérer de la place, puis attendre l'heure suivante ou relancer le passage sur l'hôte ;
+- *pas connu* : le fichier `/var/lib/animeforge/reserve.json` manque, est abîmé ou a plus de 2 h. Les images restent possibles, ce qui écrit plus de 1 Go est refusé. Vérifier sur l'hôte : `systemctl status animeforge-reserve.timer` et `journalctl -u animeforge-reserve`.
+
+Après avoir supprimé des fichiers, la réserve ne se vide qu'au passage suivant (`pct fstrim`). Pour le lancer tout de suite, sur l'hôte : `systemctl start animeforge-reserve`.
+
+### Installer le passage horaire sur l'hôte Proxmox (en root)
+
+Ce script **n'a pas été essayé sur un vrai hôte** : seulement avec de faux `pct` et `lvs`. Le lire avant de l'installer. Depuis le dépôt du container (numéro 400) :
+
+```
+pct pull 400 /home/forge/animeforge/scripts/hote/reserve.sh /usr/local/sbin/animeforge-reserve --perms 0755
+pct pull 400 /home/forge/animeforge/scripts/hote/animeforge-reserve.service /etc/systemd/system/animeforge-reserve.service
+pct pull 400 /home/forge/animeforge/scripts/hote/animeforge-reserve.timer /etc/systemd/system/animeforge-reserve.timer
+/usr/local/sbin/animeforge-reserve --essai
+systemctl daemon-reload
+systemctl start animeforge-reserve && journalctl -u animeforge-reserve -n 20
+pct exec 400 -- cat /var/lib/animeforge/reserve.json
+systemctl enable --now animeforge-reserve.timer
+```
+
+Commencer par `--essai` : il lit `lvs`, essaie `pct exec` sans effet et affiche la ligne qu'il écrirait, sans `fstrim` ni écriture.
+
+**Non vérifiés** dans la documentation officielle : la forme `pct exec 400 -- commande` (le synopsis de `pct(1)` ne montre pas le `--`), et `pct status`, dont le script se passe. Le script essaie `pct exec 400 -- true` et s'arrête avant toute écriture si cela échoue.
+
+Nom de la réserve : `pve/data` par défaut (`lvs` pour le vérifier). Sinon, `systemctl edit animeforge-reserve` et ajouter sous `[Service]` : `Environment=POOL=groupe/volume CTID=400`.
+
+**Désactiver l'ancien nettoyage horaire** : ce passage fait déjà le `pct fstrim`. Retrouver l'ancien avec `crontab -l`, `ls /etc/cron.d /etc/cron.hourly` et `systemctl list-timers`, puis retirer sa ligne ou `systemctl disable --now NOM.timer`. S'il faisait autre chose que `fstrim`, garder ce reste.

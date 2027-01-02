@@ -333,7 +333,7 @@ Essais simulés, 30 min environ en tout : `test_agrandir_fichiers.py` (formats, 
 | [ ] | Site pendant l'assemblage d'un gros fichier | Carte : page et enregistrement en moins de 5 s pendant tout l'assemblage de 8 Go. Simulé sans carte : un gros fichier écrit puis vidé, base relevée |
 | [ ] | Mémoire graphique insuffisante | Tuiles plus petites, puis échec clair et remboursé ; aucune image sautée. Carte : avec et sans tuiles, aucun raccord visible |
 | [ ] | Chaleur | Simulé : pause, puis coupure à 109 °C, reprise au même morceau. Carte : point chaud relevé toutes les 2 s, seuils inchangés |
-| [ ] | Comptes | Chaque route tirée de l'application : l'objet d'un autre répond comme un objet inexistant ; file, événements, fichiers, extraits et téléchargement compris |
+| [ ] | Comptes | Chaque route tirée de l'application : l'objet d'un autre répond comme un objet inexistant ; file, événements, fichiers, extraits et téléchargement compris ; le même fichier déposé par deux comptes donne deux dépôts |
 | [ ] | Crédits | Annonce égale au débit ; prix changé avant l'accord ; double lancement, double annulation ; échec remboursé une fois ; `audit` vide |
 | [ ] | Les 7 modèles dans la page, 2 groupes, défauts signalés, « à confirmer » | Textes comparés à `docs/agrandissement.md`. Modèle indisponible affiché avec sa raison, non lançable, même par l'API |
 | [ ] | Les 4 modèles d'anime, depuis la page | Carte : lancés au clic dans Chromium, `verifier` muet pour chacun, modèle noté sur le résultat ; quatre sorties différentes |
@@ -355,6 +355,21 @@ Pièges de ces mesures :
 - Deux séries en même temps : un `ANIMEFORGE_E2E_PORT` différent pour chacune, à 20 d'écart.
 
 Non couvert par les fichiers d'essai : sous-titres en images (PGS, DVD), FFmpeg ne sait pas en fabriquer depuis un texte ; vraies prises de vues ; Dolby Vision.
+
+## 13. Réserve disque de l'hôte (AF-44)
+
+`df` ne voit pas la réserve commune de l'hôte. Contrat : `docs/api.md`. Essais simulés, 5 min : `test_reserve_hote.py` ; `Instance.pool(data, meta, size, age)` écrit le relevé. Fautes volontaires p à w de `mutations_agrandir.py`.
+
+| | Exigence | Réussi si |
+|---|---|---|
+| [ ] | Seuils 79, 80, 87,9 et 88 %, données et métadonnées | `ok`, `warn`, `warn`, `full` ; à 88 %, image, film, voix, dépôt, essai, agrandissement et réessai répondent 507, sans débit ni ligne en base ; supprimer reste permis |
+| [ ] | Place promise | Le calcul demandé, ceux en file (tous comptes, demandes simultanées) et les dépôts ouverts comptent ; annuler rend la place |
+| [ ] | Chiffre absent, abîmé, du futur ou vieux de plus de 2 h | Averti ; petit calcul accepté, calcul de plus de 1 Go refusé ; jamais une erreur du serveur |
+| [ ] | Réserve remplie entre l'accord et le départ | La file attend et le dit, arrêt brutal compris ; repart seule ; un seul débit ; annuler rembourse |
+| [ ] | Moins de 10 Go pendant un agrandissement | Arrêt après le morceau, gardé ; reprise sans rien refaire |
+| [ ] | Page | Bandeau sur Générer, Films, Agrandir et Voix, aux trois largeurs ; les chiffres à l'administrateur seul |
+| [ ] | Script de l'hôte, faux `pct` et `lvs` | Le chiffre juste, lisible par le site. `lvs`, `pct push` ou `mv` en échec, réponse inattendue : l'ancien relevé reste, code de sortie non nul. `--essai` n'écrit rien |
+| [ ] | Vrai hôte | Par Lucas seulement : le script n'a jamais tourné sur un vrai Proxmox |
 
 ## Notes
 

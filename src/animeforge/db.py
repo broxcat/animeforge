@@ -298,6 +298,8 @@ CREATE TABLE IF NOT EXISTS upscale_jobs (
     container TEXT,
     estimate REAL,                              -- secondes annoncées, marge comprise
     out_bytes INTEGER,                          -- sortie annoncée : réservée dans la place du compte
+    assembly REAL,                              -- secondes d'assemblage annoncées par le moteur, sans marge
+    work_bytes INTEGER,                         -- tout ce qu'il écrira : compté dans la réserve de l'hôte (AF-44)
     frames_done INTEGER,
     frames_total INTEGER,
     chunks_done INTEGER,
@@ -373,7 +375,9 @@ class Database:
                                   ("credit_accounts", "closed", "INTEGER NOT NULL DEFAULT 0"),
                                   ("films", "finishing", "INTEGER NOT NULL DEFAULT 0"),
                                   ("films", "written", "TEXT"),  # durée du dernier storyboard écrit
-                                  ("upscale_jobs", "out_bytes", "INTEGER")):  # AF-35
+                                  ("upscale_jobs", "out_bytes", "INTEGER"),
+                                  ("upscale_jobs", "work_bytes", "INTEGER"),
+                                  ("upscale_jobs", "assembly", "REAL")):  # AF-35
             if name not in {row["name"] for row in self.conn.execute(f"PRAGMA table_info({table})")}:
                 self.conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {kind}")
         self.conn.executescript(TRIGGERS)

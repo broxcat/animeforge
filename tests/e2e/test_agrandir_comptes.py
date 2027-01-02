@@ -128,6 +128,27 @@ def test_listes_et_file(world):
         assert ana.raw("GET", f"/api/upscales/{path}")[0] in (404, 405, 422), path
 
 
+def test_meme_fichier_depose_par_deux_comptes(world, tmp_path):
+    """Un dépôt ouvert ne se reprend que par son compte : pour un autre, le même fichier repart de zéro, sous un autre nom."""
+    _, ana, bob = world.persons.values()
+    ffmpeg(*numbered("208x120", seconds=3.3), *X264, path := tmp_path / "commun.mp4")
+    data, cut = path.read_bytes(), 5000
+    code, his = bob.open("SECRET commun de bob.mp4", data)
+    assert code == 201 and bob.chunk(his["id"], 0, data[:cut])[1]["received"] == cut
+    code, hers = ana.open("commun.mp4", data)
+    assert code == 201 and hers["received"] == 0 and hers["id"] != his["id"] and "bob" not in json.dumps(hers), (code, hers)
+    assert bob.open("autre nom.mp4", data)[1]["id"] == his["id"], "témoin : son propre dépôt se reprend"
+    assert ana.chunk(hers["id"], 0, data)[0] == 200
+    assert bob.video(his["id"])["received"] == cut, "le dépôt de l'un a bougé avec celui de l'autre"
+    ana.ok("POST", f"/api/upscales/{hers['id']}/complete")
+    assert ana.checked(hers["id"])["state"] == "ready" and bob.video(his["id"])["state"] == "uploading"
+    assert bob.chunk(his["id"], cut, data[cut:])[0] == 200
+    bob.ok("POST", f"/api/upscales/{his['id']}/complete")
+    assert bob.checked(his["id"])["state"] == "ready"
+    for person, made in ((ana, hers), (bob, his)):
+        person.ok("DELETE", f"/api/upscales/{made['id']}")
+
+
 def test_evenements_au_seul_proprietaire(world):
     boss, ana, bob = world.persons.values()
     with stream(world, boss.cookie) as (_, b), stream(world, ana.cookie) as (_, a), stream(world, bob.cookie) as (_, mine):
