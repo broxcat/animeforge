@@ -6,6 +6,7 @@ qu'on sait avant de lancer, la surveillance du programme, l'assemblage et le con
 """
 
 import json
+import math
 import os
 import shutil
 import tempfile
@@ -37,15 +38,30 @@ ENCODER = {"1080p": "x264", "1440p": "x264", "4k": "vaapi"}  # en 4K, x264 doubl
 ENCODED = {"1080p": 245, "1440p": 265, "4k": 550}  # millions de pixels encodés par seconde
 BITS = {"1080p": 0.19, "1440p": 0.185, "4k": 0.095}  # bits par pixel de sortie, plans très détaillés en 832x480
 PRUDENT = 1.5  # place exigée : des morceaux plus lourds que les plus lourds mesurés
-# Bits par pixel de sortie pour un bit par pixel de `Source.weight`, depuis du 832x480 puis du 1920x1080 ; un peu hauts.
-WEIGHTS = {"1080p": (0.75, 1.3), "1440p": (0.65, 1.25), "4k": (0.45, 0.7)}
-CLOSE = 1.15  # place exigée, quand la source a été pesée
-# Poids de la sortie par rapport à animevideov3, en 1080p et 1440p, puis en 4K. x4plus et x2plus : non mesurés.
-HEAVIER = {"animevideov3": (1, 1), "v2-xsx2": (1.15, 1.2), "v2-xsx4": (1.2, 1.4), "x4plus-anime": (1.25, 1.45),
-           "general": (1.1, 1.25), "x4plus": (1.4, 1.5), "x2plus": (1.4, 1.5)}
+# Bits par pixel de sortie d'après `Source.weights` : facteur du modèle, dans l'ordre de MODEL_ORDER, puis exposants du débit
+# et de la première image, puis effet des détails fins qu'un modèle efface (animevideov3, les autres). Ajusté sur 320 mesures.
+MODEL_ORDER = ("animevideov3", "v2-xsx2", "v2-xsx4", "general", "x2plus", "x4plus-anime", "x4plus")
+FITTED = {
+    "1080p": ((1.341, 1.491, 1.557, 1.433, 1.451, 1.616, 1.36), 1.05, 0.23, (-0.73, -0.84)),
+    "1440p": ((1.337, 1.335, 1.548, 1.369, 1.399, 1.41, 1.365), 0.97, 0.26, (-0.66, -0.74)),
+    "4k": ((0.813, 1.017, 1.125, 0.994, 0.976, 1.239, 1.044), 0.86, 0.26, (-0.51, -0.77))}
+LOWER, UPPER = 0.23, 0.32  # écart au réel : toutes les mesures y tiennent, plans jamais vus compris
+# Bits par pixel, en moins et en plus : une image presque noire ne suit pas la règle.
+FAINT = {"1080p": (0.004, 0.012), "1440p": (0.006, 0.01), "4k": (0.003, 0.002)}
+GOP = {"1080p": 250, "1440p": 250, "4k": 120}  # une image entière au moins toutes les tant
 WRITING = 55_000_000  # octets assemblés par seconde quand le disque est lent
 LOOK = 2  # secondes pendant lesquelles l'occupation de la carte n'est pas relue
+HEADER = 20_000  # octets d'un fichier sans image
 SOUND = 60_000  # octets par seconde et par piste audio, large
+
+
+def sampling(values: list, covered: float) -> float:
+    """Erreur relative sur la moyenne, quand ces passages ne couvrent qu'une part du film."""
+    mean = sum(values) / len(values)
+    if len(values) < 2 or not mean:
+        return 0.0
+    spread = math.sqrt(sum((v - mean) ** 2 for v in values) / (len(values) - 1))
+    return spread / mean / math.sqrt(len(values)) * math.sqrt(1 - min(1, covered))
 
 
 @dataclass(frozen=True)
@@ -211,7 +227,7 @@ class Files(Upscaler):
             "variable_fps", "Cadence variable : l'instant de chaque image est gardé."))
         return replace(found, frames=len(times), fps=f"{rate.numerator}/{rate.denominator}", variable_fps=times.rate is None,
                        duration_s=round(float(times.at(len(times) - 1) - times.at(0) + times.step), 3), notes=notes,
-                       copied_bytes=times.copied, weight=times.weight)
+                       copied_bytes=times.copied, weights=times.weights)
 
     def times(self, source: Path, work: Path) -> media.Timeline:
         times = media.Timeline.load(work / TIMES, source)
@@ -227,25 +243,75 @@ class Files(Upscaler):
         return size
 
     @staticmethod
-    def video_bytes(source: Source, choice: Choice, size: tuple[int, int], frames: int) -> int:
-        """Taille à montrer pour ces images, une fois encodées : d'après la source pesée, sinon des plans détaillés."""
-        pixels = round(size[0] * size[1] * frames * HEAVIER.get(choice.model, (1, 1))[choice.resolution == "4k"])
-        if source.weight is not None:
-            low, high = WEIGHTS[choice.resolution]
-            fine = min(2, max(1, source.width * source.height / 650_000)) - 1
-            return 500_000 + round(pixels * source.weight * (low + (high - low) * fine) / 8)
-        return Files.detailed_bytes(source, choice, pixels)
+    def fine(weights: dict) -> float | None:
+        """0 : rien de plus fin qu'en 480 lignes ; 1 : beaucoup de détails fins. None : non mesuré."""
+        if "1440p" not in weights:
+            return None
+        if "rough" not in weights:
+            return 0.0
+        whole, rough = (sum(rest for _, rest in weights[name]) for name in ("1440p", "rough"))
+        return min(1.0, max(0.0, (math.log(whole / rough) - 0.18) / 0.17)) if whole and rough else 0.0
+
+    def video_bytes(self, source: Source, choice: Choice, size: tuple[int, int], frames: int) -> tuple[int, int, int]:
+        """Taille de ces images une fois encodées : (la plus probable, au moins, au plus). (x, 0, 0) sans pesée."""
+        found = (source.weights or {}).get(choice.resolution)
+        pixels = size[0] * size[1] * frames
+        if not found:
+            return self.detailed_bytes(choice, source, pixels), 0, 0
+        factors, flow, first, fine = FITTED[choice.resolution]
+        rests = [rest for _, rest in found]
+        opening, mean = max(1e-4, sum(one for one, _ in found) / len(found)), sum(rests) / len(rests)
+        flat = math.log((mean + opening / min(frames, GOP[choice.resolution])) or 1e-4) * flow + math.log(opening) * first
+        factor = factors[MODEL_ORDER.index(choice.model)] if choice.model in MODEL_ORDER else max(factors)
+        share = self.fine(source.weights)
+        effect = 0 if choice.model == CLASSIC else fine[choice.model != "animevideov3"]
+        plain = factor * math.exp(flat)
+        likely = plain * math.exp(effect * (0.5 if share is None else share))
+        least, most = (plain * math.exp(effect), plain) if share is None else (likely, likely)
+        doubt = 2 * sampling(rests, len(found) * source.weights["length"] / max(1, source.frames))
+        low = max(0.0, least * (1 - math.hypot(LOWER, doubt)) - FAINT[choice.resolution][0])
+        high = most * (1 + math.hypot(UPPER, doubt)) + FAINT[choice.resolution][1]
+        return tuple(round(HEADER + pixels * bits / 8) for bits in (likely, low, high))
 
     @staticmethod
-    def detailed_bytes(source: Source, choice: Choice, pixels: int) -> int:
+    def detailed_bytes(choice: Choice, source: Source, pixels: int) -> int:
+        """Sans pesée : des plans très détaillés."""
         detail = min(2, max(1, source.width * source.height / 650_000))  # une source plus fine garde plus de détails
         return 500_000 + round(pixels * BITS[choice.resolution] * detail / 8)  # la première image pèse
 
     def room(self, source: Source, choice: Choice, size: tuple[int, int], frames: int) -> int:
-        """Place à exiger pour ces images encodées : jamais moins que pour des plans détaillés."""
-        heavy = PRUDENT * self.detailed_bytes(source, choice, round(
-            size[0] * size[1] * frames * HEAVIER.get(choice.model, (1, 1))[choice.resolution == "4k"]))
-        return round(heavy if source.weight is None else max(heavy, CLOSE * self.video_bytes(source, choice, size, frames)))
+        """Place à exiger pour ces images encodées : jamais moins que pour des plans détaillés, ni que le haut annoncé."""
+        heavy = PRUDENT * self.detailed_bytes(choice, source, size[0] * size[1] * frames)
+        return round(max(heavy, self.video_bytes(source, choice, size, frames)[2]))
+
+    def narrowed(self, source: Source, choice: Choice, size: tuple[int, int], frames: int, spans: list, written: int) -> tuple:
+        """Fourchette du film, pistes copiées comprises, quand les images de `spans` sont faites et pèsent `written`."""
+        _, low, high = self.video_bytes(source, choice, size, frames)
+        kept = source.copied_bytes or 0
+        if not high:
+            return 0, 0
+        weights, gop = source.weights, GOP[choice.resolution]
+        found, at = weights[choice.resolution], weights["at"]
+        edges = [0, *((a + b + weights["length"]) // 2 for a, b in zip(at, at[1:])), frames]
+        done = left = 0.0
+        rests, seen = [rest for _, rest in found], 0
+        for n, (first, rest) in enumerate(found):
+            inside = sum(max(0, min(end, edges[n + 1]) - max(begin, edges[n])) for begin, end in spans)
+            done += inside * (rest + first / gop)
+            left += (edges[n + 1] - edges[n] - inside) * (rest + first / gop)
+            seen += bool(inside)
+        share = left / ((done + left) or 1)
+        one = sampling(rests, 0) * math.sqrt(len(rests))  # doute d'un seul passage
+        ahead = len(rests) - seen
+        loose, most = one / math.sqrt(max(1, ahead)), high
+        low, high = low * share * max(0.0, 1 - loose), high * share * (1 + loose)
+        if seen > 9 and ahead > 5 and done:
+            # Ce que pèsent les images faites par rapport à leurs passages vaut pour la suite.
+            rest = written * left / done
+            doubt = min(0.9, math.hypot(0.2, 2 * one / math.sqrt(seen), 2 * one / math.sqrt(ahead)))
+            closer = max(low, rest * (1 - doubt)), min(high, rest * (1 + doubt))
+            low, high = closer if closer[0] <= closer[1] else (rest * (1 - doubt), rest * (1 + doubt))
+        return round(written + low) + kept, round(min(max(most, written), written + high)) + kept
 
     def estimate(self, source: Source, choice: Choice, seconds: float | None = None) -> Estimate:
         model, size = self.choose(choice), self.target(source, choice.resolution)
@@ -258,7 +324,7 @@ class Files(Upscaler):
             wide, high = window(model.id, source.width, source.height, rank)
             each *= max(1, wide * high * GRIDS[rank][0] * GRIDS[rank][1] / (source.width * source.height))
             first = SPECS[model.id].prepare * wide * high / 1e6
-        video = self.video_bytes(source, choice, size, frames)
+        video, low, high = self.video_bytes(source, choice, size, frames)
         kept = 0 if seconds is not None else round(SOUND * source.duration_s * source.audio) \
             if source.copied_bytes is None else source.copied_bytes
         factor = size[1] / (source.display_height * model.scale) if model else 1
@@ -274,7 +340,7 @@ class Files(Upscaler):
             0 if ready else round(first, 1),
             video + kept, 2 * self.room(source, choice, size, frames) + kept, model is not None and (source.width, source.height) in MEASURED,
             round(factor, 3) if factor > 1 else None, tuple(notes),
-            round(1 + frames * 0.0005 + (video + kept) / WRITING, 1))
+            round(1 + frames * 0.0005 + (video + kept) / WRITING, 1), high and low + kept, high and high + kept)
 
     def playable(self, source: Path, out: Path, cancelled=None) -> None:
         """Copie .mp4 d'un résultat .mkv, pour la page. Sur processeur, sans réencoder l'image."""
@@ -364,6 +430,9 @@ class Files(Upscaler):
                 self.compute(source, seen, times, choice, size, begin, end, part, job, step)
             media.settle(part, paths[n])
             ready[n], made = True, made + end - begin
+            if job.size and not sample:
+                job.size(*self.narrowed(seen, choice, size, last, [s for s, ok in zip(spans, ready) if ok],
+                                        sum(path.stat().st_size for path, ok in zip(paths, ready) if ok)))
             report["full_precision_frames"] += found.get("full_precision_frames", 0)
             for key in ("point_chaud_max", "vram_carte"):
                 report[key] = max(report[key], found.get(key, 0))

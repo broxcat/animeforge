@@ -80,7 +80,7 @@ class Source:
     chapters: int = 0
     notes: tuple[Note, ...] = ()
     copied_bytes: int | None = None  # au plus : sons, sous-titres et polices recopiés ; None avant `scanned`
-    weight: float | None = None  # bits par pixel de quelques passages réencodés : calme 0,2, action 1 ; None avant `scanned`
+    weights: dict | None = None  # passages agrandis classiquement et pesés (`upscale_media.weigh`) ; None avant `scanned`
 
 
 @dataclass(frozen=True)
@@ -103,6 +103,8 @@ class Estimate:
     complement: float | None = None  # le modèle n'agrandit pas assez : facteur complété classiquement
     notes: tuple[Note, ...] = ()
     assembly_seconds: float = 0  # en plus de compute_seconds : écriture étalée et contrôle
+    out_bytes_low: int = 0  # fourchette autour de `out_bytes` : toutes les mesures y tiennent
+    out_bytes_high: int = 0  # 0 : pas de fourchette, la vidéo n'a pas pu être pesée
 
 
 @dataclass
@@ -122,6 +124,7 @@ class UpscaleJob(Job):
     yielding: Callable[[], bool] | None = None  # vrai : finir le morceau en cours, rendre la main et la carte
     phase: Callable[[str], None] | None = None  # « preparing », « upscaling », « assembling »
     assembly: Callable[[float], None] | None = None  # part écrite, de 0 à 1, pendant « assembling »
+    size: Callable[[int, int], None] | None = None  # après un morceau : fourchette resserrée, en octets ; 0, 0 : aucune
 
 
 class Upscaler(Engine):

@@ -19,6 +19,7 @@ import subprocess
 import tempfile
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from fractions import Fraction
 from pathlib import Path
@@ -304,7 +305,7 @@ class Timeline:
     raw_base: Fraction = Fraction(1, 1000)
     raw: list[int] = field(default_factory=list, repr=False)  # instants lus, pour reconnaître chaque image
     copied: int | None = None  # octets du fichier hors des images : au plus ce que l'assemblage recopie
-    weight: float | None = None  # voir `weigh`
+    weights: dict | None = field(default=None, repr=False)  # voir `weigh`
 
     def __len__(self):
         return len(self.times)
@@ -327,7 +328,7 @@ class Timeline:
         """`source` : la vidéo relevée. Changée depuis, son relevé ne vaut plus rien."""
         text = json.dumps({"source": fingerprint(source), "base": str(self.base), "times": self.times,
                            "rate": self.rate and str(self.rate), "raw_base": str(self.raw_base), "raw": self.raw, "copied": self.copied,
-                           "weight": self.weight})
+                           "weights": self.weights})
         part = path.with_name(path.name + ".part")
         part.write_text(text)
         settle(part, path)
@@ -339,7 +340,7 @@ class Timeline:
             if found["source"] != fingerprint(source):
                 return None
             return cls(Fraction(found["base"]), found["times"], found["rate"] and Fraction(found["rate"]),
-                       Fraction(found["raw_base"]), found["raw"], found.get("copied"), found.get("weight"))
+                       Fraction(found["raw_base"]), found["raw"], found.get("copied"), found.get("weights"))
         except (OSError, ValueError, KeyError):
             return None
 
@@ -441,30 +442,48 @@ def scan(source: Source, progress=None, cancelled=None) -> Timeline:
     if lost:
         raise Damaged(f"Fichier abîmé : {len(lost)} images illisibles, la première à {min(lost):.1f} s.")
     found = replace(timeline(raw, base, [source.rate]), copied=max(0, source.path.stat().st_size - images))
-    return replace(found, weight=weigh(source, found, cancelled))
+    return replace(found, weights=weigh(source, found, cancelled))
 
 
-def weigh(source: Source, times: Timeline, cancelled=None) -> float | None:
-    """Bits par pixel de courts passages réencodés à qualité constante, en quelques secondes de processeur.
+def weigh(source: Source, times: Timeline, cancelled=None) -> dict | None:
+    """Courts passages agrandis classiquement puis encodés, en quelques secondes de processeur.
 
-    Le débit du fichier ne dirait rien : il dépend de son encodeur. None si la mesure échoue, elle n'est pas nécessaire.
+    Par taille, et par passage : [bits par pixel de la première image, des suivantes]. « rough » : en 1440p aussi, mais
+    réduit d'abord à 480 lignes ; l'écart avec « 1440p » dit combien de détails fins le modèle effacera. « at » : la
+    première image de chaque passage. Le débit du fichier ne dirait rien : il dépend de son encodeur.
+    None si la mesure échoue, elle n'est pas nécessaire.
     """
-    passages = 24 if len(times) > 3000 else 8
-    length, size = max(1, min(24, len(times) // passages)), 0
-    for n in range(passages):
+    passages = max(1, min(40, len(times) // 12))
+    length = min(12, len(times))
+    starts = [(len(times) - length) * n // max(1, passages - 1) for n in range(passages)]
+    sizes = {name: size for name in FRAMES if (size := target(source, name))}
+    small = 480 / min(source.width, source.height)
+    if small < 1 and "1440p" in sizes:
+        sizes["rough"] = sizes["1440p"]
+
+    def passage(job):
+        (name, (width, height)), first = job
         if cancelled and cancelled():
-            raise Stopped("lecture arrêtée")
-        first = (len(times) - length) * n // (passages - 1)
+            return None
         when = max(0, float((times.raw[max(0, first - 1)] + times.raw[first]) * times.raw_base / 2) - source.start)
         done = subprocess.run(
             ["ffmpeg", "-nostdin", "-v", "error", *(["-ss", f"{when:.6f}"] if first else []), "-i", f"file:{source.path}",
-             "-map", f"0:{source.index}", "-frames:v", str(length), "-fps_mode", "passthrough", "-c:v", "libx264",
-             "-preset", "veryfast", "-crf", "16", "-pix_fmt", "yuv420p", "-vf", "crop=trunc(iw/2)*2:trunc(ih/2)*2",
-             "-f", "h264", "-"], capture_output=True)
-        if done.returncode or not done.stdout:
-            return None
-        size += len(done.stdout)
-    return round(size * 8 / (passages * length * source.width * source.height), 4)
+             "-map", f"0:{source.index}", "-frames:v", str(length), "-fps_mode", "passthrough",
+             "-vf", (f"scale=iw*{small:.5f}:ih*{small:.5f}:flags=area," if name == "rough" else "") +
+             f"scale={width}:{height}:flags=bicubic", "-c:v", "libx264", "-preset", "veryfast",
+             *(["-qp", "18", "-bf", "0"] if name == "4k" else ["-crf", "16"]), "-pix_fmt", "yuv420p", "-threads", "4",
+             "-f", "framecrc", "-"], capture_output=True, text=True)
+        found = [int(line.split(",")[4]) * 8 / (width * height) for line in done.stdout.splitlines() if line[:1] != "#"]
+        return None if done.returncode or not found else \
+            [round(found[0], 5), round(sum(found[1:]) / (len(found) - 1) if found[1:] else found[0], 5)]
+    with ThreadPoolExecutor(6) as pool:
+        found = list(pool.map(passage, [(size, first) for size in sizes.items() for first in starts]))
+    if cancelled and cancelled():
+        raise Stopped("lecture arrêtée")
+    if None in found:
+        return None
+    return {"at": starts, "length": length} | {
+        name: found[n * passages:(n + 1) * passages] for n, name in enumerate(sizes)}
 
 
 def _line_size(stats: Path) -> int:

@@ -235,11 +235,14 @@ def test_a_stop_between_chunks_resumes_without_redoing(tmp_path, small):
     stamp = first.stat().st_mtime_ns
     (tmp_path / "resultat/morceau-00001.mp4").write_bytes(b"coupe net")  # abîmé par une panne : refait
     (tmp_path / "resultat/morceau-00002.mp4.part").write_bytes(b"x")
-    seen, phases = [], []
+    seen, phases, ranges = [], [], []
     # Une autre estimation ne redécoupe pas.
-    out, report = enlarge(path, tmp_path, chunk=11, progress=lambda *done: seen.append(done), phase=phases.append)
+    out, report = enlarge(path, tmp_path, chunk=11, progress=lambda *done: seen.append(done), phase=phases.append,
+                          size=lambda *low_high: ranges.append(low_high))
     assert first.stat().st_mtime_ns == stamp and seen[0] == (25, 72) and seen[-1] == (72, 72)
     assert seen == sorted(seen) and phases == ["preparing", "upscaling", "assembling"]
+    assert len(ranges) == 2 and ranges[0][0] < ranges[0][1]  # deux morceaux refaits, une fourchette chaque fois
+    assert ranges[1][0] == ranges[1][1] == pytest.approx(out.stat().st_size, rel=0.15)
     assert numbers(out) == list(range(72)) and report["status"] == "done" and report["checked"]
     out.unlink()
     out, report = enlarge(path, tmp_path, phase=phases.append)  # tout était fait : ni carte ni calcul
@@ -774,27 +777,86 @@ def test_copy_is_exact_and_never_overwrites(tmp_path, often):
 # --- la taille annoncée
 
 
+def weighed(rest=0.3, frames=1440, passages=40, **more):
+    """Une source déjà pesée : `rest`, un débit, ou un par passage."""
+    rests = rest if isinstance(rest, list) else [rest] * passages
+    found = [[0.8, value] for value in rests]
+    at = [(frames - 12) * n // max(1, len(rests) - 1) for n in range(len(rests))]
+    return Source(832, 480, 832, 480, "24/1", frames, frames / 24, "mp4", copied_bytes=0, weights={
+        "at": at, "length": 12, "1080p": found, "1440p": found, "4k": found, **more})
+
+
 def test_a_busy_picture_is_announced_heavier(tmp_path, small):
     calm, engine = video(tmp_path / "calme.mkv"), FakeUpscaleEngine()
     told = []
     for n, path in enumerate((calm, heavy(tmp_path / "bruit.mkv"))):
         engine.scan(path, tmp_path / str(n))
         told.append(engine.scanned(path, tmp_path / str(n)))
-    assert told[1].weight > 3 * told[0].weight > 0
-    for source in told:
-        found, fixed = engine.estimate(source, choice()), engine.estimate(replace(source, weight=None), choice())
-        assert found.work_bytes >= fixed.work_bytes  # jamais moins de place qu'avant
-        assert found.work_bytes > 2 * (found.out_bytes - source.copied_bytes) + source.copied_bytes
+    assert [set(source.weights) for source in told] == [{"at", "length", "1080p", "1440p", "4k"}] * 2
+    calm, busy = (engine.estimate(source, choice()) for source in told)
+    assert busy.out_bytes > 3 * calm.out_bytes
+    for source, found in zip(told, (calm, busy)):
+        assert source.copied_bytes < found.out_bytes_low < found.out_bytes < found.out_bytes_high
+        fixed = engine.estimate(replace(source, weights=None), choice())
+        assert (fixed.out_bytes_low, fixed.out_bytes_high) == (0, 0)  # pas pesée : pas de fourchette
+        assert found.work_bytes >= 2 * (found.out_bytes_high - source.copied_bytes) + source.copied_bytes
+
+
+def test_only_useful_sizes_are_weighed(tmp_path):
+    path = tmp_path / "grande.mkv"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=1920x1080:r=24:d=1", "-c:v", "libx264",
+                    "-preset", "ultrafast", str(path)], check=True)
+    weights = media.scan(media.probe(path)).weights
+    assert set(weights) == {"at", "length", "1440p", "4k", "rough"}
+    assert weights["at"] == [0, 12] and all(len(weights[name]) == 2 for name in ("1440p", "4k", "rough"))
+
+
+def test_a_failed_weighing_blocks_nothing(tmp_path, small, monkeypatch):
+    path, real = video(tmp_path / "v.mkv"), media.subprocess.run
+
+    def broken(command, *a, **k):
+        return subprocess.CompletedProcess(command, 1, "", "") if "framecrc" in command else real(command, *a, **k)
+    monkeypatch.setattr(media.subprocess, "run", broken)
+    assert media.scan(media.probe(path)).weights is None
+
+
+def test_fine_details_are_erased_by_the_model():
+    engine = FakeUpscaleEngine()
+    plain, rough = weighed(), weighed(rough=[[0.8, 0.15]] * 40)
+    assert engine.estimate(rough, choice()).out_bytes < 0.7 * engine.estimate(plain, choice()).out_bytes
+    unknown = weighed()
+    del unknown.weights["1440p"]  # une source déjà en 1440p : les deux cas restent possibles
+    found = engine.estimate(unknown, choice(resolution="4k"))
+    assert found.out_bytes_high >= engine.estimate(plain, choice(resolution="4k")).out_bytes_high
+    assert found.out_bytes_low <= engine.estimate(rough, choice(resolution="4k")).out_bytes_low
+
+
+def test_an_uneven_film_has_a_wider_range():
+    engine = FakeUpscaleEngine()
+    even, uneven = (engine.estimate(weighed(rest, frames=34_526), choice()) for rest in (0.3, [0.05, 0.55] * 20))
+    assert uneven.out_bytes_high > even.out_bytes_high and uneven.out_bytes_low < even.out_bytes_low
+    assert even.out_bytes_high < 1.4 * even.out_bytes
+
+
+def test_the_range_tightens_with_the_first_parts():
+    engine, source, size = FakeUpscaleEngine(), weighed(frames=4000), (1872, 1080)
+    low, high = engine.estimate(source, choice()).out_bytes_low, engine.estimate(source, choice()).out_bytes_high
+    truth, widths = engine.estimate(source, choice()).out_bytes * 1.15, []
+    for done in (100, 1000, 2000, 3000, 4000):
+        now = engine.narrowed(source, choice(), size, 4000, [(0, done)], round(truth * done / 4000))
+        assert now[0] <= truth + 1 and truth - 1 <= now[1] <= high
+        widths.append(now[1] - now[0])
+    assert widths == sorted(widths, reverse=True) and widths[0] <= high - low + 1 and widths[-1] == 0
+    assert engine.narrowed(replace(source, weights=None), choice(), size, 4000, [(0, 9)], 9) == (0, 0)
 
 
 def test_each_model_has_its_own_weight():
-    source = Source(832, 480, 832, 480, "24/1", 1440, 60.0, "mp4", copied_bytes=0, weight=0.3)
-    sizes = {model.id: FakeUpscaleEngine().estimate(source, choice(model=model.id, resolution="4k")).out_bytes
+    sizes = {model.id: FakeUpscaleEngine().estimate(weighed(), choice(model=model.id, resolution="4k")).out_bytes
              for model in FakeUpscaleEngine().models()}
     assert sizes["animevideov3"] == min(sizes.values()) and sizes["animevideov3"] < sizes["v2-xsx2"] < sizes["v2-xsx4"]
 
 
 def test_the_assembly_has_its_own_time():
-    source = Source(832, 480, 832, 480, "24/1", 34_526, 1440.0, "mp4", copied_bytes=0, weight=0.3)
+    source = weighed(frames=34_526)
     found = FakeUpscaleEngine().estimate(source, choice(resolution="4k"))
     assert found.assembly_seconds > found.out_bytes / 64_000_000
