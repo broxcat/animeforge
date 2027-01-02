@@ -291,7 +291,7 @@ Code : `web/src/disk.tsx`. Le serveur décide ; l'écran relit `GET /api/disk` �
 - **Bandeau** en haut de Générer, Films, Agrandir et Voix, avec la phrase du serveur. Un avertissement (80 %, ou chiffre non fiable) se ferme et revient si l'état change. Un refus (88 %) ne se ferme pas.
 - **Au lancement** : à 88 %, le bouton est grisé mais reste atteignable, avec une phrase à côté. Un clic redemande l'état : si la place est revenue, le calcul part. Un refus propre à un agrandissement reste écrit près de son bouton.
 - **Dans la file** : la phrase d'attente du serveur, puis « Attend de la place » sur l'agrandissement.
-- **Chiffres** : pour l'administrateur seulement, dans le bandeau et dans la carte « Réserve disque du serveur » de la page Administration.
+- **Chiffres** : pour l'administrateur seulement, dans le bandeau et dans la carte « Réserve disque du serveur » de la page Administration. À 88 %, les deux ajoutent que la place supprimée ne revient qu'après le nettoyage de l'hôte, chaque heure.
 
 ## États obligatoires d'un écran
 

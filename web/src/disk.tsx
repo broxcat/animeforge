@@ -45,6 +45,9 @@ export function DiskProvider({ children }: { children: ReactNode }) {
 /** L'âge du relevé, pour l'administrateur. */
 const aged = (s: number | null | undefined) => s == null ? "Aucun relevé lisible." : `Relevé il y a ${s < 90 ? "une minute" : s < 5400 ? `${Math.round(s / 60)} min` : s < 129_600 ? `${Math.round(s / 3600)} h` : `${Math.round(s / 86_400)} jours`}.`;
 
+/** Pour l'administrateur, à 88 % : sans cela, on supprime et le chiffre ne semble pas bouger. */
+const LATER = "La place supprimée ne revient qu'après le nettoyage de l'hôte, chaque heure.";
+
 /** Bandeau court, sur les écrans qui lancent des calculs. Un avertissement se ferme ; un refus reste. */
 export function DiskNotice() {
   const { admin } = useStore();
@@ -56,7 +59,7 @@ export function DiskNotice() {
   if (!disk?.message || disk.level !== "full" && hidden === kind || !["/generer", "/films", "/agrandir", "/voix"].some((p) => path === p || path.startsWith(`${p}/`))) return null;
   const full = disk.level === "full";
   return <div className={cx("notice disk-notice", full && "full")} role={full ? "alert" : "status"}><HardDrive size={16} aria-hidden />
-    <span>{disk.message}{admin && <small>{disk.percent != null && ` ${decimal1(disk.percent)} % remplis.`} {aged(disk.age_s)}</small>}</span>
+    <span>{disk.message}{admin && <small>{disk.percent != null && ` ${decimal1(disk.percent)}\u00a0% remplis.`} {aged(disk.age_s)}{full && ` ${LATER}`}</small>}</span>
     {!full && <button type="button" className="icon-button small" aria-label="Fermer l'alerte" onClick={() => setHidden(kind)}><X size={14} /></button>}</div>;
 }
 
@@ -76,6 +79,6 @@ export function DiskCard() {
         <div className="progress" role="meter" aria-label="Réserve disque du serveur" aria-valuemin={0} aria-valuemax={100} aria-valuenow={used} aria-valuetext={`${decimal1(used)} %`}><i style={{ width: `${Math.min(100, used)}%` }} /></div></>
         : <p><b>Remplissage inconnu</b></p>}
       <small>{[disk.reliable && disk.data_percent != null && `Données ${decimal1(disk.data_percent)} %, index ${decimal1(disk.meta_percent ?? 0)} %.`, disk.pending_bytes ? `Encore ${weight(disk.pending_bytes)} à écrire pour ce qui est déjà accepté.` : "", aged(disk.age_s)].filter(Boolean).join(" ")}</small>
-      {disk.message && <small role="status">{disk.message}</small>}</div>}
+      {disk.message && <small role="status">{disk.message}{disk.level === "full" && ` ${LATER}`}</small>}</div>}
     <p className="muted">Avertissement à 80 %. À 88 %, plus aucun calcul ni dépôt n'est accepté.</p></section>;
 }

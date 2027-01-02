@@ -256,7 +256,7 @@ Un bandeau le dit en haut de Générer, Films, Agrandir et Voix.
 - **À partir de 88 %** : plus aucun calcul ni dépôt n'est accepté, et aucun crédit n'est pris. Une demande déjà en file attend, puis repart seule quand la place revient.
 - **Remplissage inconnu** : les gros calculs sont refusés par prudence, les images et les films passent.
 
-L'administrateur voit les pourcentages dans le bandeau et dans la page **Administration**.
+L'administrateur voit les pourcentages dans le bandeau et dans la page **Administration**. Après une suppression, la place ne revient qu'au nettoyage de l'hôte, chaque heure : le chiffre ne baisse pas tout de suite.
 
 Dans Générer, chaque image demandée a sa tuile :
 
